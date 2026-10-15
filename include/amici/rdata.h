@@ -164,7 +164,8 @@ class ReturnData : public ModelDimensions {
      *
      * Values of model expressions (recurring terms in xdot, for imported SBML
      * models from Python, this contains, e.g., the flux vector)
-     * at timepoints `ReturnData::ts` (shape `nt` x `nw`, row major).
+     * at timepoints `ReturnData::ts`, followed by the static expressions
+     * `ws` (shape `nt` x (`nw` + `nws`), row major).
      *
      * The corresponding expression IDs can be obtained from
      * `expression_ids`.
@@ -633,10 +634,10 @@ class ReturnData : public ModelDimensions {
     /** Names of observables */
     std::span<std::string_view const> observable_names;
 
-    /** IDs of expressions */
+    /** IDs of expressions (`w`, followed by static expressions `ws`) */
     std::span<std::string_view const> expression_ids;
 
-    /** Names of expressions */
+    /** Names of expressions (`w`, followed by static expressions `ws`) */
     std::span<std::string_view const> expression_names;
 
   protected:

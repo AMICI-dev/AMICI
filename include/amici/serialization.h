@@ -147,6 +147,8 @@ void serialize(Archive& ar, amici::Model& m, unsigned int const /*version*/) {
     ar & m.z2event_;
     ar & m.id_list_;
     ar & m.state_.h;
+    ar & m.state_.ws;
+    ar & m.state_.sws;
     ar & m.state_.unscaled_parameters;
     ar & m.state_.fixed_parameters;
     ar & m.state_.plist;
@@ -300,6 +302,7 @@ void serialize(
     ar & m.ne_solver;
     ar & m.nspl;
     ar & m.nw;
+    ar & m.nws;
     ar & m.ndwdx;
     ar & m.ndwdp;
     ar & m.ndwdw;

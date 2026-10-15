@@ -50,7 +50,7 @@ void Model_DAE::fJSparse(
         fdxdotdx_explicit(
             derived_state_.dxdotdx_explicit.data(), t,
             N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
+            state_.fixed_parameters.data(), state_.ws.data(), state_.h.data(),
             N_VGetArrayPointerConst(dx), derived_state_.w_.data()
         );
     }
@@ -109,7 +109,8 @@ void Model_DAE::froot(
     froot(
         root.data(), t, N_VGetArrayPointerConst(x_pos),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data(), derived_state_.w_.data(), state_.total_cl.data()
+        state_.ws.data(), state_.h.data(), derived_state_.w_.data(),
+        state_.total_cl.data()
     );
 }
 
@@ -128,7 +129,8 @@ void Model_DAE::fxdot(
     fxdot(
         N_VGetArrayPointer(xdot), t, N_VGetArrayPointerConst(x_pos),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data(), N_VGetArrayPointerConst(dx), derived_state_.w_.data()
+        state_.ws.data(), state_.h.data(), N_VGetArrayPointerConst(dx),
+        derived_state_.w_.data()
     );
 }
 
@@ -169,7 +171,7 @@ void Model_DAE::fdxdotdw(
         fdxdotdw(
             derived_state_.dxdotdw_.data(), t, N_VGetArrayPointerConst(x_pos),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), N_VGetArrayPointerConst(dx),
+            state_.ws.data(), state_.h.data(), N_VGetArrayPointerConst(dx),
             derived_state_.w_.data()
         );
     }
@@ -185,8 +187,9 @@ void Model_DAE::fdxdotdp_explicit(
         fdxdotdp_explicit(
             derived_state_.dxdotdp_explicit.data(), t,
             N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
-            N_VGetArrayPointerConst(dx), derived_state_.w_.data()
+            state_.fixed_parameters.data(), state_.ws.data(), state_.sws.data(),
+            state_.h.data(), N_VGetArrayPointerConst(dx),
+            derived_state_.w_.data()
         );
     }
 }
@@ -432,8 +435,8 @@ void Model_DAE::fdxdotdt(
     dxdotdt.zero();
     fdxdotdt_explicit(
         dxdotdt.data(), t, x_data, state_.unscaled_parameters.data(),
-        state_.fixed_parameters.data(), state_.h.data(), zero.data(),
-        derived_state_.w_.data()
+        state_.fixed_parameters.data(), state_.ws.data(), state_.h.data(),
+        zero.data(), derived_state_.w_.data()
     );
     if (nw) {
         // dxdotdt += dxdotdw * dwdt, with the total time derivative of w at
@@ -442,14 +445,14 @@ void Model_DAE::fdxdotdt(
         auto const dspl = spline_time_derivatives(t);
         fdwdt(
             dwdt_k.data(), t, x_data, state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
+            state_.fixed_parameters.data(), state_.ws.data(), state_.h.data(),
             derived_state_.w_.data(), state_.total_cl.data(),
             derived_state_.spl_.data(), dspl.data()
         );
         auto dwdt = dwdt_k;
         std::vector<realtype> tmp(nw);
-        // static expressions don't depend on t, and only depend on other
-        // static expressions
+        // time-independent expressions don't depend on t, and only depend on
+        // other time-independent expressions
         for (int irecursion = 1; irecursion <= dwdx_recursion_depth();
              irecursion++) {
             std::ranges::fill(tmp, 0.0);
@@ -542,8 +545,9 @@ void Model_DAE::fJSparse(
 
 void Model_DAE::froot(
     realtype* /*root*/, realtype const /*t*/, realtype const* /*x*/,
-    double const* /*p*/, double const* /*k*/, realtype const* /*h*/,
-    realtype const* /*w*/, realtype const* /*tcl*/
+    double const* /*p*/, double const* /*k*/, double const* /*ws*/,
+    realtype const* /*h*/, realtype const* /*w*/,
+    realtype const* /*tcl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is not "
@@ -554,8 +558,9 @@ void Model_DAE::froot(
 
 void Model_DAE::fdxdotdp_explicit(
     realtype* /*dxdotdp_explicit*/, realtype const /*t*/, realtype const* /*x*/,
-    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*dx*/, realtype const* /*w*/
+    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*ws*/,
+    realtype const* /*dwsdp*/, realtype const* /*h*/, realtype const* /*dx*/,
+    realtype const* /*w*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s "
@@ -582,8 +587,8 @@ void Model_DAE::fdxdotdp_explicit_rowvals(SUNMatrixWrapper& /*dxdotdp*/) {
 
 void Model_DAE::fdxdotdx_explicit(
     realtype* /*dxdotdx_explicit*/, realtype const /*t*/, realtype const* /*x*/,
-    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*dx*/, realtype const* /*w*/
+    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*ws*/,
+    realtype const* /*h*/, realtype const* /*dx*/, realtype const* /*w*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s "
@@ -610,8 +615,8 @@ void Model_DAE::fdxdotdx_explicit_rowvals(SUNMatrixWrapper& /*dxdotdx*/) {
 
 void Model_DAE::fdxdotdw(
     realtype* /*dxdotdw*/, realtype const /*t*/, realtype const* /*x*/,
-    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*dx*/, realtype const* /*w*/
+    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*ws*/,
+    realtype const* /*h*/, realtype const* /*dx*/, realtype const* /*w*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s "
