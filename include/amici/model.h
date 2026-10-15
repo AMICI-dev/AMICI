@@ -57,6 +57,8 @@ enum class ModelQuantity {
     x_rdata,
     x,
     dwdw,
+    ws,
+    sws,
     dwdx,
     dwdp,
     y,
@@ -224,10 +226,12 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fsrz;
     using AbstractModel::fstau;
     using AbstractModel::fstauB;
+    using AbstractModel::fsws;
     using AbstractModel::fsx0;
     using AbstractModel::fsx0_fixedParameters;
     using AbstractModel::fsz;
     using AbstractModel::fw;
+    using AbstractModel::fws;
     using AbstractModel::fx0;
     using AbstractModel::fx0_fixedParameters;
     using AbstractModel::fy;
@@ -984,6 +988,12 @@ class Model : public AbstractModel, public ModelDimensions {
             throw AmiException("Mismatch in conservation law size");
         if (gsl::narrow<int>(state.stotal_cl.size()) != ncl() * np())
             throw AmiException("Mismatch in conservation law sensitivity size");
+        if (gsl::narrow<int>(state.ws.size()) != nws)
+            throw AmiException("Mismatch in static expression size");
+        if (gsl::narrow<int>(state.sws.size()) != nws * np())
+            throw AmiException(
+                "Mismatch in static expression sensitivity size"
+            );
         bool const parameters_changed
             = state.fixed_parameters != state_.fixed_parameters
               || state.unscaled_parameters != state_.unscaled_parameters;
@@ -1201,9 +1211,9 @@ class Model : public AbstractModel, public ModelDimensions {
     void require_sensitivities_for_all_parameters();
 
     /**
-     * @brief Get time-resolved `w`.
+     * @brief Get time-resolved `w`, followed by the static expressions `ws`.
      *
-     * @param w Buffer (shape `nw`)
+     * @param w Buffer (shape `nw + nws`)
      * @param t Current timepoint
      * @param x Current state
      */
@@ -1840,6 +1850,32 @@ class Model : public AbstractModel, public ModelDimensions {
     [[nodiscard]] bool get_always_check_finite() const;
 
     /**
+     * @brief Compute static expressions and their sensitivities.
+     *
+     * Static expressions are evaluated once at the initial time point of a
+     * simulation and stored in the model state.
+     *
+     * @param t Initial timepoint.
+     * @param computeSensitivities Whether to compute the total derivatives
+     * of the static expressions w.r.t. the parameters in `plist`.
+     */
+    void fws(realtype t, bool computeSensitivities);
+
+    /**
+     * @brief Evaluate static expressions and, optionally, their
+     * sensitivities for the current parameters.
+     *
+     * @param t Initial timepoint.
+     * @param ws Output: static expressions (dimension: `nws`)
+     * @param sws Output: total derivatives of the static expressions w.r.t.
+     * all parameters (dimension: `np` x `nws`, row-major), only computed for
+     * the parameters in `plist`, or `nullptr`.
+     */
+    void eval_static_expressions(
+        realtype t, std::vector<realtype>& ws, std::vector<realtype>* sws
+    );
+
+    /**
      * @brief Compute/get pre-event initial state.
      *
      * @param t Timepoint.
@@ -1992,7 +2028,8 @@ class Model : public AbstractModel, public ModelDimensions {
 
     [[nodiscard]] std::vector<std::vector<realtype>> fexplicit_roots(
         [[maybe_unused]] realtype const* x, [[maybe_unused]] realtype const* p,
-        [[maybe_unused]] realtype const* k, [[maybe_unused]] realtype const* w
+        [[maybe_unused]] realtype const* k, [[maybe_unused]] realtype const* ws,
+        [[maybe_unused]] realtype const* w
     ) override {
         if (ne != ne_solver) {
             throw AmiException(
@@ -2518,10 +2555,11 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param tcl Total abundances for conservation laws
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      */
     virtual void fx_rdata(
         realtype* x_rdata, realtype const* x_solver, realtype const* tcl,
-        realtype const* p, realtype const* k
+        realtype const* p, realtype const* k, realtype const* ws
     );
 
     /**
@@ -2536,14 +2574,15 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param stcl Sensitivities of total abundances for conservation laws
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      * @param x_solver State variables with conservation laws applied
      * @param tcl Total abundances for conservation laws
      * @param ip Sensitivity index
      */
     virtual void fsx_rdata(
         realtype* sx_rdata, realtype const* sx_solver, realtype const* stcl,
-        realtype const* p, realtype const* k, realtype const* x_solver,
-        realtype const* tcl, int ip
+        realtype const* p, realtype const* k, realtype const* ws,
+        realtype const* x_solver, realtype const* tcl, int ip
     );
 
     /**
@@ -2577,10 +2616,11 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x_rdata State variables with conservation laws expanded
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      */
     virtual void ftotal_cl(
         realtype* total_cl, realtype const* x_rdata, realtype const* p,
-        realtype const* k
+        realtype const* k, realtype const* ws
     );
 
     /**
@@ -2596,12 +2636,13 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x_rdata State variables with conservation laws expanded
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      * @param tcl Total abundances for conservation laws
      */
     virtual void fstotal_cl(
         realtype* stotal_cl, realtype const* sx_rdata, int ip,
         realtype const* x_rdata, realtype const* p, realtype const* k,
-        realtype const* tcl
+        realtype const* ws, realtype const* tcl
     );
 
     /**

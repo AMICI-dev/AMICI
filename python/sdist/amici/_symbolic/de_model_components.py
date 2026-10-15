@@ -37,6 +37,7 @@ __all__ = [
     "FreeParameter",
     "SigmaY",
     "SigmaZ",
+    "StaticExpression",
     "DifferentialState",
     "EventObservable",
     "AlgebraicState",
@@ -597,6 +598,35 @@ class Expression(ModelQuantity):
 
         :param name:
             individual name of the Expression (does not need to be unique)
+
+        :param value:
+            formula
+        """
+        super().__init__(symbol, name, value)
+
+
+class StaticExpression(ModelQuantity):
+    """
+    A derived model quantity that is evaluated once at the initial time point.
+
+    Static expressions may depend on free and fixed parameters, on time, and
+    on other static expressions, but not on states or dynamic expressions.
+    They are evaluated once at the start of a simulation, i.e., with the
+    initial time and the fixed parameters of the first simulation period
+    (pre-equilibration, if any), and keep their values in later periods.
+    Abbreviated by ``ws``.
+    """
+
+    def __init__(self, symbol: sp.Symbol, name: str, value: sp.Expr):
+        """
+        Create a new StaticExpression instance.
+
+        :param symbol:
+            unique symbol of the StaticExpression
+
+        :param name:
+            individual name of the StaticExpression (does not need to be
+            unique)
 
         :param value:
             formula
