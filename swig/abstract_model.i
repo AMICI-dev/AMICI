@@ -70,6 +70,8 @@
 %ignore fdrootdx;
 %ignore fsz;
 %ignore fw;
+%ignore fws;
+%ignore fsws;
 %ignore fy;
 %ignore fz;
 %ignore fx0;

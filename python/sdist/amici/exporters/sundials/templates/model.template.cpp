@@ -34,7 +34,7 @@ extern const std::array<NoiseDistribution const, TPL_NZ> event_noise_distributio
     TPL_EVENT_NOISE_DISTRIBUTIONS_INITIALIZER_LIST
 };
 
-extern const std::array<std::string_view const, TPL_NW> expression_names = {
+extern const std::array<std::string_view const, TPL_NW + TPL_NWS> expression_names = {
     TPL_EXPRESSION_NAMES_INITIALIZER_LIST
 };
 
@@ -58,7 +58,7 @@ extern const std::array<std::string_view const, TPL_NY> observable_ids = {
     TPL_OBSERVABLE_IDS_INITIALIZER_LIST
 };
 
-extern const std::array<std::string_view const, TPL_NW> expression_ids = {
+extern const std::array<std::string_view const, TPL_NW + TPL_NWS> expression_ids = {
     TPL_EXPRESSION_IDS_INITIALIZER_LIST
 };
 

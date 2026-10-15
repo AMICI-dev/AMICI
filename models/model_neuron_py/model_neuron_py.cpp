@@ -40,7 +40,7 @@ extern const std::array<NoiseDistribution const, 1> event_noise_distributions = 
     NoiseDistribution::normal, // z[0]
 };
 
-extern const std::array<std::string_view const, 0> expression_names = {
+extern const std::array<std::string_view const, 0 + 0> expression_names = {
     
 };
 
@@ -70,7 +70,7 @@ extern const std::array<std::string_view const, 1> observable_ids = {
     "y1", // y[0]
 };
 
-extern const std::array<std::string_view const, 0> expression_ids = {
+extern const std::array<std::string_view const, 0 + 0> expression_ids = {
     
 };
 
