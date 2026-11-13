@@ -3498,3 +3498,80 @@ def test_assignment_rules_to_observables_csymbols():
     assert obs["value"] == (
         symbol_with_assumptions("x1") * amici_time_symbol * avogadro.evalf()
     )
+
+
+def test_sbml_ids_shadowing_special_names():
+    """SBML entities may use IDs that have special meanings elsewhere."""
+    special_ids = [
+        "INF",
+        "NaN",
+        "rem",
+        "avogadro",
+        "exponentiale",
+        "log10",
+        "pi",
+        "true",
+        "false",
+    ]
+    # x1' = -(p0 + p1 + ...) * x1, x2' = <pi/> * p_pi, with p_i renamed to
+    #  the special IDs (antimony doesn't accept these IDs)
+    ant_model = "\n".join(
+        [
+            "x1 = 1",
+            "x1' = -("
+            + " + ".join(f"p{i}" for i in range(len(special_ids)))
+            + ") * x1",
+            "x2 = 0",
+            f"x2' = pi * p{special_ids.index('pi')}",
+            *(f"p{i} = 1" for i in range(len(special_ids))),
+        ]
+    )
+    sbml_doc = libsbml.readSBMLFromString(antimony2sbml(ant_model))
+    sbml_model = sbml_doc.getModel()
+    for i, new_id in enumerate(special_ids):
+        sbml_model.getParameter(f"p{i}").setId(new_id)
+        for element in sbml_doc.getListOfAllElements():
+            element.renameSIdRefs(f"p{i}", new_id)
+
+    importer = SbmlImporter(sbml_model, from_file=False)
+    importer._build_ode_model(observation_model=[MC("obs_pi", formula="pi")])
+    symbols = importer._symbols
+
+    params = [symbol_with_assumptions(sid) for sid in special_ids]
+    assert list(symbols[SymbolId.FREE_PARAMETER]) == params
+    x1 = symbol_with_assumptions("x1")
+    assert symbols[SymbolId.SPECIES][x1]["dt"] == -sp.Add(*params) * x1
+    p_pi = symbol_with_assumptions("pi")
+    x2 = symbol_with_assumptions("x2")
+    assert symbols[SymbolId.SPECIES][x2]["dt"] == sp.pi * p_pi
+    (obs,) = symbols[SymbolId.OBSERVABLE].values()
+    assert obs["value"] == p_pi
+
+
+@pytest.mark.parametrize("sid", ["time", "True", "False"])
+def test_sbml_id_rejected(sid):
+    """SBML entities with certain IDs are not supported."""
+    sbml_doc = libsbml.readSBMLFromString(
+        antimony2sbml("x1' = -k * x1; x1 = 1; k = 1")
+    )
+    sbml_doc.getModel().getParameter("k").setId(sid)
+    for element in sbml_doc.getListOfAllElements():
+        element.renameSIdRefs("k", sid)
+
+    with pytest.raises(SBMLException, match=f"ID `{sid}`"):
+        SbmlImporter(sbml_doc.getModel(), from_file=False)._build_ode_model()
+
+
+def test_measurement_channel_id_pi():
+    """A measurement channel with ID `pi` does not affect the constant `pi`
+    in its log-likelihood."""
+    sbml_importer = SbmlImporter(
+        antimony2sbml("x1' = -k * x1; x1 = 1; k = 1"), from_file=False
+    )
+    sbml_importer._build_ode_model(
+        observation_model=[MC("pi", formula="x1", sigma="2")]
+    )
+    ((y, _),) = sbml_importer._symbols[SymbolId.OBSERVABLE].items()
+    ((_, llh),) = sbml_importer._symbols[SymbolId.LLHY].items()
+    assert str(y) == "pi"
+    assert llh["value"].has(sp.pi) and llh["value"].has(y)
