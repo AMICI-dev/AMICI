@@ -16,7 +16,9 @@
 namespace amici {
 using std::isnan;
 
-ReturnData::ReturnData(Solver const& solver, Model const& model)
+ReturnData::ReturnData(
+    Solver const& solver, Model const& model, ExpData const* edata
+)
     : ReturnData(
           model.get_timepoints(),
           ModelDimensions(static_cast<ModelDimensions const&>(model)),
@@ -25,7 +27,7 @@ ReturnData::ReturnData(Solver const& solver, Model const& model)
           model.get_second_order_mode(), solver.get_sensitivity_order(),
           solver.get_sensitivity_method(),
           solver.get_return_data_reporting_mode(),
-          model.is_quadratic_llh(nullptr), model.get_add_sigma_residuals(),
+          model.is_quadratic_llh(edata), model.get_add_sigma_residuals(),
           model.get_minimum_sigma_residuals(), model.get_free_parameter_ids(),
           model.get_free_parameter_names(), model.get_fixed_parameter_ids(),
           model.get_fixed_parameter_names(), model.get_state_ids(),
@@ -66,6 +68,7 @@ ReturnData::ReturnData(
     , sensi(sensi_)
     , sensi_meth(sensi_meth_)
     , rdata_reporting(rdrm_)
+    , quadratic_llh(quadratic_llh_)
     , sigma_res(sigma_res_)
     , plist(plist_)
     , free_parameter_ids(free_parameter_ids_)
@@ -135,6 +138,7 @@ void ReturnData::initialize_observables_likelihood_reporting(bool enable_fim) {
 }
 
 void ReturnData::initialize_residual_reporting(bool enable_res) {
+    chi2 = get_nan();
     y.resize(nt * ny, 0.0);
     sigmay.resize(nt * ny, 0.0);
     if (enable_res)
@@ -340,7 +344,7 @@ void ReturnData::process_forward_problem(
     }
 
     if (edata)
-        initialize_objective_function(model.is_quadratic_llh(nullptr));
+        initialize_objective_function(quadratic_llh);
 
     model.set_model_state(initialState.mod);
 

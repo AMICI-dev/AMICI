@@ -857,13 +857,18 @@ class Model : public AbstractModel, public ModelDimensions {
     get_event_noise_distribution(int iz) const;
 
     /**
-     * @brief Check whether all time-resolved observables have
-     * (log-/log10-)normal noise.
+     * @brief Check whether the residuals cover the full negative
+     * log-likelihood for the given data.
      *
+     * This is the case if all measured time-resolved observables have
+     * (log-/log10-)normal noise, i.e., a negative log-likelihood that is
+     * quadratic in the residuals, and there are no event measurements
+     * (residuals don't include event data).
+     * Without data, all time-resolved observables are checked.
      * Only then, residuals, chi2 values, and the Gauss-Newton approximation of
      * the Fisher information matrix are computed.
      *
-     * @param edata Experimental data. Currently unused.
+     * @param edata Experimental data, or `nullptr`.
      * @return boolean flag
      */
     [[nodiscard]] bool is_quadratic_llh(ExpData const* edata) const;

@@ -92,7 +92,7 @@ std::unique_ptr<ReturnData> run_simulation(
     // ReturnData below.)
     ConditionContext cc1(&model, edata, FixedParameterContext::simulation);
 
-    auto rdata = std::make_unique<ReturnData>(solver, model);
+    auto rdata = std::make_unique<ReturnData>(solver, model, edata);
     if (edata) {
         rdata->id = edata->id;
     }
@@ -246,7 +246,9 @@ std::vector<std::unique_ptr<ReturnData>> run_simulations(
             // for the Python interface
             if (skip_through) {
                 ConditionContext condition_context(my_model.get(), edatas[i]);
-                results[i] = std::make_unique<ReturnData>(solver, *my_model);
+                results[i] = std::make_unique<ReturnData>(
+                    solver, *my_model, edatas[i]
+                );
                 results[i]->invalidate(0);
                 if (edatas[i])
                     results[i]->id = edatas[i]->id;
@@ -255,7 +257,7 @@ std::vector<std::unique_ptr<ReturnData>> run_simulations(
             }
         } catch (std::exception const& ex) {
             // the condition may be invalid, so we don't apply it here
-            results[i] = std::make_unique<ReturnData>(solver, model);
+            results[i] = std::make_unique<ReturnData>(solver, model, edatas[i]);
             results[i]->invalidate(0);
             if (edatas[i])
                 results[i]->id = edatas[i]->id;
