@@ -383,7 +383,8 @@ void ReturnData::process_forward_problem(
             model.set_model_state(simulation_state.mod);
             auto const& disc = discontinuities.at(iroot);
             get_event_output(
-                disc.root_info, model, simulation_state.sol, disc.stau, edata
+                disc.root_info, model, simulation_state.sol, disc.stau, edata,
+                disc.fill
             );
         }
     }
@@ -457,7 +458,7 @@ void ReturnData::get_data_sensis_fsa(
 
 void ReturnData::get_event_output(
     std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
-    std::vector<realtype> const& stau, ExpData const* edata
+    std::vector<realtype> const& stau, ExpData const* edata, bool const fill
 ) {
 
     for (int ie = 0; ie < ne; ie++) {
@@ -467,9 +468,8 @@ void ReturnData::get_event_output(
         /* get event output */
         if (!z.empty())
             model.get_event(slice(z, nroots_.at(ie), nz), ie, sol.t, sol.x);
-        /* if called from fillEvent at last timepoint,
-         then also get the root function value */
-        if (sol.t == model.get_timepoint(nt - 1))
+        // for events that did not occur, also get the root function value
+        if (fill)
             if (!rz.empty())
                 model.get_event_regularization(
                     slice(rz, nroots_.at(ie), nz), ie, sol.t, sol.x
@@ -482,7 +482,7 @@ void ReturnData::get_event_output(
                     sol.t, edata
                 );
             if (!isnan(llh)) {
-                if (sol.t == model.get_timepoint(nt - 1)) {
+                if (fill) {
                     // The event did not occur until the last timepoint: only
                     // the root function value enters the likelihood.
                     model.add_event_objective_regularization(
@@ -498,10 +498,10 @@ void ReturnData::get_event_output(
 
         if (sensi >= SensitivityOrder::first) {
             if (sensi_meth == SensitivityMethod::forward) {
-                get_event_sensis_fsa(ie, model, sol, stau, edata);
+                get_event_sensis_fsa(ie, model, sol, stau, edata, fill);
             } else if (edata && !sllh.empty()) {
                 model.add_partial_event_objective_sensitivity(
-                    sllh, s2llh, ie, nroots_.at(ie), sol.t, sol.x, *edata
+                    sllh, s2llh, ie, nroots_.at(ie), sol.t, sol.x, *edata, fill
                 );
             }
             if (edata && !ssigmaz.empty())
@@ -516,15 +516,14 @@ void ReturnData::get_event_output(
 
 void ReturnData::get_event_sensis_fsa(
     int ie, Model& model, SolutionState const& sol,
-    std::vector<realtype> const& stau, ExpData const* edata
+    std::vector<realtype> const& stau, ExpData const* edata, bool const fill
 ) {
     // Not set for the outputs of events that did not occur, which don't
     // depend on the event time.
     std::vector<realtype> const no_stau(stau.empty() ? nplist : 0, 0.0);
     auto const& stau_ = stau.empty() ? no_stau : stau;
 
-    if (sol.t == model.get_timepoint(nt - 1)) {
-        // call from fillEvent at last timepoint
+    if (fill) {
         if (!sz.empty())
             model.get_unobserved_event_sensitivity(
                 slice(sz, nroots_.at(ie), nz * nplist), ie
@@ -544,7 +543,7 @@ void ReturnData::get_event_sensis_fsa(
     if (edata && !sllh.empty()) {
         model.add_event_objective_sensitivity(
             sllh, s2llh, ie, nroots_.at(ie), sol.t, sol.x, sol.sx, sol.dx,
-            stau_, *edata
+            stau_, *edata, fill
         );
     }
 }

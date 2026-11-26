@@ -1526,12 +1526,15 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param dx Time derivative of the state (DAE only)
      * @param stau Event-time sensitivity (shape `nplist`, see `fstau`)
      * @param edata Experimental data
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void add_event_objective_sensitivity(
         std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int ie,
         int nroots, realtype t, AmiVector const& x, AmiVectorArray const& sx,
         AmiVector const& dx, std::vector<realtype> const& stau,
-        ExpData const& edata
+        ExpData const& edata, bool fill
     );
 
     /**
@@ -1548,10 +1551,14 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x State variables
      * @param edata Experimental data
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void add_partial_event_objective_sensitivity(
         std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int ie,
-        int nroots, realtype t, AmiVector const& x, ExpData const& edata
+        int nroots, realtype t, AmiVector const& x, ExpData const& edata,
+        bool fill
     );
 
     /**
@@ -1570,11 +1577,14 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x State variables
      * @param dx Time derivative of the state (DAE only)
      * @param edata Experimental data
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void get_adjoint_state_event_update(
         gsl::span<realtype> dJzdx, gsl::span<realtype> dJzdt, int ie,
         int nroots, realtype t, AmiVector const& x, AmiVector const& dx,
-        ExpData const& edata
+        ExpData const& edata, bool fill
     );
 
     /**
@@ -2380,9 +2390,13 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Current timepoint
      * @param x State variables
      * @param edata Pointer to experimental data instance
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void fdJzdp(
-        int ie, int nroots, realtype t, AmiVector const& x, ExpData const& edata
+        int ie, int nroots, realtype t, AmiVector const& x,
+        ExpData const& edata, bool fill
     );
 
     /**
@@ -2394,9 +2408,13 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Current timepoint
      * @param x State variables
      * @param edata Experimental data
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void fdJzdx(
-        int ie, int nroots, realtype t, AmiVector const& x, ExpData const& edata
+        int ie, int nroots, realtype t, AmiVector const& x,
+        ExpData const& edata, bool fill
     );
 
     /**
@@ -2412,10 +2430,13 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x State variables
      * @param dx Time derivative of the state (DAE only)
      * @param edata Experimental data
+     * @param fill Whether this is the output of an event that did not occur
+     * until the last output timepoint, for which only the root function value
+     * enters the likelihood
      */
     void fdJzdt(
         int ie, int nroots, realtype t, AmiVector const& x, AmiVector const& dx,
-        ExpData const& edata
+        ExpData const& edata, bool fill
     );
 
     /**

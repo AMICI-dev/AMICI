@@ -855,10 +855,12 @@ class ReturnData : public ModelDimensions {
      * @param stau Event-time sensitivity (forward sensitivities only,
      * see `Discontinuity::stau`)
      * @param edata ExpData instance carrying experimental data
+     * @param fill Whether these are the outputs of events that did not occur
+     * until the last output timepoint (see `Discontinuity::fill`)
      */
     void get_event_output(
         std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
-        std::vector<realtype> const& stau, ExpData const* edata
+        std::vector<realtype> const& stau, ExpData const* edata, bool fill
     );
 
     /**
@@ -870,10 +872,12 @@ class ReturnData : public ModelDimensions {
      * @param sol Solution state the timepoint `it`
      * @param stau Event-time sensitivity (see `Discontinuity::stau`)
      * @param edata ExpData instance carrying experimental data
+     * @param fill Whether these are the outputs of events that did not occur
+     * until the last output timepoint (see `Discontinuity::fill`)
      */
     void get_event_sensis_fsa(
         int ie, Model& model, SolutionState const& sol,
-        std::vector<realtype> const& stau, ExpData const* edata
+        std::vector<realtype> const& stau, ExpData const* edata, bool fill
     );
 
     /**

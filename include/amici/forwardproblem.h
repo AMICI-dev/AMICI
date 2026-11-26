@@ -189,6 +189,13 @@ struct Discontinuity {
      * preceding one (at the same time), whose event time it shares.
      */
     bool secondary_event{false};
+
+    /**
+     * Whether this is no actual discontinuity, but records the outputs of the
+     * events that did not occur until the last output timepoint
+     * (see `EventHandlingSimulator::fill_events`).
+     */
+    bool fill{false};
 };
 
 /**
@@ -579,8 +586,13 @@ class EventHandlingSimulator {
 
     /**
      * @brief Extract output information for events
+     *
+     * @param edata experimental data
+     * @param fill Whether to record the outputs of all events that did not
+     * occur until the last output timepoint, instead of those of the events in
+     * `roots_found`.
      */
-    void store_event(ExpData const* edata);
+    void store_event(ExpData const* edata, bool fill = false);
 
     /**
      * @brief Execute everything necessary for the handling of data points
@@ -617,12 +629,13 @@ class EventHandlingSimulator {
             return;
 
         auto& disc = result.discs.emplace_back(ws_->sol.t);
+        disc.fill = true;
         if (solver_->computing_asa()) {
             // no event is applied, the backward problem keeps the state
             disc.h_at_trigger = model_->get_model_state().h;
             disc.total_cl_at_trigger = model_->get_model_state().total_cl;
         }
-        store_event(edata);
+        store_event(edata, true);
     }
 
     /** Initial time of the current period. */

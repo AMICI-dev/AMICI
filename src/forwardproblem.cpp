@@ -1020,11 +1020,10 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
     }
 }
 
-void EventHandlingSimulator::store_event(ExpData const* edata) {
-    bool const is_last_timepoint = at_last_output_timepoint();
-
-    if (is_last_timepoint) {
-        // call from fillEvent at last timepoint
+void EventHandlingSimulator::store_event(
+    ExpData const* edata, bool const fill
+) {
+    if (fill) {
         model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
         for (int ie = 0; ie < model_->ne; ie++) {
             ws_->roots_found.at(ie)
@@ -1048,7 +1047,7 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
             continue;
 
         // only consider transitions false -> true or event filling
-        if (ws_->roots_found.at(ie) != 1 && !is_last_timepoint) {
+        if (ws_->roots_found.at(ie) != 1 && !fill) {
             continue;
         }
 
@@ -1062,7 +1061,7 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
                     model_->nx_solver * model_->nJ
                 ),
                 dJzdt, ie, ws_->nroots.at(ie), ws_->sol.t, ws_->sol.x,
-                ws_->sol.dx, *edata
+                ws_->sol.dx, *edata, fill
             );
             for (int iJ = 0; iJ < model_->nJ; ++iJ)
                 disc_dJzdt[iJ] += dJzdt[iJ];
@@ -1070,8 +1069,7 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
         ws_->nroots.at(ie)++;
     }
 
-    if (is_last_timepoint) {
-        // call from fillEvent at last timepoint
+    if (fill) {
         // loop until all events are filled
         fill_events(model_->n_max_event(), edata);
     }

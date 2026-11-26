@@ -1615,15 +1615,15 @@ void Model::add_event_objective_sensitivity(
     std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
     int const nroots, realtype const t, AmiVector const& x,
     AmiVectorArray const& sx, AmiVector const& dx,
-    std::vector<realtype> const& stau, ExpData const& edata
+    std::vector<realtype> const& stau, ExpData const& edata, bool const fill
 ) {
 
     if (!nz)
         return;
 
-    fdJzdx(ie, nroots, t, x, edata);
-    fdJzdp(ie, nroots, t, x, edata);
-    fdJzdt(ie, nroots, t, x, dx, edata);
+    fdJzdx(ie, nroots, t, x, edata, fill);
+    fdJzdp(ie, nroots, t, x, edata, fill);
+    fdJzdt(ie, nroots, t, x, dx, edata, fill);
 
     // event-time dependence: dJzdp -= dJzdt * stau
     Expects(gsl::narrow<int>(stau.size()) == nplist());
@@ -1657,27 +1657,28 @@ void Model::add_event_objective_sensitivity(
 void Model::get_adjoint_state_event_update(
     gsl::span<realtype> dJzdx, gsl::span<realtype> dJzdt, int const ie,
     int const nroots, realtype const t, AmiVector const& x, AmiVector const& dx,
-    ExpData const& edata
+    ExpData const& edata, bool const fill
 ) {
-    fdJzdx(ie, nroots, t, x, edata);
+    fdJzdx(ie, nroots, t, x, edata, fill);
     project_algebraic_objective_derivatives(t, x, derived_state_.dJzdx_, {});
     write_slice(derived_state_.dJzdx_, dJzdx);
-    fdJzdt(ie, nroots, t, x, dx, edata);
+    fdJzdt(ie, nroots, t, x, dx, edata, fill);
     write_slice(derived_state_.dJzdt_, dJzdt);
 }
 
 void Model::add_partial_event_objective_sensitivity(
     std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
-    int const nroots, realtype const t, AmiVector const& x, ExpData const& edata
+    int const nroots, realtype const t, AmiVector const& x,
+    ExpData const& edata, bool const fill
 ) {
     if (!nz)
         return;
 
-    fdJzdp(ie, nroots, t, x, edata);
+    fdJzdp(ie, nroots, t, x, edata, fill);
     if (has_algebraic_states()) {
         // DAEs: event outputs of algebraic states depend on the parameters
         // via the algebraic equations
-        fdJzdx(ie, nroots, t, x, edata);
+        fdJzdx(ie, nroots, t, x, edata, fill);
         project_algebraic_objective_derivatives(
             t, x, derived_state_.dJzdx_, derived_state_.dJzdp_
         );
@@ -3091,10 +3092,12 @@ void Model::fdJzdsigmaz(
 
 void Model::fdJzdt(
     int const ie, int const nroots, realtype const t, AmiVector const& x,
-    AmiVector const& dx, ExpData const& edata
+    AmiVector const& dx, ExpData const& edata, bool const fill
 ) {
     derived_state_.dJzdt_.assign(nJ, 0.0);
-    if (!nz || edata.nt() == 0 || t >= edata.get_timepoint(edata.nt() - 1))
+    // The root function values of events that did not occur don't depend on
+    // the event time.
+    if (!nz || fill)
         return;
 
     fdJzdz(ie, nroots, t, x, edata);
@@ -3116,7 +3119,7 @@ void Model::fdJzdt(
 
 void Model::fdJzdp(
     int const ie, int const nroots, realtype t, AmiVector const& x,
-    ExpData const& edata
+    ExpData const& edata, bool const fill
 ) {
     if (!nz)
         return;
@@ -3148,7 +3151,7 @@ void Model::fdJzdp(
             || !edata.is_set_event_measurement(nroots, izt))
             continue;
 
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
+        if (!fill) {
             // with z
             amici_dgemm(
                 BLASLayout::colMajor, BLASTranspose::noTrans,
@@ -3187,7 +3190,7 @@ void Model::fdJzdp(
 
 void Model::fdJzdx(
     int const ie, int const nroots, realtype const t, AmiVector const& x,
-    ExpData const& edata
+    ExpData const& edata, bool const fill
 ) {
     // dJzdz         nJ x nz        x nztrue
     // dzdx          nz x nx_solver
@@ -3212,7 +3215,7 @@ void Model::fdJzdx(
             || !edata.is_set_event_measurement(nroots, izt))
             continue;
 
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
+        if (!fill) {
             // z
             amici_dgemm(
                 BLASLayout::colMajor, BLASTranspose::noTrans,

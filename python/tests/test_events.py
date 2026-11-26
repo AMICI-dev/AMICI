@@ -978,6 +978,130 @@ def test_event_outputs_llh(tempdir):
     assert np.isclose(rdata.llh, expected_llh, rtol=1e-12)
 
 
+@skip_on_valgrind
+def test_event_outputs_at_last_timepoint(tempdir):
+    """Events occurring exactly at the last output timepoint.
+
+    Their outputs enter the likelihood like those of any other event
+    occurrence, while those of the remaining event occurrences are filled in
+    with the root function values at that time.
+    """
+    from amici.sim.sundials import ParameterScaling
+
+    model_name = "test_event_outputs_at_last_timepoint"
+    antimony2amici(
+        """
+        k = 1; p = 2; q = 3; thr = 6; t1 = 5
+        x = 0; y = 0
+        x' = k
+        y' = k
+        # explicit trigger time
+        E1: at time >= t1: y = p
+        # state-dependent trigger
+        E2: at x >= thr: x = q
+        """,
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[
+            MC("obs_x", formula="x"),
+            MC("obs_y", formula="y"),
+            MC("z1", formula="p * y", event_id="E1"),
+            MC("z2", formula="q * x", event_id="E2"),
+        ],
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_parameter_scale(ParameterScaling.none)
+    assert model.get_free_parameter_ids() == ("k", "p", "q", "thr", "t1")
+    T = 5.0
+    model.set_timepoints([1.0, 2.0, T])
+    edata = ExpData(model)
+    edata.set_measurements(np.ones(model.nt() * model.nytrue))
+    edata.set_noise_scales(np.ones(model.nt() * model.nytrue))
+    n_max = model.n_max_event()
+    edata.set_event_measurements(np.ones(n_max * model.nztrue))
+    edata.set_event_noise_scales(np.ones(n_max * model.nztrue))
+    k, p, q = 1.0, 2.0, 3.0
+
+    def expected(thr, t1):
+        """Expected x(t), z, llh, sllh (w.r.t. k, p, q, thr, t1).
+
+        Each event occurs at most once, at T (E2 within roundoff before T).
+        """
+        e1, e2 = t1 <= T, thr < k * T
+        # states at T and their derivatives
+        if e1:
+            y_T, dy_T = p + k * (T - t1), [T - t1, 1, 0, 0, -k]
+        else:
+            y_T, dy_T = k * T, [T, 0, 0, 0, 0]
+        if e2:
+            x_T, dx_T = q + k * T - thr, [T, 0, 1, -1, 0]
+        else:
+            x_T, dx_T = k * T, [T, 0, 0, 0, 0]
+        # residuals and their derivatives:
+        # x and y at 1, 2, T
+        res = [k - 1, 2 * k - 1, x_T - 1, k - 1, 2 * k - 1, y_T - 1]
+        dres = [[1, 0, 0, 0, 0], [2, 0, 0, 0, 0], dx_T]
+        dres += [[1, 0, 0, 0, 0], [2, 0, 0, 0, 0], dy_T]
+        # event outputs at the trigger: z1 = p * y, z2 = q * x
+        z1, z2 = [], []
+        if e1:
+            z1.append(p * k * t1)
+            res.append(z1[-1] - 1)
+            dres.append([p * t1, k * t1, 0, 0, p * k])
+        if e2:
+            z2.append(q * thr)
+            res.append(z2[-1] - 1)
+            dres.append([0, 0, thr, q, 0])
+        # Filled-in occurrences: root function values at T
+        n_fill1, n_fill2 = n_max - len(z1), n_max - len(z2)
+        z1 += [p * y_T] * n_fill1
+        z2 += [q * x_T] * n_fill2
+        res += [T - t1] * n_fill1 + [x_T - thr] * n_fill2
+        dres += [[0, 0, 0, 0, -1]] * n_fill1
+        dres += [list(np.subtract(dx_T, [0, 0, 0, 1, 0]))] * n_fill2
+        res, dres = np.array(res), np.array(dres, dtype=float)
+        llh = -np.sum(0.5 * np.log(2 * np.pi) + 0.5 * res**2)
+        sllh = -res @ dres
+        return (
+            [k, 2 * k, x_T],
+            [k, 2 * k, y_T],
+            np.array([z1, z2]).T,
+            llh,
+            sllh,
+        )
+
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    for thr, t1, sensi_meths in [
+        # E1 occurs at T
+        (6.0, T, (SensitivityMethod.forward, SensitivityMethod.adjoint)),
+        # E2 is located within roundoff before T. The root-finding of the
+        # solver doesn't resolve it from T, so the root is returned at T.
+        # (Not adjoint sensitivities, for which the event is only reported
+        # after returning at T.)
+        # With the bug, this case does not terminate, so keep it last.
+        (T - 1e-14, 6.0, (SensitivityMethod.none, SensitivityMethod.forward)),
+    ]:
+        model.set_free_parameter_by_id("thr", thr)
+        model.set_free_parameter_by_id("t1", t1)
+        x, y, z, llh, sllh = expected(thr, t1)
+        # p and q only matter if E1 or E2 occur, respectively
+        assert np.sum(np.abs(sllh) > 1.0) >= 4
+        for sensi_meth in sensi_meths:
+            solver.set_sensitivity_method(sensi_meth)
+            rdata = run_simulation(model, solver, edata)
+            msg = f"thr={thr}, t1={t1}, {sensi_meth.name}"
+            assert rdata.status == AMICI_SUCCESS, msg
+            assert_allclose(rdata.by_id("x"), x, rtol=1e-8, err_msg=msg)
+            assert_allclose(rdata.by_id("y"), y, rtol=1e-8, err_msg=msg)
+            assert_allclose(rdata.z, z, rtol=1e-8, err_msg=msg)
+            assert_allclose(rdata.llh, llh, rtol=1e-8, err_msg=msg)
+            if sensi_meth != SensitivityMethod.none:
+                assert_allclose(
+                    rdata.sllh, sllh, rtol=1e-6, atol=1e-10, err_msg=msg
+                )
+
+
 @pytest.mark.filterwarnings(
     "ignore:Adjoint sensitivity analysis for models with discontinuous "
 )
