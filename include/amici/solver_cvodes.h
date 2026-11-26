@@ -117,6 +117,10 @@ class CVodeSolver : public Solver {
 
     bool reinit_post_process_f(realtype tnext) const override;
 
+    bool get_root_recheck() const override;
+
+    void set_root_recheck(bool recheck) const override;
+
     void reinit_post_process_b(realtype tnext) const override;
 
     /**

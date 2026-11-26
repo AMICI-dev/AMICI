@@ -90,15 +90,35 @@ class Solver {
     virtual std::string get_class_name() const = 0;
 
     /**
-     * @brief runs a forward simulation until the specified timepoint
+     * @brief Integrate the forward problem until a stop time is reached or a
+     * root is found.
+     *
+     * The solver takes single internal steps and does not step past `tstop`.
+     * It takes the same steps as a single `AMICI_NORMAL` call with stop time
+     * `tstop`, and counts solver calls (not steps) against the limit on the
+     * number of steps. Unlike
+     * `CVodeF`/`IDASolveF` in `AMICI_NORMAL` mode, a root located at
+     * `tstop` is reported before returning at `tstop`, and after a root
+     * return, further roots in the rest of the last step are searched for
+     * before returning at `tstop`.
+     *
+     * After each solver call, `on_step` (if set) is called. The
+     * interpolating polynomial of the last internal step is then available
+     * via get_state() and get_state_sensitivity() for times between the
+     * previous and the current return time (get_t()). A call may return
+     * without taking a new step, e.g., at a root found at the start of the
+     * call. After a reinitialization, the post-processing step is returned
+     * separately.
      *
      * Only root crossings that change the current Heaviside variables of
      * the model are reported (see apply_root_directions()).
      *
-     * @param tout next timepoint
-     * @return status flag
+     * @param tstop Stop time.
+     * @param on_step Called after each solver call that does not fail,
+     * including the last one.
+     * @return status flag of the last solver call
      */
-    int run(realtype tout) const;
+    int run(realtype tstop, std::function<void()> const& on_step = {}) const;
 
     /**
      * @brief makes a single step in the simulation
@@ -1409,6 +1429,27 @@ class Solver {
      * reinitialization
      */
     virtual bool reinit_post_process_f(realtype tnext) const = 0;
+
+    /**
+     * @brief Whether the solver re-checks the root functions at the start of
+     * the next call for roots at the last returned time.
+     *
+     * This is the `irfnd` flag of CVODES/IDAS. It is set after a root
+     * return. It is cleared at the start of a later call if the last return
+     * was before the end of the last step and no root is found there, and
+     * by `CVodeInit`/`CVodeReInit` (`IDAInit`/`IDAReInit`), but not by
+     * reinit().
+     *
+     * @return The flag.
+     */
+    virtual bool get_root_recheck() const = 0;
+
+    /**
+     * @brief Set the flag returned by get_root_recheck().
+     *
+     * @param recheck The flag.
+     */
+    virtual void set_root_recheck(bool recheck) const = 0;
 
     /**
      * @brief Postprocess the solver memory after a discontinuity in the

@@ -130,6 +130,10 @@ class IDASolver : public Solver {
     void set_non_linear_solver_b(int which) const override;
 
   protected:
+    bool get_root_recheck() const override;
+
+    void set_root_recheck(bool recheck) const override;
+
     /**
      * @brief Postprocessing of the solver memory after a discontinuity
      *
