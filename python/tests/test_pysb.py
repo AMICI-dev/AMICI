@@ -691,15 +691,18 @@ def test_pysb_named_sigma():
     ]
 
 
-def test_pysb_events_disable_conservation_laws(caplog):
-    """Conservation laws are turned off for PySB models with events, and
-    event assignments to non-states are rejected during import."""
+def test_pysb_events_conservation_laws():
+    """For PySB models with events, only constant species that aren't
+    changed by events are eliminated via conservation laws, and event
+    assignments to non-states are rejected during import."""
     from amici.importers.pysb import ode_model_from_pysb_importer
 
     model = pysb.Model("pysb_event_cl_test", _export=False)
     model.add_component(pysb.Monomer("A", ["b"], _export=False))
     model.add_component(pysb.Monomer("B", ["a"], _export=False))
+    model.add_component(pysb.Monomer("C", _export=False))
     model.add_component(pysb.Parameter("a0", 1.0, _export=False))
+    model.add_component(pysb.Parameter("c0", 1.0, _export=False))
     model.add_component(pysb.Parameter("k", 1.0, _export=False))
     model.add_initial(
         pysb.Initial(
@@ -709,6 +712,12 @@ def test_pysb_events_disable_conservation_laws(caplog):
     model.add_initial(
         pysb.Initial(
             model.monomers["B"](a=None), model.parameters["a0"], _export=False
+        )
+    )
+    # constant species `__s2`
+    model.add_initial(
+        pysb.Initial(
+            model.monomers["C"](), model.parameters["c0"], _export=False
         )
     )
     model.add_component(
@@ -730,16 +739,21 @@ def test_pysb_events_disable_conservation_laws(caplog):
             use_values_from_trigger_time=False,
         )
 
-    # without events, total A and total B are conserved
+    # without events: total A, total B, and the constant species C
     ode = ode_model_from_pysb_importer(model)
-    assert ode.num_cons_law() == 2
+    assert ode.num_cons_law() == 3
 
-    with caplog.at_level(logging.WARNING, logger="amici.importers.pysb"):
-        ode = ode_model_from_pysb_importer(
-            model, _events=[event(symbol_with_assumptions("__s0"))]
-        )
+    # with events: only the constant species, unless changed by an event
+    ode = ode_model_from_pysb_importer(
+        model, _events=[event(symbol_with_assumptions("__s0"))]
+    )
+    assert [str(cl.get_x_rdata()) for cl in ode.conservation_laws()] == [
+        "tcl_s2"
+    ]
+    ode = ode_model_from_pysb_importer(
+        model, _events=[event(symbol_with_assumptions("__s2"))]
+    )
     assert ode.num_cons_law() == 0
-    assert "Conservation laws are currently not supported" in caplog.text
 
     with pytest.raises(ValueError, match=r"\['foo'\].*not \(solver\) state"):
         ode_model_from_pysb_importer(
@@ -926,10 +940,11 @@ def test_chain_variables():
         # the dependencies via `w` are added at runtime
         ("xdot", "p"): [],
         ("xdot", "x"): [],
-        # `w` is substituted in per-event equations
-        ("deltax", "p"): [],
-        ("z", "p"): [],
-        ("rz", "p"): [],
+        # `w` is substituted in per-event equations, `tcl` is not
+        #  (see `DEModel._event_derivative`)
+        ("deltax", "p"): ["tcl"],
+        ("z", "p"): ["tcl"],
+        ("rz", "p"): ["tcl"],
     }
     actual = {
         (eq, var): de_model._chain_variables(eq, var) for eq, var in expected

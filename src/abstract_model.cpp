@@ -140,7 +140,7 @@ void AbstractModel::fdydx(
 void AbstractModel::
     fz(realtype* /*z*/, int const /*ie*/, realtype const /*t*/,
        realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-       realtype const* /*h*/) {
+       realtype const* /*h*/, realtype const* /*tcl*/) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
         "not implemented for this model!",
@@ -162,7 +162,7 @@ void AbstractModel::
 void AbstractModel::
     frz(realtype* /*rz*/, int const /*ie*/, realtype const /*t*/,
         realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-        realtype const* /*h*/) {
+        realtype const* /*h*/, realtype const* /*tcl*/) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
         "not implemented for this model!",
@@ -185,7 +185,8 @@ void AbstractModel::fsrz(
 void AbstractModel::fdzdp(
     realtype* /*dzdp*/, int const /*ie*/, realtype const /*t*/,
     realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/, int const /*ip*/
+    realtype const* /*h*/, realtype const* /*tcl*/, realtype const* /*dtcldp*/,
+    int const /*ip*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -197,7 +198,7 @@ void AbstractModel::fdzdp(
 void AbstractModel::fdzdx(
     realtype* /*dzdx*/, int const /*ie*/, realtype const /*t*/,
     realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/
+    realtype const* /*h*/, realtype const* /*tcl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -209,7 +210,7 @@ void AbstractModel::fdzdx(
 void AbstractModel::fdzdt(
     realtype* /*dzdt*/, int const /*ie*/, realtype const /*t*/,
     realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/
+    realtype const* /*h*/, realtype const* /*tcl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -221,7 +222,8 @@ void AbstractModel::fdzdt(
 void AbstractModel::fdrzdp(
     realtype* /*drzdp*/, int const /*ie*/, realtype const /*t*/,
     realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/, int const /*ip*/
+    realtype const* /*h*/, realtype const* /*tcl*/, realtype const* /*dtcldp*/,
+    int const /*ip*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -233,7 +235,7 @@ void AbstractModel::fdrzdp(
 void AbstractModel::fdrzdx(
     realtype* /*drzdx*/, int const /*ie*/, realtype const /*t*/,
     realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/
+    realtype const* /*h*/, realtype const* /*tcl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -245,8 +247,8 @@ void AbstractModel::fdrzdx(
 void AbstractModel::fdeltax(
     realtype* /*deltax*/, realtype const /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    int const /*ie*/, realtype const* /*xdot*/, realtype const* /*xdot_eval*/,
-    realtype const* /*x_eval*/
+    realtype const* /*tcl*/, int const /*ie*/, realtype const* /*xdot*/,
+    realtype const* /*xdot_eval*/, realtype const* /*x_eval*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -262,7 +264,8 @@ void AbstractModel::fdeltasx(
     realtype const* /*xdot*/, realtype const* /*xdot_eval*/,
     realtype const* /*xdot_pre*/, realtype const* /*sx*/,
     realtype const* /*sx_eval*/, realtype const* /*stau*/,
-    realtype const* /*tcl*/, realtype const* /*x_eval*/
+    realtype const* /*tcl*/, realtype const* /*dtcldp*/,
+    realtype const* /*x_eval*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -314,8 +317,9 @@ void AbstractModel::fstauB(
 void AbstractModel::fdeltaqB(
     realtype* /*deltaqB*/, realtype const /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*dx*/, int const /*ip*/, int const /*ie*/,
-    realtype const* /*x_eval*/, realtype const* /*xB*/
+    realtype const* /*dx*/, realtype const* /*tcl*/, realtype const* /*dtcldp*/,
+    int const /*ip*/, int const /*ie*/, realtype const* /*x_eval*/,
+    realtype const* /*xB*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
