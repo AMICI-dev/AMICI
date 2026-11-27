@@ -855,12 +855,26 @@ class ReturnData : public ModelDimensions {
      * @param stau Event-time sensitivity (forward sensitivities only,
      * see `Discontinuity::stau`)
      * @param edata ExpData instance carrying experimental data
-     * @param fill Whether these are the outputs of events that did not occur
-     * until the last output timepoint (see `Discontinuity::fill`)
      */
     void get_event_output(
         std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
-        std::vector<realtype> const& stau, ExpData const* edata, bool fill
+        std::vector<realtype> const& stau, ExpData const* edata
+    );
+
+    /**
+     * @brief Extracts the filled-in outputs for an event occurrence that did
+     * not happen (see `FilledEventOutputs`), expects that the model state was
+     * set appropriately.
+     *
+     * @param ie Event index
+     * @param iroot Occurrence index
+     * @param model model that was used in forward solve
+     * @param sol Solution state at which the outputs are filled in
+     * @param edata ExpData instance carrying experimental data
+     */
+    void get_filled_event_output(
+        int ie, int iroot, Model& model, SolutionState const& sol,
+        ExpData const* edata
     );
 
     /**
@@ -872,12 +886,10 @@ class ReturnData : public ModelDimensions {
      * @param sol Solution state the timepoint `it`
      * @param stau Event-time sensitivity (see `Discontinuity::stau`)
      * @param edata ExpData instance carrying experimental data
-     * @param fill Whether these are the outputs of events that did not occur
-     * until the last output timepoint (see `Discontinuity::fill`)
      */
     void get_event_sensis_fsa(
         int ie, Model& model, SolutionState const& sol,
-        std::vector<realtype> const& stau, ExpData const* edata, bool fill
+        std::vector<realtype> const& stau, ExpData const* edata
     );
 
     /**

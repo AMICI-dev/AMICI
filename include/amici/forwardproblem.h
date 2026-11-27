@@ -10,6 +10,7 @@
 #include "amici/vector.h"
 
 #include <optional>
+#include <utility>
 #include <vector>
 namespace amici {
 class ExpData;
@@ -170,7 +171,8 @@ struct Discontinuity {
     /**
      * Event-time sensitivity (shape `nplist`, see `Model::fstau`). For
      * secondary discontinuities, the one of the discontinuity that triggered
-     * them. Only populated for forward sensitivities.
+     * them. Only populated for forward sensitivities (see
+     * `Solver::computing_fsa`).
      */
     std::vector<realtype> stau;
 
@@ -189,13 +191,29 @@ struct Discontinuity {
      * preceding one (at the same time), whose event time it shares.
      */
     bool secondary_event{false};
+};
+
+/**
+ * @brief Event outputs that are filled in for the occurrences of events that
+ * did not happen until the end of the main simulation.
+ *
+ * For these, the event observables are evaluated at the state at the last
+ * output timepoint, and only the root function values enter the likelihood
+ * (`Jrz`).
+ */
+struct FilledEventOutputs {
+    /** Index of the output timepoint at which the outputs are filled in. */
+    int it{-1};
 
     /**
-     * Whether this is no actual discontinuity, but records the outputs of the
-     * events that did not occur until the last output timepoint
-     * (see `EventHandlingSimulator::fill_events`).
+     * The first filled-in occurrence for each event, i.e., the number of
+     * its occurrences until then (dimension: `ne`). Occurrences from there
+     * up to `n_max_event` are filled in.
      */
-    bool fill{false};
+    std::vector<int> first_slot;
+
+    /** The simulation state at which the outputs are filled in. */
+    SimulationState state;
 };
 
 /**
@@ -209,6 +227,19 @@ struct Discontinuity {
  */
 std::vector<int>
 compute_nroots(std::vector<Discontinuity> const& discs, int ne);
+
+/**
+ * @brief The filled-in event occurrences, in the order in which their
+ * outputs are processed.
+ *
+ * @param first_slot The first filled-in occurrence for each event, see
+ * `FilledEventOutputs::first_slot`.
+ * @param n_max_event Maximum number of occurrences per event.
+ * @return Pairs of event index and occurrence index, ordered by the number
+ * of preceding filled-in occurrences of the same event, then by event index.
+ */
+std::vector<std::pair<int, int>>
+filled_event_slots(std::vector<int> const& first_slot, int n_max_event);
 
 /**
  * @brief The FwdSimWorkspace class is used to store temporary simulation
@@ -320,6 +351,13 @@ struct PeriodResult {
 
     /** simulation state after simulation */
     SimulationState final_state_;
+
+    /**
+     * Event outputs to be filled in for event occurrences that did not happen.
+     * Only set for the main simulation if it reached the last (finite) output
+     * timepoint and there are such occurrences.
+     */
+    std::optional<FilledEventOutputs> filled_event_outputs;
 };
 
 /**
@@ -588,11 +626,8 @@ class EventHandlingSimulator {
      * @brief Extract output information for events
      *
      * @param edata experimental data
-     * @param fill Whether to record the outputs of all events that did not
-     * occur until the last output timepoint, instead of those of the events in
-     * `roots_found`.
      */
-    void store_event(ExpData const* edata, bool fill = false);
+    void store_event(ExpData const* edata);
 
     /**
      * @brief Execute everything necessary for the handling of data points
@@ -617,26 +652,14 @@ class EventHandlingSimulator {
     }
 
     /**
-     * @brief fills events at final timepoint if necessary
+     * @brief Record the event outputs to be filled in for the event
+     * occurrences that did not happen until now, if any.
      *
-     * @param nmaxevent maximal number of events
-     * @param edata experimental data
+     * See `PeriodResult::filled_event_outputs`.
+     *
+     * @param it Index of the current output timepoint
      */
-    void fill_events(int nmaxevent, ExpData const* edata) {
-        if (!std::ranges::any_of(ws_->nroots, [nmaxevent](int const curNRoots) {
-                return curNRoots < nmaxevent;
-            }))
-            return;
-
-        auto& disc = result.discs.emplace_back(ws_->sol.t);
-        disc.fill = true;
-        if (solver_->computing_asa()) {
-            // no event is applied, the backward problem keeps the state
-            disc.h_at_trigger = model_->get_model_state().h;
-            disc.total_cl_at_trigger = model_->get_model_state().total_cl;
-        }
-        store_event(edata, true);
-    }
+    void record_filled_event_outputs(int it);
 
     /** Initial time of the current period. */
     realtype t0_{NAN};
@@ -1003,6 +1026,17 @@ class ForwardProblem {
      */
     [[nodiscard]] AmiVectorArray const& get_state_sensitivity() const {
         return ws_.sol.sx;
+    }
+
+    /**
+     * @brief Get the event outputs to be filled in for event occurrences that
+     * did not happen during the main simulation.
+     *
+     * @return The filled-in event outputs, if any.
+     */
+    [[nodiscard]] std::optional<FilledEventOutputs> const&
+    get_filled_event_outputs() const {
+        return main_simulator_.result.filled_event_outputs;
     }
 
     /**

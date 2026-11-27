@@ -983,8 +983,8 @@ def test_event_outputs_at_last_timepoint(tempdir):
     """Events occurring exactly at the last output timepoint.
 
     Their outputs enter the likelihood like those of any other event
-    occurrence, while those of the remaining event occurrences are filled in
-    with the root function values at that time.
+    occurrence. The outputs of the remaining occurrences are filled in at
+    that time, with only the root function values entering the likelihood.
     """
     from amici.sim.sundials import ParameterScaling
 
@@ -996,7 +996,7 @@ def test_event_outputs_at_last_timepoint(tempdir):
         x' = k
         y' = k
         # explicit trigger time
-        E1: at time >= t1: y = p
+        E1: at time >= t1: y = p, x = x / 2
         # state-dependent trigger
         E2: at x >= thr: x = q
         """,
@@ -1018,14 +1018,20 @@ def test_event_outputs_at_last_timepoint(tempdir):
     edata.set_measurements(np.ones(model.nt() * model.nytrue))
     edata.set_noise_scales(np.ones(model.nt() * model.nytrue))
     n_max = model.n_max_event()
-    edata.set_event_measurements(np.ones(n_max * model.nztrue))
-    edata.set_event_noise_scales(np.ones(n_max * model.nztrue))
+    # Some unmeasured occurrences and occurrence-specific noise scales, to
+    # distinguish the occurrences in llh and sllh
+    mz = np.ones((n_max, model.nztrue))
+    mz[1, 1] = np.nan
+    mz[2, 0] = np.nan
+    sigma_z = 1.0 + 0.1 * np.arange(mz.size).reshape(mz.shape)
+    edata.set_event_measurements(mz.flatten())
+    edata.set_event_noise_scales(sigma_z.flatten())
     k, p, q = 1.0, 2.0, 3.0
 
     def expected(thr, t1):
-        """Expected x(t), z, llh, sllh (w.r.t. k, p, q, thr, t1).
+        """Expected x(t), y(t), z, rz, llh, sllh (w.r.t. k, p, q, thr, t1).
 
-        Each event occurs at most once, at T (E2 within roundoff before T).
+        Each event occurs at most once, at or before T.
         """
         e1, e2 = t1 <= T, thr < k * T
         # states at T and their derivatives
@@ -1033,60 +1039,82 @@ def test_event_outputs_at_last_timepoint(tempdir):
             y_T, dy_T = p + k * (T - t1), [T - t1, 1, 0, 0, -k]
         else:
             y_T, dy_T = k * T, [T, 0, 0, 0, 0]
+        assert not (e1 and e2)
         if e2:
             x_T, dx_T = q + k * T - thr, [T, 0, 1, -1, 0]
+        elif e1:
+            # the filled-in outputs of E2 depend on the update of x by E1
+            x_T, dx_T = k * (T - t1 / 2), [T - t1 / 2, 0, 0, 0, -k / 2]
         else:
             x_T, dx_T = k * T, [T, 0, 0, 0, 0]
-        # residuals and their derivatives:
-        # x and y at 1, 2, T
+        # x and y at 1, 2, T (sigma = 1), events after 2
         res = [k - 1, 2 * k - 1, x_T - 1, k - 1, 2 * k - 1, y_T - 1]
         dres = [[1, 0, 0, 0, 0], [2, 0, 0, 0, 0], dx_T]
         dres += [[1, 0, 0, 0, 0], [2, 0, 0, 0, 0], dy_T]
-        # event outputs at the trigger: z1 = p * y, z2 = q * x
-        z1, z2 = [], []
-        if e1:
-            z1.append(p * k * t1)
-            res.append(z1[-1] - 1)
-            dres.append([p * t1, k * t1, 0, 0, p * k])
-        if e2:
-            z2.append(q * thr)
-            res.append(z2[-1] - 1)
-            dres.append([0, 0, thr, q, 0])
-        # Filled-in occurrences: root function values at T
-        n_fill1, n_fill2 = n_max - len(z1), n_max - len(z2)
-        z1 += [p * y_T] * n_fill1
-        z2 += [q * x_T] * n_fill2
-        res += [T - t1] * n_fill1 + [x_T - thr] * n_fill2
-        dres += [[0, 0, 0, 0, -1]] * n_fill1
-        dres += [list(np.subtract(dx_T, [0, 0, 0, 1, 0]))] * n_fill2
         res, dres = np.array(res), np.array(dres, dtype=float)
         llh = -np.sum(0.5 * np.log(2 * np.pi) + 0.5 * res**2)
         sllh = -res @ dres
+        # event outputs at the trigger: z1 = p * y, z2 = q * x
+        # (occurrence, iz, residual, derivative of the residual)
+        ev = []
+        z1, z2 = [], []
+        if e1:
+            z1.append(p * k * t1)
+            ev.append((0, 0, z1[-1] - mz[0, 0], [p * t1, k * t1, 0, 0, p * k]))
+        if e2:
+            z2.append(q * thr)
+            ev.append((0, 1, z2[-1] - mz[0, 1], [0, 0, thr, q, 0]))
+        # Filled-in occurrences: outputs at T, root function values enter
+        # the likelihood
+        rz = np.zeros((n_max, 2))
+        for i in range(len(z1), n_max):
+            rz[i, 0] = T - t1
+            ev.append((i, 0, T - t1, [0, 0, 0, 0, -1]))
+        for i in range(len(z2), n_max):
+            rz[i, 1] = x_T - thr
+            ev.append((i, 1, x_T - thr, np.subtract(dx_T, [0, 0, 0, 1, 0])))
+        z1 += [p * y_T] * (n_max - len(z1))
+        z2 += [q * x_T] * (n_max - len(z2))
+        for i, iz, r, d in ev:
+            if np.isnan(mz[i, iz]):
+                continue
+            s = sigma_z[i, iz]
+            llh -= 0.5 * np.log(2 * np.pi) + np.log(s) + 0.5 * (r / s) ** 2
+            sllh -= r / s**2 * np.asarray(d, dtype=float)
         return (
             [k, 2 * k, x_T],
             [k, 2 * k, y_T],
             np.array([z1, z2]).T,
+            rz,
             llh,
             sllh,
         )
 
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
+    all_sensi_meths = (
+        SensitivityMethod.none,
+        SensitivityMethod.forward,
+        SensitivityMethod.adjoint,
+    )
     for thr, t1, sensi_meths in [
         # E1 occurs at T
-        (6.0, T, (SensitivityMethod.forward, SensitivityMethod.adjoint)),
+        (6.0, T, all_sensi_meths),
+        # E2 occurs once before T (x is reset to q >= thr), E1 doesn't occur
+        (2.5, 6.0, all_sensi_meths),
         # E2 is located within roundoff before T. The root-finding of the
         # solver doesn't resolve it from T, so the root is returned at T.
-        # (Not adjoint sensitivities, for which the event is only reported
-        # after returning at T.)
-        # With the bug, this case does not terminate, so keep it last.
-        (T - 1e-14, 6.0, (SensitivityMethod.none, SensitivityMethod.forward)),
+        # (Not with adjoint sensitivities: then, the solver only reports the
+        # root after returning at T, i.e., after the end of the simulation.)
+        # If such events are mishandled, this case may not terminate, so keep
+        # it last.
+        (T - 1e-14, 6.0, all_sensi_meths[:2]),
     ]:
         model.set_free_parameter_by_id("thr", thr)
         model.set_free_parameter_by_id("t1", t1)
-        x, y, z, llh, sllh = expected(thr, t1)
+        x, y, z, rz, llh, sllh = expected(thr, t1)
         # p and q only matter if E1 or E2 occur, respectively
-        assert np.sum(np.abs(sllh) > 1.0) >= 4
+        assert np.sum(np.abs(sllh) > 0.1) >= 4
         for sensi_meth in sensi_meths:
             solver.set_sensitivity_method(sensi_meth)
             rdata = run_simulation(model, solver, edata)
@@ -1095,6 +1123,7 @@ def test_event_outputs_at_last_timepoint(tempdir):
             assert_allclose(rdata.by_id("x"), x, rtol=1e-8, err_msg=msg)
             assert_allclose(rdata.by_id("y"), y, rtol=1e-8, err_msg=msg)
             assert_allclose(rdata.z, z, rtol=1e-8, err_msg=msg)
+            assert_allclose(rdata.rz, rz, rtol=1e-8, atol=1e-12, err_msg=msg)
             assert_allclose(rdata.llh, llh, rtol=1e-8, err_msg=msg)
             if sensi_meth != SensitivityMethod.none:
                 assert_allclose(
@@ -2133,30 +2162,44 @@ def test_event_noise_parameter_derivative(tempdir):
     for sigma_from_edata in (False, True):
         edata = ExpData(model)
         mz = np.full(model.n_max_event() * model.nztrue, np.nan)
-        mz[0] = 1.0
+        # E1 occurs once; the second occurrence is filled in at the last
+        # timepoint, where only the root function value `time - 1` enters
+        mz[:2] = 1.0
         edata.set_event_measurements(mz)
         sigma_z = np.full_like(mz, np.nan)
         if sigma_from_edata:
-            sigma_z[0] = sd
+            sigma_z[:2] = sd
         edata.set_event_noise_scales(sigma_z)
 
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
-        solver.set_sensitivity_method(SensitivityMethod.forward)
-        rdata = run_simulation(model, solver, edata)
-        assert rdata.status == AMICI_SUCCESS
+        for sensi_meth in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            solver.set_sensitivity_method(sensi_meth)
+            rdata = run_simulation(model, solver, edata)
+            msg = f"{sigma_from_edata=}, {sensi_meth.name}"
+            assert rdata.status == AMICI_SUCCESS, msg
+            assert_allclose(rdata.rz[1, 0], t[-1] - 1, rtol=1e-8, err_msg=msg)
 
-        if sigma_from_edata:
-            expected = 0.0
-        else:
-            res = rdata.z[0, 0] - mz[0]
-            expected = -1 / sd + res**2 / sd**3
-            assert abs(expected) > 1
-        assert np.isclose(rdata.sllh[1], expected, atol=1e-6), sigma_from_edata
-        # d sigma_z1 / d (k, sd)
-        assert_allclose(
-            rdata.ssigmaz[0, :, 0], [0, 0 if sigma_from_edata else 1]
-        )
+            if sigma_from_edata:
+                expected = 0.0
+            else:
+                res = rdata.z[0, 0] - mz[0]
+                rz = rdata.rz[1, 0]
+                expected = (-1 / sd + res**2 / sd**3) + (
+                    -1 / sd + rz**2 / sd**3
+                )
+                assert abs(-1 / sd + rz**2 / sd**3) > 1
+            assert np.isclose(rdata.sllh[1], expected, atol=1e-6), msg
+            if sensi_meth == SensitivityMethod.forward:
+                # d sigma_z1 / d (k, sd)
+                assert_allclose(
+                    rdata.ssigmaz[:2, :, 0],
+                    [[0, 0 if sigma_from_edata else 1]] * 2,
+                    err_msg=msg,
+                )
 
 
 @skip_on_valgrind
@@ -5615,6 +5658,8 @@ def test_dae_adjoint_event_output_algebraic_state(tempdir):
         0 = y - p * x^2
         E1: at time > 1: c = c + 1
         E2: at x < 0.5: c = c + 1
+        # does not occur
+        E3: at y > 5: c = c + 1
         """,
         model_name=model_name,
         output_dir=tempdir,
@@ -5622,6 +5667,7 @@ def test_dae_adjoint_event_output_algebraic_state(tempdir):
             MC("obs_x", formula="x"),
             MC("z1", formula="y", event_id="E1"),
             MC("z2", formula="y", event_id="E2"),
+            MC("z3", formula="y", event_id="E3"),
         ],
     )
     model = import_model_module(model_name, tempdir).get_model()
@@ -5650,6 +5696,31 @@ def test_dae_adjoint_event_output_algebraic_state(tempdir):
         assert rdata.status == AMICI_SUCCESS, method
         assert_allclose(
             rdata.sllh, sllh_expected, rtol=1e-6, err_msg=method.name
+        )
+
+    # Also measure occurrences that are filled in at the last timepoint,
+    # for which only the root function values enter the likelihood:
+    # the second one of E2 (`0.5 - x`) and the first two of E3 (`y - 5`,
+    # depending on the algebraic state)
+    T = 3.0
+    x_T = np.exp(-k * T)
+    rz2, drz2 = 0.5 - x_T, np.array([T * x_T, 0.0])
+    rz3, drz3 = p * x_T**2 - 5, np.array([-2 * p * T * x_T**2, x_T**2])
+    mz = np.full((model.n_max_event(), model.nztrue), np.nan)
+    mz[0, :2] = 0.1
+    mz[1, 1] = 1.0
+    mz[:2, 2] = 1.0
+    edata.set_event_measurements(mz.flatten())
+    sllh_expected_filled = sllh_expected - rz2 * drz2 - 2 * rz3 * drz3
+    assert np.all(np.abs(sllh_expected_filled - sllh_expected) > 0.05)
+    for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS, method
+        assert_allclose(rdata.rz[1, 1], rz2, rtol=1e-8, err_msg=method.name)
+        assert_allclose(rdata.rz[:2, 2], rz3, rtol=1e-8, err_msg=method.name)
+        assert_allclose(
+            rdata.sllh, sllh_expected_filled, rtol=1e-6, err_msg=method.name
         )
 
 

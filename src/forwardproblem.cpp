@@ -297,7 +297,7 @@ void EventHandlingSimulator::run(
     // the last output timepoint of the main simulation, not at the end of a
     // presimulation or before post-equilibration.
     if (model_->nz > 0 && at_last_output_timepoint()) {
-        fill_events(model_->n_max_event(), edata);
+        record_filled_event_outputs(model_->nt() - 1);
     }
 
     result.final_state_ = {.sol = ws_->sol, .mod = model_->get_model_state()};
@@ -1020,18 +1020,7 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
     }
 }
 
-void EventHandlingSimulator::store_event(
-    ExpData const* edata, bool const fill
-) {
-    if (fill) {
-        model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
-        for (int ie = 0; ie < model_->ne; ie++) {
-            ws_->roots_found.at(ie)
-                = (ws_->nroots.at(ie) < model_->n_max_event()) ? 1 : 0;
-        }
-        result.discs.back().root_info = ws_->roots_found;
-    }
-
+void EventHandlingSimulator::store_event(ExpData const* edata) {
     if (get_root_counter() < get_event_counter()) {
         // update stored state (sensi)
         result.event_states_.at(get_root_counter()) = get_simulation_state();
@@ -1046,8 +1035,8 @@ void EventHandlingSimulator::store_event(
         if (ws_->nroots.at(ie) >= model_->n_max_event())
             continue;
 
-        // only consider transitions false -> true or event filling
-        if (ws_->roots_found.at(ie) != 1 && !fill) {
+        // only consider transitions false -> true
+        if (ws_->roots_found.at(ie) != 1) {
             continue;
         }
 
@@ -1061,18 +1050,25 @@ void EventHandlingSimulator::store_event(
                     model_->nx_solver * model_->nJ
                 ),
                 dJzdt, ie, ws_->nroots.at(ie), ws_->sol.t, ws_->sol.x,
-                ws_->sol.dx, *edata, fill
+                ws_->sol.dx, *edata
             );
             for (int iJ = 0; iJ < model_->nJ; ++iJ)
                 disc_dJzdt[iJ] += dJzdt[iJ];
         }
         ws_->nroots.at(ie)++;
     }
+}
 
-    if (fill) {
-        // loop until all events are filled
-        fill_events(model_->n_max_event(), edata);
-    }
+void EventHandlingSimulator::record_filled_event_outputs(int const it) {
+    auto const nmax = model_->n_max_event();
+    if (std::ranges::none_of(ws_->nroots, [nmax](int const nroots) {
+            return nroots < nmax;
+        }))
+        return;
+
+    result.filled_event_outputs = FilledEventOutputs{
+        .it = it, .first_slot = ws_->nroots, .state = get_simulation_state()
+    };
 }
 
 void EventHandlingSimulator::store_state_at_trigger(
@@ -1565,6 +1561,20 @@ ForwardProblem::get_adjoint_updates(Model& model, ExpData const& edata) {
                 edata
             );
         }
+
+        // The filled-in event outputs enter at the same output timepoint
+        if (auto const& filled = get_filled_event_outputs()) {
+            model.set_model_state(filled->state.mod);
+            auto const dJydx_it
+                = slice(dJydx, filled->it, model.nx_solver * model.nJ);
+            for (auto const [ie, iroot] :
+                 filled_event_slots(filled->first_slot, model.n_max_event())) {
+                model.add_adjoint_state_event_regularization_update(
+                    dJydx_it, ie, iroot, filled->state.sol.t,
+                    filled->state.sol.x, edata
+                );
+            }
+        }
     }
 
     if (posteq_problem_.has_value()) {
@@ -1599,6 +1609,18 @@ compute_nroots(std::vector<Discontinuity> const& discs, int ne) {
         }
     }
     return nroots;
+}
+
+std::vector<std::pair<int, int>>
+filled_event_slots(std::vector<int> const& first_slot, int const n_max_event) {
+    std::vector<std::pair<int, int>> slots;
+    for (int level = 0; level < n_max_event; ++level) {
+        for (int ie = 0; ie < gsl::narrow<int>(first_slot.size()); ++ie) {
+            if (first_slot[ie] + level < n_max_event)
+                slots.emplace_back(ie, first_slot[ie] + level);
+        }
+    }
+    return slots;
 }
 
 /**
