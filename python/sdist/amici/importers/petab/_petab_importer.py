@@ -67,7 +67,6 @@ _RESERVED_IMPORT_KWARGS = frozenset(
         "compile",
         "skip_if_unchanged",
         "hybridization",
-        "pysb_model_has_obs_and_noise",
         "_events",
         "_parameter_targets",
         # required for PEtab semantics
@@ -647,7 +646,22 @@ class PetabImporter:
             f"Writing model code to '{self.output_dir}'."
         )
 
-        observation_model = self._get_observation_model()
+        # `_add_observation_model_pysb` added the observable formulas to the
+        #  PySB model as expressions named by the observable IDs. Drop the
+        #  formulas, so that the measurement channels reference these
+        #  expressions by ID.
+        # TODO(#3294): Pass the formulas directly instead, without adding
+        #  them to the PySB model. This avoids the additional model
+        #  expressions.
+        observation_model = [
+            MeasurementChannel(
+                channel.id,
+                name=channel.name,
+                noise_distribution=channel.noise_distribution,
+                sigma=channel.sigma,
+            )
+            for channel in self._get_observation_model()
+        ]
 
         logger.info(f"#Observables: {len(observation_model)}")
         logger.debug(f"Observables: {observation_model}")
@@ -682,7 +696,6 @@ class PetabImporter:
                 output_dir=self.output_dir,
                 observation_model=observation_model,
                 verbose=self._verbose,
-                pysb_model_has_obs_and_noise=True,
                 skip_if_unchanged=skip_if_unchanged,
                 _parameter_targets=self._parameter_targets,
                 **self._import_kwargs,
@@ -696,7 +709,6 @@ class PetabImporter:
                 verbose=True,
                 fixed_parameters=fixed_parameters,
                 observation_model=observation_model,
-                pysb_model_has_obs_and_noise=True,
                 compile=self._compile,
                 _events=self._events,
                 skip_if_unchanged=skip_if_unchanged,

@@ -1928,25 +1928,25 @@ def test_pysb_observation_model_time():
         model,
         observation_model=[
             MeasurementChannel(
+                # as in `_do_import_pysb`, reference the expressions added
+                #  by `_add_observation_model_pysb`
                 id_=obs.id,
-                formula=obs.formula,
                 noise_distribution=obs.noise_distribution,
                 sigma=obs.noise_formula,
             )
             for obs in problem.observables
         ],
         compute_conservation_laws=False,
-        pysb_model_has_obs_and_noise=True,
     )
     # the output parameter `t` is renamed to avoid the clash with time
     amici_t_par = next(
         p.get_sym() for p in ode.free_parameters() if p.get_name() == "t"
     )
     assert amici_t_par != amici_time_symbol
-    for expr in (
-        ode.observables()[0].get_val(),
-        ode.sigma_ys()[0].get_val(),
-    ):
+    w = {str(x.get_sym()): x.get_val() for x in ode.expressions()}
+    assert str(ode.observables()[0].get_val()) == "obs_t"
+    assert str(ode.sigma_ys()[0].get_val()) == "obs_t_sigma"
+    for expr in (w["obs_t"], w["obs_t_sigma"]):
         assert amici_time_symbol in expr.free_symbols
         assert amici_t_par in expr.free_symbols
 
