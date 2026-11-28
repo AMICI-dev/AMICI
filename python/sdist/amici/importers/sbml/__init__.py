@@ -282,6 +282,8 @@ class SbmlImporter:
         # model; used to disambiguate further derived names against, see
         # `_make_derived_name_unique`
         self._claimed_derived_names: set[str] = set()
+        # all names taken while `_frozen_symbol_names` is active
+        self._taken_names_snapshot: set[str] | None = None
 
     def sbml2amici(
         self,
@@ -2341,12 +2343,15 @@ class SbmlImporter:
         elif observation_model is None:
             self._generate_default_observables()
 
-        add_log_likelihoods(
-            self._symbols,
-            observation_model,
-            sympify=self._sympify,
-            make_derived_name_unique=self._make_derived_name_unique,
-        )
+        # the log-likelihood processing only adds symbols named by
+        #  `_make_derived_name_unique`, a few per observable
+        with self._frozen_symbol_names():
+            add_log_likelihoods(
+                self._symbols,
+                observation_model,
+                sympify=self._sympify,
+                make_derived_name_unique=self._make_derived_name_unique,
+            )
 
         if observation_model:
             self._check_undeclared_observation_model_symbols(observation_model)
@@ -3139,12 +3144,32 @@ class SbmlImporter:
 
         See :func:`amici.importers.utils.make_name_unique`.
         """
-        taken = {
-            s.name for symbols in self._symbols.values() for s in symbols
-        } | self._claimed_derived_names
+        if self._taken_names_snapshot is not None:
+            # `make_name_unique` adds the new name to the snapshot
+            taken = self._taken_names_snapshot
+        else:
+            taken = {
+                s.name for symbols in self._symbols.values() for s in symbols
+            } | self._claimed_derived_names
         unique_name = make_name_unique(name, taken)
         self._claimed_derived_names.add(unique_name)
         return unique_name
+
+    @contextlib.contextmanager
+    def _frozen_symbol_names(self):
+        """Collect the names taken in the model once for a block of
+        :meth:`_make_derived_name_unique` calls, instead of once per call.
+
+        Only valid if the block adds no symbols other than those named by
+        :meth:`_make_derived_name_unique`, and renames none.
+        """
+        self._taken_names_snapshot = {
+            s.name for symbols in self._symbols.values() for s in symbols
+        } | self._claimed_derived_names
+        try:
+            yield
+        finally:
+            self._taken_names_snapshot = None
 
     def _sympify(
         self,

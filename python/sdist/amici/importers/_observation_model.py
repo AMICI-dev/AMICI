@@ -284,9 +284,11 @@ def _process_log_likelihood(
         sigmas = {obs_id: sympify(sigma) for obs_id, sigma in sigmas.items()}
         obs_syms = set(symbols[obs_symbol].keys())
         for obs_id in symbols[obs_symbol]:
-            if (sigma := sigmas.get(str(obs_id))) and sigma.has(
-                *(obs_syms - {obs_id})
-            ):
+            # (intersecting free symbols instead of `sigma.has(...)` with
+            #  all other observables, which is quadratic in their number)
+            if (sigma := sigmas.get(str(obs_id))) and (
+                sigma.free_symbols & obs_syms
+            ) - {obs_id}:
                 raise ValueError(
                     f"Sigma expression for {obs_id} ({sigma}) must not "
                     f"contain any observable symbols other than {obs_id}."
