@@ -907,6 +907,31 @@ def test_precomputed_xdot_derivatives(compute_conservation_laws):
         de_model._set_precomputed("dxdotdw", precomputed["dxdotdw"])
 
 
+def test_dtaudp_root_depending_on_total():
+    """`dtaudp` includes direct dependencies of the root functions on
+    conservation law totals."""
+    de_model = _conservation_law_root_model()
+    # the conserved total enters the root functions only via `w`
+    assert de_model.eq("drootdtcl").is_zero_matrix
+    dtaudp_via_w = de_model.eq("dtaudp")
+    assert any(not dtaudp.is_zero_matrix for dtaudp in dtaudp_via_w)
+
+    drootdtcl = sp.ones(*de_model.eq("drootdtcl").shape)
+    for name in ("drootdp", "stau_explicit", "dtaudp"):
+        de_model._eqs.pop(name, None)
+    de_model._eqs["drootdtcl"] = drootdtcl
+    dtcldp = de_model.sym("dtcldp")
+    assert not dtcldp.is_zero_matrix
+    drootdt_total = de_model.eq("drootdt_total")
+    for ie, dtaudp in enumerate(de_model.eq("dtaudp")):
+        assert not drootdt_total[ie].is_zero
+        assert sp.simplify(
+            dtaudp
+            - dtaudp_via_w[ie]
+            - drootdtcl[ie, :] * dtcldp / drootdt_total[ie]
+        ).is_zero_matrix
+
+
 def test_total_derivatives():
     """Total derivatives match the derivatives of the fully substituted
     formulas."""

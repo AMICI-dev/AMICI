@@ -2214,21 +2214,9 @@ class DEModel:
             ]
 
         elif name == "dtaudp":
-            drootdp_explicit = smart_jacobian(self.eq("root"), self.sym("p"))
-            drootdt_total = self.eq("drootdt_total")
-            drootdw = self.eq("drootdw")
-            drootdp = self.eq("drootdp")
-            dwdp = self.eq("dwdp")
-            self._eqs[name] = [
-                (
-                    # drootdp + drootdw * dwdp
-                    drootdp_explicit[ie, :] + drootdw[ie, :] * dwdp
-                )
-                / drootdt_total[ie]
-                if not drootdt_total[ie].is_zero
-                else sp.zeros(*drootdp[ie, :].shape)
-                for ie in range(self.num_events())
-            ]
+            # drootdp / drootdt_total, including the dependencies via `w`
+            #  and `tcl`
+            self._eqs[name] = list(self.eq("stau_explicit"))
 
         elif name == "deltasx":
             if (
