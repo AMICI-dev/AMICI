@@ -7,7 +7,14 @@ sympy defines an object or function with that name. In particular, `pi`,
 `E`, `I`, `oo`, `nan`, `true`, and `false` no longer denote constants or
 booleans; use, e.g., `exp(1)` or `acos(-1)` instead. Names such as `re`,
 `ff`, or `factor` can now be used as symbols. `gamma`, `beta`, and `zeta`
-are symbols unless called as functions.
+are symbols unless called as functions. Called names refer to sympy's
+mathematical functions (e.g., `exp`, `sqrt`, `Max`, `Piecewise`), and
+`abs`, `pow`, `min`, and `max` to their sympy equivalents. Other called
+names, including sympy functions that operate on expressions (e.g.,
+`diff`, `simplify`, `rem`), are undefined functions. Previously, these
+were evaluated at parse time, which could silently give wrong results.
+Attribute access, string literals, and strings that don't evaluate to an
+expression (e.g., `None`) are rejected.
 Use `time` for the model time in `MeasurementChannel` formulas and sigmas.
 SBML import now checks measurement channels for symbols that the generated
 model code can't access, and raises a `ValueError` early instead of
