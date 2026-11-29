@@ -146,7 +146,10 @@ struct ModelStateDerived {
         , dwdp_hierarchical_(other.dwdp_hierarchical_)
         , dwdw_(other.dwdw_)
         , dwdx_hierarchical_(other.dwdx_hierarchical_)
-        , dJydy_dense_(other.dJydy_dense_) {
+        , dJydy_dense_(other.dJydy_dense_)
+        , w_vector_(other.w_vector_)
+        , w_vector_tmp_(other.w_vector_tmp_)
+        , w_vector_tmp2_(other.w_vector_tmp2_) {
         // Update the SUNContext of all SUNDIALS objects
         J_.set_ctx(sunctx_);
         JB_.set_ctx(sunctx_);
@@ -457,6 +460,17 @@ struct ModelStateDerived {
 
     /** Temporary storage for dense dJydy (dimension: `nJ` x `ny`) */
     SUNMatrixWrapper dJydy_dense_;
+
+    /** Temporary storage of a vector-`dxdotdw` product (dimension: `nw`) */
+    std::vector<realtype> w_vector_;
+
+    /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
+     */
+    std::vector<realtype> w_vector_tmp_;
+
+    /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
+     */
+    std::vector<realtype> w_vector_tmp2_;
 };
 
 /**

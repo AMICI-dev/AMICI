@@ -549,6 +549,18 @@ class Model_DAE : public Model {
     void fdxdotdw(realtype t, const_N_Vector x, const_N_Vector dx);
 
     /**
+     * @brief Partial derivative of dx/dt wrt model parameters p, without the
+     * chain rule through w (stored in `dxdotdp_explicit`)
+     *
+     * Requires `w` for the current state.
+     *
+     * @param t timepoint
+     * @param x_pos Vector with the (positified) states
+     * @param dx Vector with the derivative states
+     */
+    void fdxdotdp_explicit(realtype t, const_N_Vector x_pos, const_N_Vector dx);
+
+    /**
      * @brief Model specific implementation of fM
      *
      * @param M mass matrix

@@ -21,7 +21,10 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     , w_(dim.nw)
     , x_rdata_(dim.nx_rdata, 0.0)
     , sx_rdata_(dim.nx_rdata, 0.0)
-    , x_pos_tmp_(dim.nx_solver, sunctx_) {
+    , x_pos_tmp_(dim.nx_solver, sunctx_)
+    , w_vector_(dim.nw)
+    , w_vector_tmp_(dim.nw)
+    , w_vector_tmp2_(dim.nw) {
     dwdw_ = SUNMatrixWrapper(dim.nw, dim.nw, dim.ndwdw, CSC_MAT, sunctx_);
     // size dynamically adapted for dwdx_ and dwdp_
     dwdx_ = SUNMatrixWrapper(dim.nw, dim.nx_solver, 0, CSC_MAT, sunctx_);

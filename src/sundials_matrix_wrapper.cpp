@@ -277,6 +277,45 @@ void SUNMatrixWrapper::multiply(
     }
 }
 
+void SUNMatrixWrapper::transpose_multiply(
+    gsl::span<realtype> c, gsl::span<realtype const> b,
+    gsl::span<int const> cols
+) const {
+    if (!matrix_)
+        return;
+
+    if (matrix_id() != SUNMATRIX_SPARSE || sparsetype() != CSC_MAT)
+        throw std::domain_error("Not Implemented.");
+
+    assert(rows() == gsl::narrow<sunindextype>(b.size()));
+    assert(
+        cols.empty() ? columns() == gsl::narrow<sunindextype>(c.size())
+                     : cols.size() == c.size()
+    );
+
+    if (!num_nonzeros())
+        return;
+
+    // A[:,icol]^T * b, skipping rows in which b is zero
+    auto const column_product = [this, b](sunindextype const icol) {
+        realtype product = 0.0;
+        auto const idx_next_col = get_indexptr(icol + 1);
+        for (auto idx = get_indexptr(icol); idx < idx_next_col; ++idx) {
+            if (auto const b_row = b[get_indexval(idx)]; b_row != 0.0)
+                product += get_data(idx) * b_row;
+        }
+        return product;
+    };
+
+    if (cols.empty()) {
+        for (sunindextype icol = 0; icol < columns(); ++icol)
+            c[icol] += column_product(icol);
+    } else {
+        for (std::size_t icols = 0; icols < cols.size(); ++icols)
+            c[icols] += column_product(cols[icols]);
+    }
+}
+
 void SUNMatrixWrapper::multiply(
     N_Vector c, const_N_Vector b, gsl::span<int const> cols, bool transpose
 ) const {

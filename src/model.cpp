@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <optional>
 #include <regex>
@@ -3329,12 +3330,13 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
     }
 }
 
-void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
+void Model::fdwdp_partial(
+    realtype const t, realtype const* x, bool const include_static
+) {
     if (!nw)
         return;
 
     fw(t, x, include_static);
-    derived_state_.dwdp_.zero();
     if (!ndwdp)
         return;
     fsspl(t);
@@ -3351,6 +3353,45 @@ void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
         state_.stotal_cl.data(), derived_state_.spl_.data(),
         derived_state_.sspl_.data(), include_static
     );
+}
+
+void Model::add_vector_dwdp_product(
+    gsl::span<realtype> c, gsl::span<realtype> v
+) {
+    if (!nw || !ndwdp)
+        return;
+
+    // dwdp = sum_{k=0}^{w_recursion_depth} dwdw^k * dwdp_partial, hence
+    //  v^T * dwdp = (sum_k (dwdw^T)^k * v)^T * dwdp_partial.
+    //  Accumulate the sum in `v`; `term` holds (dwdw^T)^k * v.
+    // `transpose_multiply` skips the rows for which the vector is zero. As
+    //  with sparse matrix products, derivatives of expressions that `v` does
+    //  not depend on are not used, even if they are not finite.
+    if (w_recursion_depth > 0) {
+        auto& term = derived_state_.w_vector_tmp_;
+        auto& next_term = derived_state_.w_vector_tmp2_;
+        std::ranges::copy(v, term.begin());
+        for (int irecursion = 1; irecursion <= w_recursion_depth;
+             irecursion++) {
+            std::ranges::fill(next_term, 0.0);
+            derived_state_.dwdw_.transpose_multiply(next_term, term);
+            std::ranges::transform(v, next_term, v.begin(), std::plus<>{});
+            std::swap(term, next_term);
+        }
+    }
+    derived_state_.dwdp_hierarchical_.at(0).transpose_multiply(
+        c, v, state_.plist
+    );
+}
+
+void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
+    if (!nw)
+        return;
+
+    fdwdp_partial(t, x, include_static);
+    derived_state_.dwdp_.zero();
+    if (!ndwdp)
+        return;
 
     for (int irecursion = 1; irecursion <= w_recursion_depth; irecursion++) {
         derived_state_.dwdw_.sparse_multiply(
