@@ -1775,8 +1775,7 @@ class DEModel:
             # Stored with compressed rows, i.e., as the transposed matrix in
             #  compressed sparse column format, for direct access to the
             #  derivatives of each observable (sigma). These matrices have
-            #  `ny` rows, so they are never represented densely. `dydx` is
-            #  already transposed (`nx` x `ny`).
+            #  `ny` rows, so they are never represented densely.
             (
                 symbol_col_ptrs,
                 symbol_row_vals,
@@ -1784,7 +1783,7 @@ class DEModel:
                 symbol_list,
                 sparse_matrix,
             ) = csc_matrix(
-                matrix if name == "dydx" else matrix.T,
+                matrix.T,
                 rownames=colnames,
                 colnames=rownames,
                 pattern_only=name in nobody_functions,
@@ -2523,12 +2522,6 @@ class DEModel:
             # Equations are there, but symbols for roots must be added
             self.sym("h")
 
-        if name in {"Jy", "Jz", "Jrz", "dydx"}:
-            self._eqs[name] = self._eqs[name].transpose()
-
-        if name in {"dzdx", "drzdx"}:
-            self._eqs[name] = [e.T for e in self._eqs[name]]
-
         self._eqs[name] = self._simplified(name, self._eqs[name])
 
     def _simplified(
@@ -2751,8 +2744,6 @@ class DEModel:
             # `Function`-call form for sympy to apply the correct chain
             # rule (see `_eq_raw`)
             sym_eq = self._eq_raw(eq)
-        elif eq in ("Jy", "Jz", "Jrz"):
-            sym_eq = self.eq(eq).transpose()
         else:
             sym_eq = self.eq(eq)
 

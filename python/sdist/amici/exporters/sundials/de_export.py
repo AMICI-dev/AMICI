@@ -381,6 +381,12 @@ class DEExporter:
             pass
         else:
             equations = self.model.eq(function)
+            if self.functions[function].column_major:
+                equations = (
+                    [e.T for e in equations]
+                    if isinstance(equations, list)
+                    else equations.T
+                )
 
         # function body
         if function == "create_splines":
@@ -795,12 +801,13 @@ class DEExporter:
                     if not smart_is_zero_matrix(equations[iobs])
                 }
             else:
+                # one row per observable
                 cases = {
                     iobs: self._code_printer._get_sym_lines_array(
-                        equations[:, iobs], function, 0
+                        equations[iobs, :], function, 0
                     )
-                    for iobs in range(equations.shape[1])
-                    if not smart_is_zero_matrix(equations[:, iobs])
+                    for iobs in range(equations.shape[0])
+                    if not smart_is_zero_matrix(equations[iobs, :])
                 }
             if function.startswith(("Jz", "dJz", "Jrz", "dJrz")):
                 iterator = "iz"
