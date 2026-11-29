@@ -518,7 +518,7 @@ class ReturnData : public ModelDimensions {
 
     /**
      * Second-order parameter derivative of log-likelihood
-     * (shape `nJ-1` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major, unlike the other arrays)
      */
     std::vector<realtype> s2llh;
 

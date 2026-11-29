@@ -455,7 +455,7 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
 
     /**
      * @brief Whether the model state is independent of a free parameter.
-     * @param ip Index of the free parameter.
+     * @param ip Index of the parameter in `p`.
      * @return Whether the parameter only occurs in the observation model.
      */
     bool is_output_parameter(int ip) const override {

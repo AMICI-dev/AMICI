@@ -43,7 +43,7 @@ struct ModelState {
     std::vector<realtype> total_cl;
 
     /** Sensitivities of total abundances for conservation laws
-     (dimension: `(nx_rdata-nx_solver) x np`, row-major) */
+     (dimension: `np` x `ncl`, row-major) */
     std::vector<realtype> stotal_cl;
 
     /** Unscaled parameters (dimension: `np`) */
@@ -338,32 +338,32 @@ struct ModelStateDerived {
     std::vector<SUNMatrixWrapper> dJydsigmay_;
 
     /** State derivative of data likelihood
-     * (dimension `nJ` x `nx_solver`, row-major)
+     * (dimension `nJ` x `nx_solver`, column-major)
      */
     std::vector<realtype> dJydx_;
 
     /** Parameter derivative of data likelihood for current timepoint
-     * (dimension: nJ x nplist, row-major)
+     * (dimension `nJ` x `nplist`, column-major)
      */
     std::vector<realtype> dJydp_;
 
     /** event output derivative of event likelihood
-     * (dimension nJ x nz x nztrue, row-major)
+     * (dimension `nJ` x `nz` x `nztrue`, column-major)
      */
     std::vector<realtype> dJzdz_;
 
     /** event sigma derivative of event likelihood
-     * (dimension nJ x nz x nztrue, row-major)
+     * (dimension `nJ` x `nz` x `nztrue`, column-major)
      */
     std::vector<realtype> dJzdsigmaz_;
 
     /** event output derivative of event likelihood at final timepoint
-     * (dimension nJ x nz x nztrue, row-major)
+     * (dimension `nJ` x `nz` x `nztrue`, column-major)
      */
     std::vector<realtype> dJrzdrz_;
 
     /** event sigma derivative of event likelihood at final timepoint
-     * (dimension nJ x nz x nztrue, row-major)
+     * (dimension `nJ` x `nz` x `nztrue`, column-major)
      */
     std::vector<realtype> dJrzdsigmaz_;
 
@@ -373,17 +373,17 @@ struct ModelStateDerived {
     std::vector<realtype> dJzdx_;
 
     /** parameter derivative of event likelihood for current timepoint
-     * (dimension: nJ x nplist, col-major)
+     * (dimension: `nJ` x `nplist`, column-major)
      */
     std::vector<realtype> dJzdp_;
 
     /** state derivative of event output
-     * (dimension: nz x `nx_solver`, row-major)
+     * (dimension: `nz` x `nx_solver`, column-major)
      */
     std::vector<realtype> dzdx_;
 
     /** parameter derivative of event output
-     * (dimension: nz x nplist, row-major)
+     * (dimension: `nplist` x `nz`, row-major)
      */
     std::vector<realtype> dzdp_;
 
@@ -392,18 +392,19 @@ struct ModelStateDerived {
      */
     std::vector<realtype> dzdt_;
 
-    /** total time derivative of event likelihood along the trajectory
-     * (dimension: nJ)
+    /** total time derivative of event likelihood along the trajectory,
+     * without the dependencies of `sigmaz` on time (see Model::fdJzdt())
+     * (dimension: `nJ`)
      */
     std::vector<realtype> dJzdt_;
 
     /** state derivative of event regularization variable
-     * (dimension: `nz` x `nx_solver`, row-major)
+     * (dimension: `nz` x `nx_solver`, column-major)
      */
     std::vector<realtype> drzdx_;
 
     /** parameter derivative of event regularization variable
-     * (dimension: nz x nplist, row-major)
+     * (dimension: `nplist` x `nz`, row-major)
      */
     std::vector<realtype> drzdp_;
 
@@ -424,12 +425,12 @@ struct ModelStateDerived {
     WInputs w_inputs_;
 
     /** temporary storage for flattened sx,
-     * (dimension: `nx_solver` x `nplist`, row-major)
+     * (dimension: `nx_solver` x `nplist`, column-major)
      */
     std::vector<realtype> sx_;
 
     /** temporary storage for sy,
-     * (dimension: `ny` x `nplist`, row-major)
+     * (dimension: `nplist` x `ny`, row-major)
      */
     std::vector<realtype> sy_;
 
@@ -466,7 +467,7 @@ struct ModelStateDerived {
     std::vector<realtype> sigmaz_;
 
     /** temporary storage for  parameter derivative of event standard deviation,
-     * (dimension: nz x nplist, row-major)
+     * (dimension: `nplist` x `nz`, row-major)
      */
     std::vector<realtype> dsigmazdp_;
 
@@ -475,7 +476,7 @@ struct ModelStateDerived {
     std::vector<realtype> deltax_;
 
     /** temporary storage for change in sx after event
-     * (dimension: `nx_solver` x `nplist`, row-major)
+     * (dimension: `nx_solver`, for one parameter)
      */
     std::vector<realtype> deltasx_;
 

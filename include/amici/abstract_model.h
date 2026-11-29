@@ -24,6 +24,33 @@ class AmiVector;
  *
  * Output arrays passed to the model functions must not overlap any of their
  * input arrays: the generated code reads inputs while writing outputs.
+ *
+ * Unless stated otherwise, derivatives of the model functions are taken for
+ * given solver state `x`, i.e., they do not include the dependencies of `x`
+ * on the parameters or on time. They are *partial* if the model expressions
+ * `w` and the conservation-law total abundances `tcl` are kept fixed, and
+ * *total* if they include the dependencies via `w` and `tcl`. For a model
+ * function \f$ f \f$ and \f$ v \in \{p, x, t\} \f$, the total derivative is
+ * \f[
+ *   \frac{\mathrm{d} f}{\mathrm{d} v}
+ *   = \frac{\partial f}{\partial v}
+ *   + \frac{\partial f}{\partial w} \frac{\mathrm{d} w}{\mathrm{d} v}
+ *   + \frac{\partial f}{\partial \mathit{tcl}}
+ *     \frac{\mathrm{d} \mathit{tcl}}{\mathrm{d} v},
+ *   \qquad
+ *   \frac{\mathrm{d} w}{\mathrm{d} v}
+ *   = \sum_{k=0}^{K} \left(\frac{\partial w}{\partial w}\right)^k
+ *     \left(\frac{\partial w}{\partial v}
+ *     + \frac{\partial w}{\partial \mathit{tcl}}
+ *       \frac{\mathrm{d} \mathit{tcl}}{\mathrm{d} v}
+ *     \right),
+ * \f]
+ * where `tcl` depends on neither the solver state nor time, and \f$ K \f$
+ * is the smallest \f$ k \f$ for which the sparsity pattern of
+ * \f$ (\partial w / \partial w)^{k+1} \f$ is empty
+ * (ModelDimensions::w_recursion_depth).
+ * Sensitivities that take the state sensitivities `sx` (e.g., `stau`,
+ * `deltasx`) also include the dependencies via `x`.
  */
 class AbstractModel {
   public:
@@ -67,7 +94,7 @@ class AbstractModel {
      * @param t time
      * @param x state
      * @param dx time derivative of state (DAE only)
-     * @param ip parameter index
+     * @param ip index of the parameter in `plist`
      * @param sx sensitivity state
      * @param sdx time derivative of sensitivity state (DAE only)
      * @param sxdot array to which values of the sensitivity residual function
@@ -82,7 +109,7 @@ class AbstractModel {
      * @brief Residual function backward when running in steady state mode
      * @param t time
      * @param xB adjoint state
-     * @param dxB time derivative of state (DAE only)
+     * @param dxB time derivative of the adjoint state (DAE only)
      * @param xBdot array to which values of the residual function will be
      * written
      */
@@ -171,7 +198,7 @@ class AbstractModel {
      * @param xB Vector with the adjoint states
      * @param dxB Vector with the adjoint derivative states
      * @param xBdot Vector with the adjoint right hand side (unused)
-     * @param JB dense matrix to which values of the jacobian will be written
+     * @param JB sparse matrix to which values of the Jacobian will be written
      */
     virtual void fJSparseB(
         realtype t, realtype cj, AmiVector const& x, AmiVector const& dx,
@@ -183,19 +210,19 @@ class AbstractModel {
      * @brief Diagonal Jacobian function
      *
      * @param t time
-     * @param Jdiag array to which the diagonal of the Jacobian will be written
+     * @param JDiag array to which the diagonal of the Jacobian will be written
      * @param cj scaling factor (inverse of timestep, DAE only)
      * @param x state
      * @param dx time derivative of state (DAE only)
      */
     virtual void fJDiag(
-        realtype t, AmiVector& Jdiag, realtype cj, AmiVector const& x,
+        realtype t, AmiVector& JDiag, realtype cj, AmiVector const& x,
         AmiVector const& dx
     ) = 0;
 
     /**
-     * @brief Model-specific sparse implementation of explicit parameter
-     * derivative of right hand side
+     * @brief Sparse total derivative of the right-hand side w.r.t. the
+     * model parameters
      *
      * @param t time
      * @param x state
@@ -211,7 +238,7 @@ class AbstractModel {
      * @param x state
      * @param dx time derivative of state (DAE only)
      * @param xdot values of residual function (unused)
-     * @param v multiplication vector (unused)
+     * @param v multiplication vector
      * @param nJv array to which result of multiplication will be written
      * @param cj scaling factor (inverse of timestep, DAE only)
      */
@@ -265,7 +292,7 @@ class AbstractModel {
      * state sensitivities with respect to output parameters are zero, unless
      * non-zero initial state sensitivities are provided.
      *
-     * @param ip Index of the free parameter.
+     * @param ip index of the parameter in `p`
      * @return Whether the parameter is an output parameter. `false` if this
      * is not known for the model.
      */
@@ -294,7 +321,7 @@ class AbstractModel {
      * @param x0 initial state
      * @param p parameter vector
      * @param k constant vector
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      * @param reinitialization_state_idxs Indices of states to be reinitialized
      * based on provided constants / fixed parameters.
      */
@@ -312,7 +339,7 @@ class AbstractModel {
      * @param x0 initial state
      * @param p parameter vector
      * @param k constant vector
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fsx0(
         realtype* sx0, realtype t, realtype const* x0, realtype const* p,
@@ -344,7 +371,7 @@ class AbstractModel {
      * @param dtcldp sensitivities of the total abundances for conservation
      * laws w.r.t. all parameters (dimension: np * ncl)
      * @param sx current state sensitivity
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      * @param ie event index
      */
     virtual void fstau(
@@ -357,8 +384,9 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdrootdt_total_or_nan
      *
-     * @param drootdt total time derivative of the root functions, NaN
-     * for root functions that depend on the time derivative of a spline
+     * @param drootdt total time derivative of the root functions along the
+     * trajectory, including the dependencies via `x(t)`, NaN for root
+     * functions that depend on the time derivative of a spline
      * @param t current time
      * @param x current state
      * @param p parameter vector
@@ -378,9 +406,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdrootdx
      *
-     * @param drootdx derivative of the root functions w.r.t. the solver
-     * states, including the dependence via the model expressions
-     * (row-major, `ne` x `nx_solver`)
+     * @param drootdx total derivative of the root functions w.r.t. the
+     * solver state variables (row-major, `ne` x `nx_solver`)
      * @param t current time
      * @param x current state
      * @param p parameter vector
@@ -414,8 +441,8 @@ class AbstractModel {
 
     /**
      * @brief Model-specific implementation of fdydp: the nonzero entries of
-     * one row (observable) of the derivative of the observables w.r.t. the
-     * model parameters
+     * one row (observable) of the total derivative of the observables w.r.t.
+     * the model parameters
      *
      * `dydp` is stored with compressed rows (see fdydp_colptrs).
      *
@@ -458,8 +485,8 @@ class AbstractModel {
 
     /**
      * @brief Model-specific implementation of fdydx: the nonzero entries of
-     * one row (observable) of the derivative of the observables w.r.t. the
-     * model states
+     * one row (observable) of the total derivative of the observables w.r.t.
+     * the solver state variables
      *
      * `dydx` is stored with compressed rows (see fdydx_colptrs).
      *
@@ -513,7 +540,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fsz
      *
-     * @param sz Sensitivity of rz, total derivative
+     * @param sz Sensitivity of `z`, including the dependencies via the event
+     * time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -521,7 +549,7 @@ class AbstractModel {
      * @param k constant vector
      * @param h Heaviside vector
      * @param sx current state sensitivity
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void
     fsz(realtype* sz, int ie, realtype t, realtype const* x, realtype const* p,
@@ -547,7 +575,7 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fsrz
      *
-     * @param srz Sensitivity of rz, total derivative
+     * @param srz Sensitivity of `rz` at fixed event time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -555,7 +583,7 @@ class AbstractModel {
      * @param k constant vector
      * @param sx current state sensitivity
      * @param h Heaviside vector
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fsrz(
         realtype* srz, int ie, realtype t, realtype const* x, realtype const* p,
@@ -565,8 +593,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdzdp
      *
-     * @param dzdp partial derivative of event-resolved output z w.r.t. model
-     * parameters p
+     * @param dzdp total derivative of event-resolved output `z` w.r.t. the
+     * model parameter `p[ip]` at fixed event time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -575,7 +603,7 @@ class AbstractModel {
      * @param h Heaviside vector
      * @param tcl total abundances for conservation laws
      * @param dtcldp sensitivities of the total abundances
-     * @param ip parameter index w.r.t. which the derivative is requested
+     * @param ip index of the parameter in `p`
      */
     virtual void fdzdp(
         realtype* dzdp, int ie, realtype t, realtype const* x,
@@ -586,8 +614,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdzdx
      *
-     * @param dzdx partial derivative of event-resolved output z w.r.t. model
-     * states x
+     * @param dzdx total derivative of event-resolved output `z` w.r.t. the
+     * solver state variables at fixed event time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -605,7 +633,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdzdt
      *
-     * @param dzdt partial derivative of event-resolved output z w.r.t. time
+     * @param dzdt total derivative of event-resolved output `z` w.r.t. time
+     * at fixed state
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -623,8 +652,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdrzdp
      *
-     * @param drzdp partial derivative of root output rz w.r.t. model parameters
-     * p
+     * @param drzdp total derivative of root output `rz` w.r.t. the model
+     * parameter `p[ip]` at fixed event time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -633,7 +662,7 @@ class AbstractModel {
      * @param h Heaviside vector
      * @param tcl total abundances for conservation laws
      * @param dtcldp sensitivities of the total abundances
-     * @param ip parameter index w.r.t. which the derivative is requested
+     * @param ip index of the parameter in `p`
      */
     virtual void fdrzdp(
         realtype* drzdp, int ie, realtype t, realtype const* x,
@@ -644,7 +673,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdrzdx
      *
-     * @param drzdx partial derivative of root output rz w.r.t. model states x
+     * @param drzdx total derivative of root output `rz` w.r.t. the solver
+     * state variables at fixed event time
      * @param ie event index
      * @param t current time
      * @param x current state
@@ -690,7 +720,7 @@ class AbstractModel {
      * @param k constant vector
      * @param h Heaviside vector
      * @param w repeating elements vector
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      * @param ie event index
      * @param xdot new model right hand side
      * @param xdot_eval model right hand side at `x_eval`
@@ -806,7 +836,7 @@ class AbstractModel {
      * @param dx time derivative of state (DAE only)
      * @param tcl total abundances for conservation laws
      * @param dtcldp sensitivities of the total abundances
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      * @param ie event index
      * @param x_eval state at which the event assignments are evaluated
      * @param xB adjoint state
@@ -854,7 +884,7 @@ class AbstractModel {
      * @param tcl total abundances for conservation laws
      * @param dtcldp sensitivities of the total abundances for conservation
      * laws w.r.t. all parameters (dimension: np * ncl)
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      * @param ie event index
      */
     virtual void fdtaudp(
@@ -880,8 +910,8 @@ class AbstractModel {
 
     /**
      * @brief Model-specific implementation of fdsigmaydp: the nonzero entries
-     * of one row (sigma) of the partial derivative of the standard deviations
-     * of the measurements w.r.t. the model parameters
+     * of one row (sigma) of the total derivative of the standard deviations
+     * of the measurements w.r.t. the model parameters at fixed `y`
      *
      * `dsigmaydp` is stored with compressed rows (see fdsigmaydp_colptrs).
      *
@@ -959,14 +989,14 @@ class AbstractModel {
     fsigmaz(realtype* sigmaz, realtype t, realtype const* p, realtype const* k);
 
     /**
-     * @brief Model-specific implementation of fsigmaz
+     * @brief Model-specific implementation of fdsigmazdp
      *
-     * @param dsigmazdp partial derivative of standard deviation of event
-     * measurements
+     * @param dsigmazdp total derivative of standard deviation of event
+     * measurements w.r.t. the model parameter `p[ip]`
      * @param t current time
      * @param p parameter vector
      * @param k constant vector
-     * @param ip sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fdsigmazdp(
         realtype* dsigmazdp, realtype t, realtype const* p, realtype const* k,
@@ -1021,8 +1051,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdJydy
      *
-     * @param dJydy partial derivative of time-resolved measurement negative
-     * log-likelihood Jy
+     * @param dJydy derivative of time-resolved measurement negative
+     * log-likelihood `Jy` w.r.t. `y` at fixed `sigmay`
      * @param iy output index
      * @param p parameter vector
      * @param k constant vector
@@ -1158,7 +1188,7 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fw
      *
-     * @param w Recurring terms in xdot
+     * @param w model expressions
      * @param t timepoint
      * @param x vector with the states
      * @param p parameter vector
@@ -1179,7 +1209,9 @@ class AbstractModel {
     /**
      * @brief Model-specific sparse implementation of dwdp
      *
-     * @param dwdp Recurring terms in xdot, parameter derivative
+     * @param dwdp derivative of the model expressions w.r.t. the model
+     * parameters, including the dependencies via `tcl`, but not those via
+     * `w` (added in Model::fdwdp())
      * @param t timepoint
      * @param x vector with the states
      * @param p parameter vector
@@ -1220,7 +1252,9 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of dwdx, data part
      *
-     * @param dwdx Recurring terms in xdot, state derivative
+     * @param dwdx partial derivative of the model expressions w.r.t. the
+     * solver state variables (the dependencies via `w` are added in
+     * Model::fdwdx())
      * @param t timepoint
      * @param x vector with the states
      * @param p parameter vector
@@ -1257,7 +1291,8 @@ class AbstractModel {
     /**
      * @brief Model-specific implementation of fdwdw, no w chainrule
      *
-     * @param dwdw partial derivative w wrt w
+     * @param dwdw partial derivative of the model expressions w.r.t. the
+     * model expressions
      * @param t timepoint
      * @param x Vector with the states
      * @param p parameter vector
@@ -1367,7 +1402,7 @@ class AbstractModel {
      * @param k constant vector
      * @param x State variables with conservation laws applied
      * @param tcl Total abundances for conservation laws
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fdx_rdatadp(
         realtype* dx_rdatadp, realtype const* x, realtype const* tcl,
@@ -1409,7 +1444,7 @@ class AbstractModel {
      * @param x_rdata State variables with conservation laws applied
      * @param p parameter vector
      * @param k constant vector
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fdtotal_cldp(
         realtype* dtotal_cldp, realtype const* x_rdata, realtype const* p,
@@ -1463,7 +1498,7 @@ class AbstractModel {
      * @param dspline_valuesdp vector to which derivatives will be written
      * @param p parameter vector
      * @param k constants vector
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fdspline_valuesdp(
         realtype* dspline_valuesdp, realtype const* p, realtype const* k, int ip
@@ -1476,7 +1511,7 @@ class AbstractModel {
      * @param dspline_slopesdp vector to which derivatives will be written
      * @param p parameter vector
      * @param k constants vector
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fdspline_slopesdp(
         realtype* dspline_slopesdp, realtype const* p, realtype const* k, int ip
