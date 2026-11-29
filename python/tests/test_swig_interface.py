@@ -842,6 +842,47 @@ def test_python_exceptions(sbml_example_presimulation_module):
         )
 
 
+def test_run_simulations_conditions_independent(
+    sbml_example_presimulation_module,
+):
+    """The results of `run_simulations` don't depend on the conditions
+    simulated before by the same worker: they match simulations with fresh
+    model copies, for conditions that differ in all condition-specific model
+    settings."""
+    from amici.sim.sundials import AMICI_SUCCESS
+
+    model = sbml_example_presimulation_module.get_model()
+    model.set_timepoints(np.linspace(0, 10, 11))
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.forward)
+
+    p = np.asarray(model.get_free_parameters())
+    k = np.asarray(model.get_fixed_parameters())
+    edatas = []
+    for i in range(6):
+        edata = ExpData(model)
+        edata.free_parameters = p * (1 + 0.1 * i)
+        edata.fixed_parameters = k * (1 + 0.2 * i)
+        if i % 2:
+            edata.fixed_parameters_presimulation = k * 0.5
+            edata.t_presim = 2.0
+            edata.reinitialize_fixed_parameter_initial_states = True
+        edata.set_timepoints(np.linspace(0, 5 + i, 3 + i))
+        edata.plist = list(range(i % model.np(), model.np()))
+        edatas.append(edata)
+
+    for num_threads in (1, 2):
+        rdatas = run_simulations(
+            model, solver, edatas, num_threads=num_threads
+        )
+        for edata, rdata in zip(edatas, rdatas, strict=True):
+            expected = run_simulation(model.clone(), solver, edata)
+            assert rdata.status == expected.status == AMICI_SUCCESS
+            for field in ("x", "sx", "y", "sy"):
+                np.testing.assert_array_equal(rdata[field], expected[field])
+
+
 @pytest.mark.parametrize("num_threads", [0, 1, 3, 100])
 def test_run_simulations_parallel(
     sbml_example_presimulation_module, num_threads
