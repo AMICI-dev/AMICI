@@ -658,6 +658,82 @@ TEST_F(SunMatrixWrapperTest, TransposeMultiply) {
     ASSERT_THROW(A.transpose_multiply(c, a), std::domain_error);
 }
 
+/**
+ * @brief Dense column-major representation of a matrix
+ */
+static std::vector<double> to_dense(SUNMatrixWrapper const& A) {
+    auto const nrows = gsl::narrow<std::size_t>(A.rows());
+    auto const ncols = gsl::narrow<std::size_t>(A.columns());
+    std::vector<double> dense(nrows * ncols, 0.0);
+    std::vector<double> unit(ncols, 0.0);
+    for (std::size_t j = 0; j < ncols; ++j) {
+        unit[j] = 1.0;
+        A.multiply(gsl::make_span(dense).subspan(j * nrows, nrows), unit);
+        unit[j] = 0.0;
+    }
+    return dense;
+}
+
+/**
+ * @brief Sparse matrix in the given format from a dense column-major matrix
+ */
+static SUNMatrixWrapper to_sparse(
+    std::vector<double> const& dense, sunindextype nrows, sunindextype ncols,
+    int sparsetype, SUNContext sunctx
+) {
+    SUNMatrixWrapper D(nrows, ncols, sunctx);
+    for (sunindextype j = 0; j < ncols; ++j)
+        for (sunindextype i = 0; i < nrows; ++i)
+            D.set_data(i, j, dense[i + j * nrows]);
+    return SUNMatrixWrapper(D, 0.0, sparsetype);
+}
+
+TEST_F(SunMatrixWrapperTest, SparseMultiplyAndAdd) {
+    auto const n = B.rows();
+    auto const b = to_dense(B);
+    // another pattern: B with its first row and last column removed
+    auto e = b;
+    for (sunindextype j = 0; j < n; ++j) {
+        e[0 + j * n] = 0.0;
+        e[j + (n - 1) * n] = 0.0;
+    }
+    auto dense_product = [n](auto const& x, auto const& y) {
+        std::vector<double> z(n * n, 0.0);
+        for (sunindextype j = 0; j < n; ++j)
+            for (sunindextype k = 0; k < n; ++k)
+                for (sunindextype i = 0; i < n; ++i)
+                    z[i + j * n] += x[i + k * n] * y[k + j * n];
+        return z;
+    };
+    auto const bb = dense_product(b, b);
+    auto const eb = dense_product(e, b);
+    std::vector<double> sum(n * n);
+    for (sunindextype i = 0; i < n * n; ++i)
+        sum[i] = 2.0 * b[i] - eb[i];
+
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto Bs = to_sparse(b, n, n, sparsetype, sunctx);
+        auto Es = to_sparse(e, n, n, sparsetype, sunctx);
+        // outputs without capacity; reused with different patterns
+        SUNMatrixWrapper C(n, n, 0, sparsetype, sunctx);
+        SUNMatrixWrapper D(n, n, 0, sparsetype, sunctx);
+
+        Bs.sparse_multiply(C, Bs);
+        checkEqualArray(bb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " B*B");
+        Es.sparse_multiply(C, Bs);
+        checkEqualArray(eb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " E*B");
+        Bs.sparse_multiply(C, Bs);
+        checkEqualArray(bb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " B*B");
+
+        Es.sparse_multiply(C, Bs);
+        D.sparse_add(Bs, 2.0, C, -1.0);
+        checkEqualArray(sum, to_dense(D), TEST_ATOL, TEST_RTOL, name + " add");
+        D.sparse_add(Bs, 1.0, Es, 0.0);
+        checkEqualArray(b, to_dense(D), TEST_ATOL, TEST_RTOL, name + " add");
+    }
+}
+
 TEST_F(SunMatrixWrapperTest, StdVectorCtor) {
     sundials::Context sunctx;
     auto b_amivector = AmiVector(b, sunctx);
