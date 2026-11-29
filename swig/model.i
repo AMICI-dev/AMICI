@@ -73,7 +73,6 @@ using namespace amici;
 %ignore get_h_old;
 %ignore set_h_old;
 %ignore initialize;
-%ignore initialize_b;
 %ignore initialize_state_sensitivities;
 %ignore initialize_state;
 %ignore reinitialize;

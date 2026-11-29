@@ -315,15 +315,6 @@ void Model::reinitialize(
     }
 }
 
-void Model::initialize_b(
-    AmiVector& xB, AmiVector& dxB, AmiVector& xQB, bool posteq
-) const {
-    xB.zero();
-    dxB.zero();
-    if (!posteq)
-        xQB.zero();
-}
-
 void Model::reinitialize_b(
     realtype const t, AmiVector const& x, AmiVector& xB, AmiVector& xQB
 ) {

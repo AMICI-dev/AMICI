@@ -266,18 +266,6 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Initialize model properties.
-     *
-     * @param xB Adjoint state variables
-     * @param dxB Time derivative of adjoint states (DAE only)
-     * @param xQB Adjoint quadratures
-     * @param posteq Flag indicating whether postequilibration was performed
-     */
-    void initialize_b(
-        AmiVector& xB, AmiVector& dxB, AmiVector& xQB, bool posteq
-    ) const;
-
-    /**
      * @brief Apply the adjoint of `reinitialize` to the adjoint state.
      *
      * `reinitialize` sets the reinitialized states to `x0(p, k)`, i.e.,
