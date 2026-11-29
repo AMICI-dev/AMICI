@@ -198,6 +198,18 @@ class ExperimentManager:
             if (x_free_idx := self._x_free_id_to_idx.get(model_par_id))
             is not None
         }
+        # Indices of the estimated free model parameters that the model
+        #  state does not depend on (output parameters), mapped to the IDs
+        #  of the observables that depend on them. These parameters only
+        #  affect experiments in which one of these observables is measured.
+        observable_ids = self._model.get_observable_ids()
+        self._output_par_idx_to_obs_ids: dict[int, frozenset[str]] = {
+            model_par_idx: frozenset(observable_ids[iy] for iy in obs_idxs)
+            for model_par_idx, obs_idxs in getattr(
+                model.module, "output_parameter_observables", {}
+            ).items()
+            if model_par_idx in self._model_par_idx_to_x_free_idx
+        }
         # (problem parameter ID, model parameter index) for all problem
         #  parameters that are free model parameters
         self._problem_par_to_free_model_par: list[tuple[str, int]] = [
@@ -496,7 +508,8 @@ class ExperimentManager:
 
         mapping = self._get_experiment_mapping(edata.id)
 
-        # plist -- estimated parameters + those mapped via placeholders
+        # plist -- estimated parameters that affect this experiment + those
+        #  mapped via placeholders
         # TODO sufficient to set them during creation of edata
         #   or allow dynamic fixing of parameters?
         edata.plist = mapping.plist
@@ -678,7 +691,9 @@ class ExperimentManager:
                     f"`{experiment_id}'."
                 )
 
+        measured_obs_ids = set()
         for m in self._get_measurements(experiment_id):
+            measured_obs_ids.add(m.observable_id)
             obs = self._petab_id_to_obs[m.observable_id]
             for placeholder, override in zip(
                 obs.observable_placeholders,
@@ -740,8 +755,16 @@ class ExperimentManager:
                     f"{placeholder} in experiment {experiment_id}"
                 )
 
-        # estimated parameters + placeholders mapped to estimated parameters
-        plist = set(self._model_par_idx_to_x_free_idx)
+        # estimated parameters, except for output parameters of observables
+        #  that are not measured in this experiment, + placeholders mapped to
+        #  estimated parameters
+        plist = {
+            model_par_idx
+            for model_par_idx in self._model_par_idx_to_x_free_idx
+            if (obs_ids := self._output_par_idx_to_obs_ids.get(model_par_idx))
+            is None
+            or not obs_ids.isdisjoint(measured_obs_ids)
+        }
         plist.update(
             self._pid_to_idx[placeholder]
             for placeholder, p_id in placeholder_to_problem_par.items()
@@ -1071,14 +1094,17 @@ class PetabSimulator:
                 ix_map[exp_man._pid_to_idx[model_pid]] = problem_par_ix
             # else: mapped-to parameter is not estimated
 
-        # translate model parameter index to plist index
+        # Translate model parameter index to plist index. Estimated output
+        #  parameters that do not affect the experiment are not in its plist.
         model_par_ix_to_plist_ix = {
             model_par_ix: plist_ix
             for plist_ix, model_par_ix in enumerate(plist)
         }
         ix_map = {
-            model_par_ix_to_plist_ix[model_par_ix]: problem_par_ix
+            plist_ix: problem_par_ix
             for model_par_ix, problem_par_ix in ix_map.items()
+            if (plist_ix := model_par_ix_to_plist_ix.get(model_par_ix))
+            is not None
         }
         self._plist_to_problem_par_ix[cache_key] = ix_map
         return ix_map

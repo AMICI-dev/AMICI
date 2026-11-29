@@ -1,7 +1,5 @@
 #ifndef _amici_TPL_MODELNAME_h
 #define _amici_TPL_MODELNAME_h
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <memory>
 #include <gsl/gsl-lite.hpp>
@@ -31,7 +29,6 @@ extern const std::array<std::string_view const, 3> state_ids_solver;
 extern const std::array<std::string_view const, 3> observable_ids;
 extern const std::array<std::string_view const, 0> expression_ids;
 extern std::array<int, 3> state_idxs_solver;
-extern const std::array<int, 0> output_parameter_idxs;
 
 extern void Jy_model_steadystate_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_steadystate_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
@@ -545,15 +542,6 @@ class Model_model_steadystate_py : public amici::Model_ODE {
      */
     bool is_fixed_parameter_state_reinitialization_allowed() const override {
         return true;
-    }
-
-    /**
-     * @brief Whether the model state is independent of a free parameter.
-     * @param ip Index of the free parameter.
-     * @return Whether the parameter only occurs in the observation model.
-     */
-    bool is_output_parameter(int ip) const override {
-        return std::ranges::binary_search(output_parameter_idxs, ip);
     }
 
     /**

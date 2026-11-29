@@ -66,11 +66,6 @@ std::array<int, TPL_NX_SOLVER> state_idxs_solver = {
     TPL_STATE_IDXS_SOLVER_INITIALIZER_LIST
 };
 
-// sorted in ascending order
-extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs = {
-    TPL_OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST
-};
-
 // clang-format on
 
 } // namespace amici::model_TPL_MODELNAME

@@ -138,11 +138,6 @@ std::array<int, 9> state_idxs_solver = {
     0, 1, 2, 3, 4, 5, 6, 7, 8
 };
 
-// sorted in ascending order
-extern const std::array<int, 7> output_parameter_idxs = {
-    10, 11, 12, 13, 14, 15, 16
-};
-
 // clang-format on
 
 } // namespace amici::model_model_jakstat_adjoint_py

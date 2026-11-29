@@ -1,7 +1,5 @@
 #ifndef _amici_TPL_MODELNAME_h
 #define _amici_TPL_MODELNAME_h
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <memory>
 #include <gsl/gsl-lite.hpp>
@@ -31,7 +29,6 @@ extern const std::array<std::string_view const, TPL_NX_SOLVER> state_ids_solver;
 extern const std::array<std::string_view const, TPL_NY> observable_ids;
 extern const std::array<std::string_view const, TPL_NW> expression_ids;
 extern std::array<int, TPL_NX_SOLVER> state_idxs_solver;
-extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs;
 
 TPL_JY_DEF
 TPL_DJYDSIGMAY_DEF
@@ -424,15 +421,6 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
      */
     bool is_fixed_parameter_state_reinitialization_allowed() const override {
         return TPL_REINIT_FIXPAR_INITCOND;
-    }
-
-    /**
-     * @brief Whether the model state is independent of a free parameter.
-     * @param ip Index of the free parameter.
-     * @return Whether the parameter only occurs in the observation model.
-     */
-    bool is_output_parameter(int ip) const override {
-        return std::ranges::binary_search(output_parameter_idxs, ip);
     }
 
     /**

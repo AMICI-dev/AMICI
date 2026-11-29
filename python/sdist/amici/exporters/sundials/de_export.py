@@ -982,8 +982,6 @@ class DEExporter:
                 return f"\n{' ' * 18}{lst}\n{' ' * 14}"
             return ""
 
-        output_parameter_idxs = self.model.output_parameter_indices()
-
         tpl_data = {
             "MODEL_TYPE_LOWER": model_type.lower(),
             "MODEL_TYPE_UPPER": model_type,
@@ -1089,10 +1087,6 @@ class DEExporter:
             ),
             "REINIT_FIXPAR_INITCOND": AmiciCxxCodePrinter.print_bool(
                 self.allow_reinit_fixpar_initcond
-            ),
-            "N_OUTPUT_PARAMETERS": len(output_parameter_idxs),
-            "OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST": ", ".join(
-                map(str, output_parameter_idxs)
             ),
             "AMICI_VERSION_STRING": __version__,
             "AMICI_COMMIT_STRING": __commit__,
@@ -1322,7 +1316,12 @@ class DEExporter:
         apply_template(
             TEMPLATE_DIR / "__init__.template.py",
             Path(self.model_path, self.model_name, "__init__.py"),
-            template_data,
+            template_data
+            | {
+                "OUTPUT_PARAMETER_OBSERVABLES": repr(
+                    self.model.output_parameter_observables()
+                ),
+            },
         )
 
     def set_paths(self, output_dir: str | Path | None = None) -> None:

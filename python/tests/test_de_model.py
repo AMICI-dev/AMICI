@@ -538,3 +538,52 @@ def test_noise_distribution_ids_match_enum():
             "NoiseDistribution::"
         )
         assert NoiseDistribution[name].name.replace("_", "-") == id_
+
+
+@skip_on_valgrind
+def test_output_parameter_observables():
+    """Output parameters are the free parameters that the model state does
+    not depend on. They are mapped to the observables that depend on them
+    directly, via expressions, or via the noise model."""
+    ant_str = """
+    model output_parameters
+        scale = 2; offset = 0.1; obs_factor = 3; sd = 0.5; sd_rel = 0.1;
+        k1 = 0.8; k2 = 0.5; k_expr = 0.2; a0 = 1; threshold = 0.3;
+        bolus = 0.7; t_bolus = 2;
+        A = a0; B = 0;
+        flux := k_expr * B
+        A' = -k1 * A + flux
+        B' = k1 * A - k2 * B - flux
+        obs_expr := obs_factor * B
+        E1: at B > threshold: A = A + bolus;
+        E2: at time > t_bolus: B = 2 * B;
+    end
+    """
+    model = SbmlImporter(
+        antimony2sbml(ant_str), from_file=False
+    )._build_ode_model(
+        observation_model=[
+            MeasurementChannel(
+                id_="obs_a", formula="scale * A + offset", sigma="sd"
+            ),
+            MeasurementChannel(
+                id_="obs_b", formula="obs_expr", sigma="sd_rel * obs_b"
+            ),
+            MeasurementChannel(id_="obs_c", formula="scale * B", sigma=1.0),
+        ],
+    )
+    par_ids = [str(p) for p in model.sym("p")]
+    obs_ids = [str(y) for y in model.sym("y")]
+    assert {
+        par_ids[ip]: {obs_ids[iy] for iy in iys}
+        for ip, iys in model.output_parameter_observables().items()
+    } == {
+        "scale": {"obs_a", "obs_c"},
+        "offset": {"obs_a"},
+        "sd": {"obs_a"},
+        "obs_factor": {"obs_b"},
+        "sd_rel": {"obs_b"},
+    }
+    # the remaining parameters enter via the dynamics, the initial
+    #  conditions, or the event triggers and assignments
+    assert len(par_ids) == 12

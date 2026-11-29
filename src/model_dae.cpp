@@ -758,18 +758,19 @@ void Model_DAE::fsxdot(
     realtype const t, AmiVector const& x, AmiVector const& dx, int const ip,
     AmiVector const& sx, AmiVector const& sdx, AmiVector& sxdot
 ) {
-    // parameters are processed in ascending order
     fsxdot(
         t, x.get_nvector(), dx.get_nvector(), ip, sx.get_nvector(),
-        sdx.get_nvector(), sxdot.get_nvector(), ip == 0
+        sdx.get_nvector(), sxdot.get_nvector()
     );
 }
 
 void Model_DAE::fsxdot(
     realtype t, const_N_Vector x, const_N_Vector dx, int ip, const_N_Vector sx,
-    const_N_Vector sdx, N_Vector sxdot, bool const update_derivatives
+    const_N_Vector sdx, N_Vector sxdot
 ) {
-    if (update_derivatives) {
+    if (ip == 0) {
+        // we only need to call this for the first parameter index will be
+        // the same for all remaining
         fM(t, x);
         fdxdotdp(t, x, dx);
         fJSparse(t, 0.0, x, dx, derived_state_.J_);

@@ -856,6 +856,136 @@ def test_jax_placeholder_absent_from_formula():
     np.testing.assert_allclose(float(llh_jax), llh_expected, rtol=1e-5)
 
 
+def _output_parameters_test_problem() -> Problem:
+    """A problem with output parameters that are specific to some of the
+    experiments.
+
+    ``exp_a`` only measures ``obs_a``, ``exp_b`` only ``obs_b``, and
+    ``exp_ab`` both. ``scale_ab`` enters both observables, ``obs_factor``
+    enters ``obs_b`` via a model expression.
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(
+        "xa = 1; xb = 2; xa' = -k_decay * xa; xb' = -0.3 * xb; "
+        "k_decay = 0.5; obs_factor = 3; xb_scaled := obs_factor * xb;"
+    )
+    for par_id, nominal_value in (
+        ("k_decay", 0.5),
+        ("obs_factor", 3.0),
+        ("scale_ab", 0.7),
+        ("scale_a", 2.0),
+        ("offset_a", 0.1),
+        ("sd_a", 0.5),
+        ("scale_b", 1.5),
+    ):
+        problem.add_parameter(
+            par_id, nominal_value=nominal_value, estimate=True, lb=0.01, ub=10
+        )
+    problem.add_observable(
+        "obs_a",
+        formula="scale_ab * scale_a * xa + offset_a",
+        noise_formula="sd_a",
+    )
+    problem.add_observable(
+        "obs_b",
+        formula="scale_ab * scale_b * xb_scaled",
+        noise_formula="0.7",
+    )
+    problem.add_condition("cond_lo", xa=1.0)
+    problem.add_condition("cond_hi", xa=4.0)
+    problem.add_experiment("exp_a", 0, "cond_lo")
+    problem.add_experiment("exp_b", 0, "cond_hi")
+    problem.add_experiment("exp_ab", 0, "cond_hi")
+    for experiment_id, observable_ids in (
+        ("exp_a", ("obs_a",)),
+        ("exp_b", ("obs_b",)),
+        ("exp_ab", ("obs_a", "obs_b")),
+    ):
+        for observable_id in observable_ids:
+            for t in (0.0, 1.0, 2.0):
+                problem.add_measurement(
+                    observable_id,
+                    experiment_id=experiment_id,
+                    time=t,
+                    measurement=1.9 - 0.1 * t,
+                )
+    problem.assert_valid()
+    return problem
+
+
+def test_output_parameters_only_in_plist_of_affected_experiments():
+    """Sensitivities with respect to output parameters are only computed for
+    the experiments in which an observable that depends on them is measured,
+    and the aggregated sensitivities are correct."""
+    from amici.sim.sundials import SensitivityMethod
+
+    problem = _output_parameters_test_problem()
+    with TemporaryDirectoryWinSafe(
+        prefix="petab_v2_output_parameters_"
+    ) as output_dir:
+        pi = PetabImporter(
+            problem,
+            module_name="test_petab_v2_output_parameters",
+            output_dir=output_dir,
+            verbose=False,
+        )
+        pi.import_module(force_import=True)
+        ps = pi.create_simulator()
+        ps.solver.set_absolute_tolerance(1e-14)
+        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_sensitivity_order(SensitivityOrder.first)
+
+        x_ids = problem.x_free_ids
+        x = {
+            par_id: 1.1 * nominal_value
+            for par_id, nominal_value in zip(
+                x_ids, problem.x_nominal_free, strict=True
+            )
+        }
+
+        ps.solver.set_sensitivity_method(SensitivityMethod.forward)
+        result = ps.simulate(x)
+
+        model_par_ids = ps.model.get_free_parameter_ids()
+        estimated_in_plist = {
+            rdata.id: {model_par_ids[ip] for ip in rdata.plist} & set(x_ids)
+            for rdata in result.rdatas
+        }
+        shared = {"k_decay", "scale_ab"}
+        only_a = {"scale_a", "offset_a", "sd_a"}
+        only_b = {"scale_b", "obs_factor"}
+        assert estimated_in_plist == {
+            "exp_a": shared | only_a,
+            "exp_b": shared | only_b,
+            "exp_ab": shared | only_a | only_b,
+        }
+        for rdata in result.rdatas:
+            assert rdata.sx.shape[1] == len(rdata.plist)
+
+        sllh = np.array([result.sllh[par_id] for par_id in x_ids])
+        assert np.all(sllh != 0)
+        # adjoint sensitivities
+        ps.solver.set_sensitivity_method(SensitivityMethod.adjoint)
+        result_asa = ps.simulate(x)
+        np.testing.assert_allclose(
+            [result_asa.sllh[par_id] for par_id in x_ids],
+            sllh,
+            rtol=1e-6,
+            atol=1e-8,
+        )
+
+        # finite differences
+        ps.solver.set_sensitivity_order(SensitivityOrder.none)
+        sllh_fd = np.zeros_like(sllh)
+        for i, par_id in enumerate(x_ids):
+            eps = 1e-5 * x[par_id]
+            sllh_fd[i] = (
+                ps.simulate(x | {par_id: x[par_id] + eps}).llh
+                - ps.simulate(x | {par_id: x[par_id] - eps}).llh
+            ) / (2 * eps)
+        np.testing.assert_allclose(sllh, sllh_fd, rtol=1e-4, atol=1e-6)
+
+
 def _parameter_scales_test_problem() -> Problem:
     """A small two-experiment problem for parameter scale tests.
 

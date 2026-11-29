@@ -46,3 +46,11 @@ except NameError:
     model_calvetti_py._model_module = sys.modules[__name__]
 
 __version__ = "0.1.0"
+
+#: Indices of the free parameters that the model state does not depend on,
+#: mapped to the indices of the observables that depend on them. A simulation
+#: only depends on such an output parameter if one of these observables is
+#: measured.
+output_parameter_observables: dict[int, tuple[int, ...]] = (
+    {}  # noqa: F821
+)

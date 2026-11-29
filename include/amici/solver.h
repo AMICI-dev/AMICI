@@ -965,19 +965,6 @@ class Solver {
     int nquad() const;
 
     /**
-     * @brief Get the parameters for which the forward sensitivity equations
-     * are integrated.
-     *
-     * The state sensitivities with respect to output parameters (see
-     * AbstractModel::is_output_parameter()) remain zero if they are
-     * initially zero. Their sensitivity equations are not integrated.
-     *
-     * @return Indices in the parameter list of the model the solver was most
-     * recently set up with for forward sensitivity analysis.
-     */
-    std::vector<int> const& get_integrated_sensitivity_indices() const;
-
-    /**
      * @brief check if FSA is being computed
      *
      * @return flag
@@ -1407,45 +1394,7 @@ class Solver {
      *
      * @param model Model instance
      */
-    void initialize_non_linear_solver_sens() const;
-
-    /**
-     * @brief Select the state sensitivities that are integrated by the
-     * solver.
-     *
-     * The state sensitivities with respect to output parameters are zero
-     * unless the initial state sensitivities or the sensitivities of the
-     * totals of the conservation laws are not, which is the case if initial
-     * state sensitivities were provided by the user.
-     *
-     * @param model model instance
-     * @param sx0 initial state sensitivities
-     * @param sdx0 initial derivative state sensitivities
-     */
-    void select_integrated_sensitivities(
-        Model const& model, AmiVectorArray const& sx0,
-        AmiVectorArray const& sdx0
-    ) const;
-
-    /**
-     * @brief Get the entries of a state sensitivity array that are
-     * integrated by the solver.
-     *
-     * @param sx state sensitivities (dimension: nx_solver x nplist)
-     * @return The entries of `sx` for the integrated sensitivities, in the
-     * order in which they are known to the SUNDIALS solver. They are only
-     * valid until `sx` is assigned to or copied into.
-     */
-    std::vector<N_Vector>
-    get_integrated_sensitivities(AmiVectorArray& sx) const;
-
-    /**
-     * @brief Check that the state sensitivities that are not integrated by
-     * the solver are zero.
-     *
-     * @param sx state sensitivities (dimension: nx_solver x nplist)
-     */
-    void check_non_integrated_sensitivities(AmiVectorArray const& sx) const;
+    void initialize_non_linear_solver_sens(Model const* model) const;
 
     /**
      * @brief Set the dense Jacobian function
@@ -2148,12 +2097,6 @@ class Solver {
 
     /** flag indicating whether sensInit1 was called */
     mutable bool sens_initialized_{false};
-
-    /**
-     * Indices of the state sensitivities in `sx_` that are integrated by the
-     * solver, in ascending order. The other state sensitivities are zero.
-     */
-    mutable std::vector<int> integrated_sens_idxs_;
 
     /** Vector of constraints on the solution */
     mutable AmiVector constraints_;

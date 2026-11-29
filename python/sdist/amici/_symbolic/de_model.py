@@ -1154,42 +1154,97 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
-    def output_parameter_indices(self) -> list[int]:
+    def _symbols_via_expressions(self, names: Sequence[str]) -> set[sp.Symbol]:
         """
-        Return the indices of the free parameters that the model state does
-        not depend on.
+        Return the symbols that the given model entities depend on, directly
+        or via expressions.
 
-        These *output parameters* only occur in the observation model, i.e.,
-        in the observables, the event observables, and the noise models.
-        They occur neither in the differential or algebraic equations, the
-        initial conditions, the event triggers, the event assignments, nor
-        the conservation laws, be it directly or via expressions. The state
-        sensitivities with respect to output parameters are zero, unless
-        non-zero initial state sensitivities are provided by the user.
-
+        :param names:
+            Names of the model entities.
         :return:
-            Indices of the output parameters in the list of free parameters.
+            The free symbols of the equations of the given entities, and
+            those of all expressions they depend on.
         """
         expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
-        # symbols the model state directly depends on ...
         to_visit: set[sp.Symbol] = set()
-        for name in ("xdot", "x0", "root", "deltax", "total_cl", "x_rdata"):
+        for name in names:
             eqs = self._eq_raw(name)
             for eq in eqs if isinstance(eqs, list) else [eqs]:
                 to_visit |= eq.free_symbols
-        # ... and the symbols it depends on via expressions
-        state_dependencies: set[sp.Symbol] = set()
+
+        symbols: set[sp.Symbol] = set()
         while to_visit:
             symbol = to_visit.pop()
-            state_dependencies.add(symbol)
+            symbols.add(symbol)
             if (expression := expressions.get(symbol)) is not None:
-                to_visit |= expression.free_symbols - state_dependencies
+                to_visit |= expression.free_symbols - symbols
+        return symbols
 
-        return [
-            ip
+    def output_parameter_observables(self) -> dict[int, tuple[int, ...]]:
+        """
+        Return the free parameters that the model state does not depend on,
+        with the observables that depend on them.
+
+        These *output parameters* only occur in the observation model, i.e.,
+        in the observables and their noise models. They occur neither in the
+        differential or algebraic equations, the initial conditions, the
+        event triggers, the event assignments, nor the conservation laws, be
+        it directly or via expressions. The simulation of an experiment only
+        depends on an output parameter if one of its observables is measured.
+
+        Parameters that event observables or their noise models depend on
+        are not included.
+
+        :return:
+            Indices of the output parameters, mapped to the indices of the
+            observables whose value or noise model depends on them.
+        """
+        # symbols the model state or the event observables depend on
+        excluded = self._symbols_via_expressions(
+            (
+                "xdot",
+                "x0",
+                "root",
+                "deltax",
+                "total_cl",
+                "x_rdata",
+                "z",
+                "rz",
+                "sigmaz",
+            )
+        )
+        output_parameters = {
+            parameter: ip
             for ip, parameter in enumerate(self.sym("p"))
-            if parameter not in state_dependencies
-        ]
+            if parameter not in excluded
+        }
+        # expressions and observables, which noise models may depend on
+        definitions = dict(
+            zip(
+                (*self.sym("w"), *self.sym("y")),
+                (*self._eq_raw("w"), *self._eq_raw("y")),
+                strict=True,
+            )
+        )
+        observables: dict[int, list[int]] = {
+            ip: [] for ip in output_parameters.values()
+        }
+        for iy, (y, sigmay) in enumerate(
+            zip(self._eq_raw("y"), self._eq_raw("sigmay"), strict=True)
+        ):
+            to_visit = list(y.free_symbols | sigmay.free_symbols)
+            visited: set[sp.Symbol] = set()
+            while to_visit:
+                symbol = to_visit.pop()
+                if symbol in visited:
+                    continue
+                visited.add(symbol)
+                if (ip := output_parameters.get(symbol)) is not None:
+                    observables[ip].append(iy)
+                elif (definition := definitions.get(symbol)) is not None:
+                    to_visit.extend(definition.free_symbols)
+
+        return {ip: tuple(iys) for ip, iys in observables.items()}
 
     def dynamic_indices(self, name: str) -> list[int]:
         """

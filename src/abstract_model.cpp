@@ -26,10 +26,6 @@ bool AbstractModel::is_fixed_parameter_state_reinitialization_allowed() const {
     return false;
 }
 
-bool AbstractModel::is_output_parameter(int const /*ip*/) const {
-    return false;
-}
-
 void AbstractModel::fx0_fixedParameters(
     realtype* /*x0*/, realtype const /*t*/, realtype const* /*p*/,
     realtype const* /*k*/, gsl::span<int const> /*reinitialization_state_idxs*/
