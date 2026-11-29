@@ -1651,7 +1651,6 @@ def test_event_outputs_splines(spline_in):
             )
         ],
     )
-    de_model.generate_basic_variables()
     if spline_in == "other_trigger":
         de_model.eq("z")
         de_model.eq("rz")
