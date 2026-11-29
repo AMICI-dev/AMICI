@@ -400,6 +400,8 @@ class SUNMatrixWrapper {
     /**
      * @brief Perform matrix vector multiplication c += alpha * A*b
      *
+     * For dense matrices and sparse matrices in CSC or CSR format.
+     *
      * @param c output vector, may already contain values
      * @param b multiplication vector
      * @param alpha scalar coefficient

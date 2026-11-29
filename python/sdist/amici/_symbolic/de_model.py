@@ -1491,12 +1491,21 @@ class DEModel:
         }
 
         if name == "dJydy":
-            # One entry per y-slice
+            # One sparse matrix per observable: its row of dJydy, i.e., the
+            #  derivative of its objective function w.r.t. all observables.
+            #  It is stored with compressed rows, i.e., as the transposed
+            #  row in compressed sparse column format, so that its index
+            #  arrays are proportional to its number of nonzeros rather than
+            #  to the number of observables.
             self._colptrs[name] = []
             self._rowvals[name] = []
             self._sparseeqs[name] = []
             self._sparsesyms[name] = []
             self._syms[name] = []
+
+            rows: dict[int, dict[tuple[int, int], sp.Expr]] = {}
+            for (iy, iy_dy), value in matrix.todok().items():
+                rows.setdefault(iy, {})[(iy_dy, 0)] = value
 
             for iy in range(self.num_obs()):
                 (
@@ -1506,11 +1515,14 @@ class DEModel:
                     symbol_list,
                     sparse_matrix,
                 ) = csc_matrix(
-                    matrix[iy, :],
-                    rownames=rownames,
-                    colnames=colnames,
+                    sp.MutableSparseMatrix(
+                        matrix.shape[1], 1, rows.get(iy, {})
+                    ),
+                    rownames=colnames,
+                    colnames=[rownames[iy]],
                     identifier=iy,
                     taken_names=taken_names,
+                    sparse_output=True,
                 )
                 self._colptrs[name].append(symbol_col_ptrs)
                 self._rowvals[name].append(symbol_row_vals)

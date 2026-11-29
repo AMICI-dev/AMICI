@@ -601,6 +601,11 @@ TEST_F(SunMatrixWrapperTest, SparseMultiply) {
     auto c(a); // copy c
     A_sparse.multiply(c, b);
     checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply");
+
+    auto A_csr = SUNMatrixWrapper(A, 0.0, CSR_MAT);
+    c = a;
+    A_csr.multiply(c, b);
+    checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply CSR");
 }
 
 TEST_F(SunMatrixWrapperTest, SparseMultiplyEmpty) {
@@ -764,6 +769,20 @@ TEST(UnravelIndex, UnravelIndexSunMatSparse) {
     );
 
     SUNMatDestroy(S);
+
+    // compressed rows: data [3, 1, 2]
+    auto R = SUNSparseFromDenseMatrix(D, 1e-15, CSR_MAT);
+    EXPECT_EQ(
+        unravel_index(0, R), std::make_pair((sunindextype)0, (sunindextype)1)
+    );
+    EXPECT_EQ(
+        unravel_index(1, R), std::make_pair((sunindextype)2, (sunindextype)0)
+    );
+    EXPECT_EQ(
+        unravel_index(2, R), std::make_pair((sunindextype)3, (sunindextype)0)
+    );
+
+    SUNMatDestroy(R);
 }
 
 TEST(UnravelIndex, UnravelIndexSunMatSparseMissingIndices) {

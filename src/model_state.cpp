@@ -65,9 +65,11 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     // dynamically allocate on first call
     dxdotdp_full = SUNMatrixWrapper(dim.nx_solver, dim.np, 0, CSC_MAT, sunctx_);
 
+    // compressed rows: the index arrays are proportional to the number of
+    //  nonzeros, compressed columns would need `ny + 1` column pointers
     for (int iytrue = 0; iytrue < dim.nytrue; ++iytrue)
         dJydy_.emplace_back(
-            dim.nJ, dim.ny, dim.ndJydy.at(iytrue), CSC_MAT, sunctx_
+            dim.nJ, dim.ny, dim.ndJydy.at(iytrue), CSR_MAT, sunctx_
         );
 
     dJydy_dense_ = SUNMatrixWrapper(dim.nJ, dim.ny, sunctx_);

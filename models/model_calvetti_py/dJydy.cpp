@@ -7,17 +7,17 @@
 namespace amici {
 namespace model_model_calvetti_py {
 
-static constexpr std::array<std::array<sunindextype, 7>, 6> dJydy_colptrs_model_calvetti_py_ = {{
-    {0, 1, 1, 1, 1, 1, 1}, 
-    {0, 0, 1, 1, 1, 1, 1}, 
-    {0, 0, 0, 1, 1, 1, 1}, 
-    {0, 0, 0, 0, 1, 1, 1}, 
-    {0, 0, 0, 0, 0, 1, 1}, 
-    {0, 0, 0, 0, 0, 0, 1}, 
+static constexpr std::array<std::array<sunindextype, 2>, 6> dJydy_colptrs_model_calvetti_py_ = {{
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
 }};
 
 void dJydy_colptrs_model_calvetti_py(SUNMatrixWrapper &dJydy, int index){
-    dJydy.set_indexptrs(gsl::make_span(dJydy_colptrs_model_calvetti_py_[index]));
+    dJydy.set_indexptrs(gsl::make_span(dJydy_colptrs_model_calvetti_py_[index]).first(dJydy.num_indexptrs() + 1));
 }
 } // namespace model_model_calvetti_py
 } // namespace amici
@@ -33,15 +33,15 @@ namespace model_model_calvetti_py {
 
 static constexpr std::array<std::array<sunindextype, 1>, 6> dJydy_rowvals_model_calvetti_py_ = {{
     {0}, 
-    {0}, 
-    {0}, 
-    {0}, 
-    {0}, 
-    {0}, 
+    {1}, 
+    {2}, 
+    {3}, 
+    {4}, 
+    {5}, 
 }};
 
 void dJydy_rowvals_model_calvetti_py(SUNMatrixWrapper &dJydy, int index){
-    dJydy.set_indexvals(gsl::make_span(dJydy_rowvals_model_calvetti_py_[index]));
+    dJydy.set_indexvals(gsl::make_span(dJydy_rowvals_model_calvetti_py_[index]).first(dJydy.capacity()));
 }
 } // namespace model_model_calvetti_py
 } // namespace amici
