@@ -5,7 +5,7 @@ import contextlib
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from functools import wraps
 from itertools import starmap
 from typing import TYPE_CHECKING, Any
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__, logging.ERROR)
 
 __all__ = [
+    "free_symbols_recursive",
     "smart_jacobian",
     "smart_multiply",
     "smart_is_zero_matrix",
@@ -187,6 +188,36 @@ def _monkeypatch_sympy(func):
 
 
 @log_execution_time("running smart_jacobian", logger)
+def free_symbols_recursive(
+    expressions: Iterable[sp.Basic],
+    definitions: Mapping[sp.Symbol, sp.Basic],
+) -> set[sp.Symbol]:
+    """
+    Get the free symbols of expressions, resolving defined symbols.
+
+    :param expressions:
+        The expressions.
+    :param definitions:
+        Symbols mapped to the expressions they stand for. The definitions
+        must not be circular.
+    :return:
+        The free symbols of ``expressions``, and, recursively, those of the
+        definitions of all symbols encountered, including the defined
+        symbols themselves.
+    """
+    to_visit: set[sp.Symbol] = set()
+    for expression in expressions:
+        to_visit |= expression.free_symbols
+
+    symbols: set[sp.Symbol] = set()
+    while to_visit:
+        symbol = to_visit.pop()
+        symbols.add(symbol)
+        if (definition := definitions.get(symbol)) is not None:
+            to_visit |= definition.free_symbols - symbols
+    return symbols
+
+
 def smart_jacobian(
     eq: sp.MutableDenseMatrix, sym_var: sp.MutableDenseMatrix
 ) -> sp.MutableSparseMatrix:

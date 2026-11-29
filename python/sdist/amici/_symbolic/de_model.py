@@ -57,6 +57,7 @@ from .de_model_components import (
 )
 from .sympy_utils import (
     _parallel_applyfunc,
+    free_symbols_recursive,
     smart_is_zero_matrix,
     smart_jacobian,
     smart_multiply,
@@ -1154,32 +1155,6 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
-    def _symbols_via_expressions(self, names: Sequence[str]) -> set[sp.Symbol]:
-        """
-        Return the symbols that the given model entities depend on, directly
-        or via expressions.
-
-        :param names:
-            Names of the model entities.
-        :return:
-            The free symbols of the equations of the given entities, and
-            those of all expressions they depend on.
-        """
-        expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
-        to_visit: set[sp.Symbol] = set()
-        for name in names:
-            eqs = self._eq_raw(name)
-            for eq in eqs if isinstance(eqs, list) else [eqs]:
-                to_visit |= eq.free_symbols
-
-        symbols: set[sp.Symbol] = set()
-        while to_visit:
-            symbol = to_visit.pop()
-            symbols.add(symbol)
-            if (expression := expressions.get(symbol)) is not None:
-                to_visit |= expression.free_symbols - symbols
-        return symbols
-
     def output_parameter_observables(self) -> dict[int, tuple[int, ...]]:
         """
         Return the free parameters that the model state does not depend on,
@@ -1199,50 +1174,51 @@ class DEModel:
             Indices of the output parameters, mapped to the indices of the
             observables whose value or noise model depends on them.
         """
+        expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
+
+        def equations(name: str) -> list[sp.Matrix]:
+            # equations defined per event are lists of matrices
+            eqs = self._eq_raw(name)
+            return eqs if isinstance(eqs, list) else [eqs]
+
         # symbols the model state or the event observables depend on
-        excluded = self._symbols_via_expressions(
-            (
-                "xdot",
-                "x0",
-                "root",
-                "deltax",
-                "total_cl",
-                "x_rdata",
-                "z",
-                "rz",
-                "sigmaz",
-            )
+        excluded = free_symbols_recursive(
+            chain.from_iterable(
+                map(
+                    equations,
+                    (
+                        "xdot",
+                        "x0",
+                        "root",
+                        "deltax",
+                        "total_cl",
+                        "x_rdata",
+                        "z",
+                        "rz",
+                        "sigmaz",
+                    ),
+                )
+            ),
+            expressions,
         )
         output_parameters = {
             parameter: ip
             for ip, parameter in enumerate(self.sym("p"))
             if parameter not in excluded
         }
-        # expressions and observables, which noise models may depend on
-        definitions = dict(
-            zip(
-                (*self.sym("w"), *self.sym("y")),
-                (*self._eq_raw("w"), *self._eq_raw("y")),
-                strict=True,
-            )
+        # noise models may depend on observables
+        definitions = expressions | dict(
+            zip(self.sym("y"), self._eq_raw("y"), strict=True)
         )
         observables: dict[int, list[int]] = {
             ip: [] for ip in output_parameters.values()
         }
-        for iy, (y, sigmay) in enumerate(
+        for iy, y_and_sigmay in enumerate(
             zip(self._eq_raw("y"), self._eq_raw("sigmay"), strict=True)
         ):
-            to_visit = list(y.free_symbols | sigmay.free_symbols)
-            visited: set[sp.Symbol] = set()
-            while to_visit:
-                symbol = to_visit.pop()
-                if symbol in visited:
-                    continue
-                visited.add(symbol)
+            for symbol in free_symbols_recursive(y_and_sigmay, definitions):
                 if (ip := output_parameters.get(symbol)) is not None:
                     observables[ip].append(iy)
-                elif (definition := definitions.get(symbol)) is not None:
-                    to_visit.extend(definition.free_symbols)
 
         return {ip: tuple(iys) for ip, iys in observables.items()}
 

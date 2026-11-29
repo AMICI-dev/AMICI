@@ -917,7 +917,11 @@ def test_output_parameters_only_in_plist_of_affected_experiments():
     """Sensitivities with respect to output parameters are only computed for
     the experiments in which an observable that depends on them is measured,
     and the aggregated sensitivities are correct."""
+    from amici.adapters.fiddy import (
+        simulate_petab_v2_to_function_and_derivative,
+    )
     from amici.sim.sundials import SensitivityMethod
+    from fiddy import check_gradient
 
     problem = _output_parameters_test_problem()
     with TemporaryDirectoryWinSafe(
@@ -935,55 +939,33 @@ def test_output_parameters_only_in_plist_of_affected_experiments():
         ps.solver.set_relative_tolerance(1e-12)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
-        x_ids = problem.x_free_ids
-        x = {
-            par_id: 1.1 * nominal_value
-            for par_id, nominal_value in zip(
-                x_ids, problem.x_nominal_free, strict=True
-            )
-        }
-
-        ps.solver.set_sensitivity_method(SensitivityMethod.forward)
-        result = ps.simulate(x)
-
+        result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
         model_par_ids = ps.model.get_free_parameter_ids()
-        estimated_in_plist = {
-            rdata.id: {model_par_ids[ip] for ip in rdata.plist} & set(x_ids)
-            for rdata in result.rdatas
-        }
         shared = {"k_decay", "scale_ab"}
         only_a = {"scale_a", "offset_a", "sd_a"}
         only_b = {"scale_b", "obs_factor"}
-        assert estimated_in_plist == {
+        assert {
+            rdata.id: {model_par_ids[ip] for ip in rdata.plist}
+            & set(problem.x_free_ids)
+            for rdata in result.rdatas
+        } == {
             "exp_a": shared | only_a,
             "exp_b": shared | only_b,
             "exp_ab": shared | only_a | only_b,
         }
-        for rdata in result.rdatas:
-            assert rdata.sx.shape[1] == len(rdata.plist)
 
-        sllh = np.array([result.sllh[par_id] for par_id in x_ids])
-        assert np.all(sllh != 0)
-        # adjoint sensitivities
-        ps.solver.set_sensitivity_method(SensitivityMethod.adjoint)
-        result_asa = ps.simulate(x)
-        np.testing.assert_allclose(
-            [result_asa.sllh[par_id] for par_id in x_ids],
-            sllh,
-            rtol=1e-6,
-            atol=1e-8,
-        )
-
-        # finite differences
-        ps.solver.set_sensitivity_order(SensitivityOrder.none)
-        sllh_fd = np.zeros_like(sllh)
-        for i, par_id in enumerate(x_ids):
-            eps = 1e-5 * x[par_id]
-            sllh_fd[i] = (
-                ps.simulate(x | {par_id: x[par_id] + eps}).llh
-                - ps.simulate(x | {par_id: x[par_id] - eps}).llh
-            ) / (2 * eps)
-        np.testing.assert_allclose(sllh, sllh_fd, rtol=1e-4, atol=1e-6)
+        function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
+        point = 1.1 * np.array(problem.x_nominal_free)
+        for sensitivity_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            ps.solver.set_sensitivity_method(sensitivity_method)
+            expected = derivative(point)
+            assert np.all(expected != 0)
+            check_gradient(function, point, expected).assert_success(
+                always_print=True
+            )
 
 
 def _parameter_scales_test_problem() -> Problem:
