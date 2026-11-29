@@ -304,6 +304,8 @@ void serialize(
     ar & m.ndwdw;
     ar & m.ndxdotdw;
     ar & m.ndJydy;
+    ar & m.ndJydsigmay;
+    ar & m.ndsigmaydy;
     ar & m.nnz;
     ar & m.nJ;
     ar & m.ubw;

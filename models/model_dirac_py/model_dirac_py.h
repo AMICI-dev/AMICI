@@ -32,6 +32,8 @@ extern std::array<int, 2> state_idxs_solver;
 
 extern void Jy_model_dirac_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_dirac_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
+extern void dJydsigmay_colptrs_model_dirac_py(SUNMatrixWrapper &colptrs, int index);
+extern void dJydsigmay_rowvals_model_dirac_py(SUNMatrixWrapper &rowvals, int index);
 extern void dJydy_model_dirac_py(realtype *dJydy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydy_colptrs_model_dirac_py(SUNMatrixWrapper &colptrs, int index);
 extern void dJydy_rowvals_model_dirac_py(SUNMatrixWrapper &rowvals, int index);
@@ -72,6 +74,8 @@ extern void dydx_model_dirac_py(realtype *dydx, const realtype t, const realtype
 
 
 extern void sigmay_model_dirac_py(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y);
+
+
 
 
 
@@ -143,6 +147,8 @@ class Model_model_dirac_py : public amici::Model_ODE {
                   .ndwdw = 0,
                   .ndxdotdw = 0,
                   .ndJydy = std::vector<int>{1},
+                  .ndJydsigmay = std::vector<int>{1},
+                  .ndsigmaydy = 0,
                   .ndxrdatadxsolver = 0,
                   .ndxrdatadtcl = 0,
                   .ndtotal_cldx_rdata = 0,
@@ -194,6 +200,14 @@ class Model_model_dirac_py : public amici::Model_ODE {
 
     void fdJydsigmay(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my) override {
         dJydsigmay_model_dirac_py(dJydsigmay, iy, p, k, y, sigmay, my);
+    }
+
+    void fdJydsigmay_colptrs(SUNMatrixWrapper &colptrs, int index) override {
+        dJydsigmay_colptrs_model_dirac_py(colptrs, index);
+    }
+
+    void fdJydsigmay_rowvals(SUNMatrixWrapper &rowvals, int index) override {
+        dJydsigmay_rowvals_model_dirac_py(rowvals, index);
     }
 
 
@@ -249,6 +263,10 @@ class Model_model_dirac_py : public amici::Model_ODE {
 
 
     void fdsigmaydy(realtype *dsigmaydy, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {}
+
+    void fdsigmaydy_colptrs(SUNMatrixWrapper &colptrs) override {}
+
+    void fdsigmaydy_rowvals(SUNMatrixWrapper &rowvals) override {}
 
 
     void fdsigmazdp(realtype *dsigmazdp, const realtype t, const realtype *p, const realtype *k, const int ip) override {}
@@ -573,7 +591,7 @@ class Model_model_dirac_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "309b25ea7cb82cd853b48b52a4d45e68c8668743";
+        return "975601e3d4097856227167ad6f1acae4edf098f4";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

@@ -553,6 +553,39 @@ def test_sbml2amici_observable_dependent_error(
 
 
 @skip_on_valgrind
+def test_sbml2amici_observable_dependent_error_given_sigmas(
+    observable_dependent_error_model,
+):
+    """Check gradients for a model with observable-dependent error, if some
+    sigmas are given in ExpData and some measurements are missing"""
+    model = observable_dependent_error_model.get_model()
+    nt = 61
+    model.set_timepoints(np.linspace(0, 60, nt))
+    solver = model.create_solver()
+
+    edata = ExpData(run_simulation(model, solver), 1.0, 0.0)
+    # sigma of the first observable (which depends on that observable) given
+    #  at every other time point, model sigmas otherwise
+    sigmas = np.full((nt, 2), np.nan)
+    sigmas[::2, 0] = 0.3
+    edata.set_noise_scales(sigmas.flatten())
+    measurements = np.asarray(edata.get_measurements()).reshape(nt, 2)
+    measurements[1::3, 1] = np.nan
+    edata.set_measurements(measurements.flatten())
+
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        if method == SensitivityMethod.forward:
+            # given sigmas don't depend on the parameters
+            assert np.all(rdata.ssigmay[::2, :, 0] == 0.0)
+            assert np.any(rdata.ssigmay[1::2, :, 0] != 0.0)
+        check_derivatives(model, solver=solver, edata=edata)
+
+
+@skip_on_valgrind
 def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     """Check sigmas that depend on targets of assignment rules.
 
