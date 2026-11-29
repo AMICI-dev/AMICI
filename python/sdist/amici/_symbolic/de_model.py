@@ -1564,9 +1564,11 @@ class DEModel:
         w_to_expr = dict(zip(self.sym("w"), self.eq("w"), strict=True))
 
         def substitute_w(expr: sp.Expr) -> sp.Expr:
-            # expressions are acyclic, so this terminates
+            # expressions are acyclic, so this terminates.
+            # `xreplace` replaces symbols in a single traversal of the
+            #  expression; `subs` traverses it once per replacement.
             while syms_w := expr.free_symbols & w_to_expr.keys():
-                expr = expr.subs({w: w_to_expr[w] for w in syms_w})
+                expr = expr.xreplace({w: w_to_expr[w] for w in syms_w})
             return expr
 
         return substitute_w
