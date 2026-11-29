@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 
 import sympy as sp
 from sympy.codegen.rewriting import Optimization, optimize
+from sympy.matrices.sparse import SparseRepMatrix
 from sympy.printing.cxx import CXX11CodePrinter
 from sympy.utilities.iterables import numbered_symbols
 from toposort import toposort
@@ -478,9 +479,24 @@ def csc_matrix(
     symbol_col_ptrs = []
     symbol_row_vals = []
 
+    # nonzero entries in column-major order. For sparse matrices, only the
+    #  stored entries are visited, which keeps this linear in the number of
+    #  nonzeros rather than in the size of the matrix.
+    if isinstance(matrix, SparseRepMatrix):
+        entries_by_col: dict[int, list[int]] = {}
+        for row, col in sorted(matrix.todok(), key=lambda rc: (rc[1], rc[0])):
+            entries_by_col.setdefault(col, []).append(row)
+    else:
+        entries_by_col = None
+
     for col in range(ncols):
         symbol_col_ptrs.append(idx)
-        for row in range(nrows):
+        rows = (
+            range(nrows)
+            if entries_by_col is None
+            else entries_by_col.get(col, ())
+        )
+        for row in rows:
             if matrix[row, col].is_zero:
                 continue
 

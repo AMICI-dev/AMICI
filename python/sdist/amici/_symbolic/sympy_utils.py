@@ -215,13 +215,19 @@ def smart_jacobian(
     if all(b.is_Symbol for b in sym_var):
         # `Basic.has` traverses the full expression tree on every call.
         #  Collecting the symbols of each row once is equivalent, but avoids
-        #  re-traversing every row for each of the `ncol` variables.
-        symbols_by_row = [a.atoms(sp.Symbol) for a in eq]
+        #  re-traversing every row for each of the `ncol` variables. Looking
+        #  up the columns of these symbols, instead of testing every
+        #  (row, variable) pair, keeps this linear in the size of the
+        #  matrix rather than quadratic.
+        var_columns: dict[sp.Symbol, list[int]] = {}
+        for j, b in enumerate(sym_var):
+            var_columns.setdefault(b, []).append(j)
         elements = (
-            (i, j, a, b)
+            (i, j, a, sym_var[j])
             for i, a in enumerate(eq)
-            for j, b in enumerate(sym_var)
-            if b in symbols_by_row[i]
+            for j in sorted(
+                j for b in a.atoms(sp.Symbol) for j in var_columns.get(b, ())
+            )
         )
     else:
         elements = (
