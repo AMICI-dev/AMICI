@@ -794,11 +794,20 @@ def _assert_eqs_equal(actual, expected, name):
         assert (a - b).is_zero_matrix, name
 
 
-@pytest.mark.parametrize("first", ["stau", "drootdp", "dtaudp", "drootdtcl"])
+@pytest.mark.parametrize(
+    "first", ["stau", "stau_explicit", "drootdp", "dtaudp", "drootdtcl"]
+)
 def test_conservation_law_derivatives_independent_of_order(first):
     """Derivatives involving conservation laws don't depend on the order in
     which they are computed."""
-    names = ("dwdp", "drootdp", "sroot", "stau", "dtaudp", "drootdtcl")
+    names = (
+        "dwdp",
+        "drootdp",
+        "stau",
+        "stau_explicit",
+        "dtaudp",
+        "drootdtcl",
+    )
     ref = _conservation_law_root_model()
     expected = {name: ref.eq(name) for name in names}
 
@@ -814,8 +823,8 @@ def test_conservation_law_derivatives_independent_of_order(first):
     assert expected["drootdp"] == sp.Matrix(
         [[-stcl_r0, -stcl_k1], [stcl_r0, stcl_k1]]
     )
-    for stau in expected["stau"]:
-        assert set(stcl.values()) <= stau.free_symbols
+    for stau_explicit in expected["stau_explicit"]:
+        assert set(stcl.values()) <= stau_explicit.free_symbols
 
     de_model = _conservation_law_root_model()
     de_model.eq(first)
@@ -846,8 +855,8 @@ def test_derivatives_independent_of_order_permuted(seed):
         "drootdtcl",
         "drootdx",
         "drootdp",
-        "sroot",
         "stau",
+        "stau_explicit",
         "dtaudx",
         "dtaudp",
         "deltasx",

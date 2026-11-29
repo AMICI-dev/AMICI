@@ -1259,7 +1259,8 @@ class DEModel:
         elif name in self._symboldim_funs:
             length = self._symboldim_funs[name]()
         elif name == "stau":
-            length = self.eq(name)[0].shape[1]
+            # a single entry, passed for the respective parameter
+            length = 1
         elif name in sensi_functions:
             length = self.eq(name).shape[0]
         elif name == "spl":
@@ -1310,10 +1311,7 @@ class DEModel:
         else:
             length = len(self.eq(name))
         self._syms[name] = sp.Matrix(
-            [
-                sp.Symbol(f"{name}{0 if name == 'stau' else i}", real=True)
-                for i in range(length)
-            ]
+            [sp.Symbol(f"{name}{i}", real=True) for i in range(length)]
         )
 
     def generate_basic_variables(self) -> None:
@@ -1585,20 +1583,6 @@ class DEModel:
             self._equation_from_components(
                 name, self._equation_prototype[name]()
             )
-
-        elif name == "sroot":
-            # sroot = drootdp + drootdx * sx, where `sx` is the state
-            #  sensitivity w.r.t. a single parameter. `drootdx * sx` is added
-            #  to every column of `drootdp`; only the column of that
-            #  parameter is used.
-            sroot = self.sym_or_eq(name, "drootdp").copy()
-            drootdx = self.sym_or_eq(name, "drootdx")
-            sx = self.sym_or_eq(name, "sx")
-            if not (smart_is_zero_matrix(drootdx) or smart_is_zero_matrix(sx)):
-                drootdx_sx = smart_multiply(drootdx, sx)
-                for ip in range(sroot.shape[1]):
-                    sroot[:, ip] += drootdx_sx
-            self._eqs[name] = sroot
 
         elif name == "xdot":
             if self.is_ode():
@@ -1915,10 +1899,41 @@ class DEModel:
             self._eqs[name] = eq_events
 
         elif name == "stau":
+            # The event time sensitivity w.r.t. a parameter is
+            #  (drootdp + drootdx * sx) / drootdt_total.
+            # The second term depends on the parameter only via `sx`, which
+            #  is passed for the respective parameter, so it is the same
+            #  expression for all parameters. Only this shared part is stored
+            #  here, as a single entry per event. The explicit parameter
+            #  dependence is `stau_explicit`.
+            drootdt_total = self.eq("drootdt_total")
+            drootdx_sx = (
+                smart_multiply(self.eq("drootdx"), self.sym("sx"))
+                if self.num_states_solver()
+                else sp.zeros(self.num_events(), 1)
+            )
             self._eqs[name] = [
-                self.eq("sroot")[ie, :] / self.eq("drootdt_total")[ie]
-                if not self.eq("drootdt_total")[ie].is_zero
-                else sp.zeros(*self.eq("sroot")[ie, :].shape)
+                sp.Matrix(
+                    [
+                        [
+                            0
+                            if drootdt_total[ie].is_zero
+                            else drootdx_sx[ie] / drootdt_total[ie]
+                        ]
+                    ]
+                )
+                for ie in range(self.num_events())
+            ]
+
+        elif name == "stau_explicit":
+            # The explicit parameter dependence of the event time
+            #  sensitivity, see `stau`. One column per parameter.
+            drootdp = self.eq("drootdp")
+            drootdt_total = self.eq("drootdt_total")
+            self._eqs[name] = [
+                drootdp[ie, :] / drootdt_total[ie]
+                if not drootdt_total[ie].is_zero
+                else sp.zeros(*drootdp[ie, :].shape)
                 for ie in range(self.num_events())
             ]
 
@@ -1965,6 +1980,12 @@ class DEModel:
                 return
 
             xdot_is_zero = smart_is_zero_matrix(self.eq("xdot"))
+            # The sensitivity update w.r.t. a parameter depends on that
+            #  parameter via `sx`, `sx_eval`, and `stau`, which are passed
+            #  for the respective parameter, and via the explicit parameter
+            #  dependence of the state update (`ddeltaxdp`). The former
+            #  terms are the same expression for all parameters. Only this
+            #  shared part is stored here, as a single column per event.
             # `sx`/`xdot_pre`: sensitivities and right-hand side right before
             #  this event (which, for simultaneous events, may differ from
             #  those before the first one).
@@ -1976,48 +1997,28 @@ class DEModel:
             #  trigger.
             # deltax = assignment(x_eval) - x, so `ddeltaxdx` applies to `sx`,
             #  `ddeltaxdx_eval` to `sx_eval`.
+            stau = self.sym("stau")[0]
             event_eqs = []
             for ie, event in enumerate(self._events):
-                tmp_eq = sp.zeros(self.num_states_solver(), self.num_par())
+                tmp_eq = sp.zeros(self.num_states_solver(), 1)
 
                 # The event-time terms can't be dropped based on the symbolic
                 # `stau`: events triggered by other events' assignments take
                 # the event time sensitivity of the triggering event at
                 # runtime, also if their own `stau` is symbolically zero.
                 if not xdot_is_zero:
-                    tmp_eq += smart_multiply(
-                        self.sym("xdot") - self.sym("xdot_pre"),
-                        self.sym("stau").T,
-                    )
+                    tmp_eq += (self.sym("xdot") - self.sym("xdot_pre")) * stau
 
                 # only add deltax part if there is a state update
                 if event.updates_state:
-                    # partial derivative for the parameters
-                    tmp_eq += self.eq("ddeltaxdp")[ie]
-
-                    # initial part of chain rule state variables
-                    tmp_dxdp = self.sym("sx") * sp.ones(1, self.num_par())
-                    tmp_dxdp_eval = self.sym("sx_eval") * sp.ones(
-                        1, self.num_par()
-                    )
-
                     # chain rule for the time point
-                    tmp_eq += smart_multiply(
-                        self.eq("ddeltaxdt")[ie],
-                        -self.sym("stau").T,
-                    )
+                    tmp_eq += self.eq("ddeltaxdt")[ie] * (-stau)
 
-                    # additional part of chain rule state variables
-                    tmp_dxdp += smart_multiply(
-                        self.sym("xdot_pre"),
-                        -self.sym("stau").T,
+                    # chain rule for the state variables
+                    tmp_dxdp = self.sym("sx") - self.sym("xdot_pre") * stau
+                    tmp_dxdp_eval = (
+                        self.sym("sx_eval") - self.sym("xdot_eval") * stau
                     )
-                    tmp_dxdp_eval += smart_multiply(
-                        self.sym("xdot_eval"),
-                        -self.sym("stau").T,
-                    )
-
-                    # finish chain rule for the state variables
                     tmp_eq += smart_multiply(
                         self.eq("ddeltaxdx")[ie], tmp_dxdp
                     ) + smart_multiply(
