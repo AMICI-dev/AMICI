@@ -270,7 +270,7 @@ void ReturnData::process_pre_equilibration(
     SteadyStateProblem const& preeq,
     SteadyStateBackwardProblem const* preeq_bwd, Model& model
 ) {
-    auto const simulation_state = preeq.get_final_simulation_state();
+    auto const& simulation_state = preeq.get_final_simulation_state();
     if (simulation_state.has_solution()) {
         model.set_model_state(simulation_state.mod);
 
@@ -360,7 +360,7 @@ void ReturnData::process_forward_problem(
     realtype tf = fwd.get_final_time();
     for (int it = 0; it < model.nt(); it++) {
         if (model.get_timepoint(it) <= tf) {
-            auto const simulation_state
+            auto const& simulation_state
                 = fwd.get_simulation_state_timepoint(it);
             model.set_model_state(simulation_state.mod);
             get_data_output(it, model, simulation_state.sol, edata);
@@ -379,7 +379,8 @@ void ReturnData::process_forward_problem(
             == fwd.get_event_counter() + 1
         );
         for (int iroot = 0; iroot <= fwd.get_event_counter(); iroot++) {
-            auto const simulation_state = fwd.get_simulation_state_event(iroot);
+            auto const& simulation_state
+                = fwd.get_simulation_state_event(iroot);
             model.set_model_state(simulation_state.mod);
             auto const& disc = discontinuities.at(iroot);
             get_event_output(
