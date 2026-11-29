@@ -446,6 +446,7 @@ def csc_matrix(
     identifier: int | None = 0,
     pattern_only: bool | None = False,
     taken_names: set[str] | None = None,
+    sparse_output: bool = False,
 ) -> tuple[list[int], list[int], sp.Matrix, list[sp.Symbol], sp.Matrix]:
     """
     Generates the sparse symbolic identifiers, symbolic identifiers,
@@ -478,6 +479,10 @@ def csc_matrix(
         so a placeholder can never alias an unrelated model entity that
         happens to have the same id (see #3246). Mutated in place.
 
+    :param sparse_output:
+        whether to return the symbolic matrix as a sparse matrix, e.g., for
+        matrices that are too large to be represented densely
+
     :return:
         symbol_col_ptrs, symbol_row_vals, sparse_list, symbol_list,
         sparse_matrix
@@ -486,7 +491,11 @@ def csc_matrix(
     nrows, ncols = matrix.shape
 
     if not pattern_only:
-        sparse_matrix = sp.zeros(nrows, ncols)
+        sparse_matrix = (
+            sp.MutableSparseMatrix(nrows, ncols, {})
+            if sparse_output
+            else sp.zeros(nrows, ncols)
+        )
     symbol_list = []
     sparse_list = []
     symbol_col_ptrs = []

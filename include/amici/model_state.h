@@ -282,7 +282,7 @@ struct ModelStateDerived {
 
     /**
      * Sparse observable derivative of data likelihood
-     * (dimension `nytrue`, `nJ` x `ny`, row-major)
+     * (dimension `nytrue`, `nJ` x `ny`, nnz: `ndJydy`, type: `CSR_MAT`)
      */
     std::vector<SUNMatrixWrapper> dJydy_;
 

@@ -267,6 +267,14 @@ void SUNMatrixWrapper::multiply(
         if (!num_nonzeros()) {
             return;
         }
+        if (sparsetype() == CSR_MAT) {
+            for (sunindextype irow = 0; irow < rows(); ++irow) {
+                auto const idx_next_row = get_indexptr(irow + 1);
+                for (auto idx = get_indexptr(irow); idx < idx_next_row; ++idx)
+                    c[irow] += alpha * get_data(idx) * b[get_indexval(idx)];
+            }
+            break;
+        }
         check_csc(this);
         for (sunindextype icol = 0; icol < columns(); ++icol) {
             scatter(icol, b[icol] * alpha, nullptr, c, icol + 1, nullptr, 0);
@@ -837,6 +845,25 @@ unravel_index(sunindextype i, SUNMatrix m) {
         gsl_EnsuresDebug(col >= 0);
         gsl_EnsuresDebug(col < SM_COLUMNS_D(m));
 
+        return {row, col};
+    }
+
+    if (mat_id == SUNMATRIX_SPARSE && SM_SPARSETYPE_S(m) == CSR_MAT) {
+        auto nrows = SM_ROWS_S(m);
+        auto index_vals = SM_INDEXVALS_S(m);
+        auto index_ptrs = SM_INDEXPTRS_S(m);
+        gsl_ExpectsDebug(i < SM_NNZ_S(m));
+        sunindextype col = index_vals[i];
+        sunindextype row = 0;
+        while (row < nrows && index_ptrs[row + 1] <= i)
+            ++row;
+
+        // This can happen if indexvals / indexptrs haven't been set.
+        if (row == nrows)
+            return {-1, -1};
+
+        gsl_EnsuresDebug(col >= 0);
+        gsl_EnsuresDebug(col < SM_COLUMNS_S(m));
         return {row, col};
     }
 
