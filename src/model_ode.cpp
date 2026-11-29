@@ -422,18 +422,20 @@ void Model_ODE::fsxdot(
     realtype const t, AmiVector const& x, AmiVector const& /*dx*/, int const ip,
     AmiVector const& sx, AmiVector const& /*sdx*/, AmiVector& sxdot
 ) {
-    fsxdot(t, x.get_nvector(), ip, sx.get_nvector(), sxdot.get_nvector());
+    // parameters are processed in ascending order
+    fsxdot(
+        t, x.get_nvector(), ip, sx.get_nvector(), sxdot.get_nvector(), ip == 0
+    );
 }
 
 void Model_ODE::fsxdot(
-    realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot
+    realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot,
+    bool const update_derivatives
 ) {
 
     /* sxdot is just the total derivative d(xdot)dp,
      so we just call dxdotdp and copy the stuff over */
-    if (ip == 0) {
-        // we only need to call this for the first parameter index will be
-        // the same for all remaining
+    if (update_derivatives) {
         fdxdotdp(t, x);
         fJSparse(t, x, derived_state_.J_);
         derived_state_.J_.refresh();

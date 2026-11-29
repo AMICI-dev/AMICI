@@ -60,7 +60,9 @@ Glossary
         observable that depends on it is measured. Output parameters are
         determined during model import. When simulating :term:`PEtab` version
         2 problems, sensitivities with respect to an output parameter are
-        only computed for the experiments it affects.
+        only computed for the experiments it affects. The state sensitivities
+        with respect to output parameters are zero, and their sensitivity
+        equations are not integrated during forward sensitivity analysis.
 
     PEtab
         `PEtab <https://github.com/PEtab-dev/PEtab>`_ is a format for

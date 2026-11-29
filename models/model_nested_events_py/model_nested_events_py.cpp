@@ -74,6 +74,11 @@ std::array<int, 1> state_idxs_solver = {
     0
 };
 
+// sorted in ascending order
+extern const std::array<int, 0> output_parameter_idxs = {
+    
+};
+
 // clang-format on
 
 } // namespace amici::model_model_nested_events_py
