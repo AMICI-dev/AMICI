@@ -381,25 +381,26 @@ class ExperimentManager:
         edata.set_timepoints(timepoints_w_reps)
 
         # measurements and sigmas
-        y, sigma_y = self._get_measurements_and_sigmas(
-            measurements=measurements,
-            timepoints_w_reps=timepoints_w_reps,
-            observable_id_to_idx=self._obs_id_to_idx,
+        edata.set_sparse_data(
+            *self._get_measurements_and_sigmas(
+                measurements=measurements,
+                timepoints_w_reps=timepoints_w_reps,
+                observable_id_to_idx=self._obs_id_to_idx,
+            )
         )
-        edata.set_measurements(y.flatten())
-        edata.set_noise_scales(sigma_y.flatten())
 
     def _get_measurements_and_sigmas(
         self,
         measurements: Sequence[v2.Measurement],
         timepoints_w_reps: Sequence[numbers.Number],
         observable_id_to_idx: Mapping[str, int],
-    ) -> tuple[np.ndarray, np.ndarray]:
+    ) -> tuple[list[int], list[int], list[float], list[float]]:
         """
         Get measurements and sigmas
 
-        Generate arrays with measured values and sigmas in AMICI format from a
-        list of PEtab measurements.
+        Generate the measured values and sigmas in AMICI format from a list
+        of PEtab measurements, as coordinate lists for
+        :meth:`amici.sim.sundials.ExpData.set_sparse_data`.
 
         :param measurements:
             Subset of PEtab measurement table for one experiment
@@ -409,15 +410,13 @@ class ExperimentManager:
         :param observable_id_to_idx:
             Mapping of all model observable IDs to observable indices.
         :return:
-            arrays for measurement and sigmas
+            time indices, observable indices, measurements and sigmas (NaN if
+            not given)
         """
-        # prepare measurement matrix
-        y = np.full(
-            shape=(len(timepoints_w_reps), len(observable_id_to_idx)),
-            fill_value=np.nan,
-        )
-        # prepare sigma matrix
-        sigma_y = y.copy()
+        time_indices = []
+        observable_indices = []
+        y = []
+        sigma_y = []
 
         time_to_meas = {}
         for m in measurements:
@@ -441,22 +440,23 @@ class ExperimentManager:
                 else:
                     time_ix_for_obs_ix[observable_ix] = time_ix_0
 
-                # fill observable and possibly noise parameter
-                y[time_ix_for_obs_ix[observable_ix], observable_ix] = (
-                    m.measurement
-                )
+                # observable and possibly noise parameter
+                time_indices.append(time_ix_for_obs_ix[observable_ix])
+                observable_indices.append(observable_ix)
+                y.append(float(m.measurement))
                 # A numeric override can be passed as sigma directly only if
                 #  the noise formula is just the placeholder. Otherwise, it
                 #  is handled as a parameter override in `apply_parameters`.
-                if (
-                    m.observable_id in self._obs_ids_bare_noise_placeholder
-                    and len(m.noise_parameters) == 1
-                    and m.noise_parameters[0].is_Number
-                ):
-                    sigma_y[
-                        time_ix_for_obs_ix[observable_ix], observable_ix
-                    ] = float(m.noise_parameters[0])
-        return y, sigma_y
+                sigma_y.append(
+                    float(m.noise_parameters[0])
+                    if (
+                        m.observable_id in self._obs_ids_bare_noise_placeholder
+                        and len(m.noise_parameters) == 1
+                        and m.noise_parameters[0].is_Number
+                    )
+                    else np.nan
+                )
+        return time_indices, observable_indices, y, sigma_y
 
     def apply_parameters(
         self,
