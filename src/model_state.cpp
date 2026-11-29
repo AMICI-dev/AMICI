@@ -76,7 +76,14 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
             dim.nJ, dim.ny, dim.ndJydy.at(iytrue), CSR_MAT, sunctx_
         );
 
-    dJydy_dense_ = SUNMatrixWrapper(dim.nJ, dim.ny, sunctx_);
+    for (int iytrue = 0; iytrue < dim.nytrue; ++iytrue)
+        dJydsigmay_.emplace_back(
+            dim.nJ, dim.ny, dim.ndJydsigmay.at(iytrue), CSR_MAT, sunctx_
+        );
+    dsigmaydy_
+        = SUNMatrixWrapper(dim.ny, dim.ny, dim.ndsigmaydy, CSR_MAT, sunctx_);
+    dJydy_sigma_part_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
+    dJydy_total_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
 }
 
 } // namespace amici

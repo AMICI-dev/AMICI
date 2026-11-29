@@ -56,6 +56,7 @@ class ExpDataTest : public ::testing::Test {
             .ndwdw = 0,
             .ndxdotdw = 0,
             .ndJydy = {0, 0},
+            .ndJydsigmay = {0, 0},
             .ndxrdatadxsolver = 0,
             .ndxrdatadtcl = 0,
             .ndtotal_cldx_rdata = 0,

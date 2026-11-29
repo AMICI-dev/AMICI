@@ -769,7 +769,7 @@ class DEExporter:
             }
             lines.extend(get_switch_statement("ip", cases, 1))
         elif function in multiobs_functions:
-            if function == "dJydy":
+            if function in sparse_functions:
                 cases = {
                     iobs: self._code_printer._get_sym_lines_array(
                         equations[iobs], function, 0
@@ -1047,6 +1047,11 @@ class DEExporter:
             "NDXDOTDX_EXPLICIT": len(self.model.sparsesym("dxdotdx_explicit")),
             "NDJYDY": "std::vector<int>"
             + get_initializer_list(map(len, self.model.sparsesym("dJydy"))),
+            "NDJYDSIGMAY": "std::vector<int>"
+            + get_initializer_list(
+                map(len, self.model.sparsesym("dJydsigmay"))
+            ),
+            "NDSIGMAYDY": len(self.model.sparsesym("dsigmaydy")),
             "NDXRDATADXSOLVER": len(self.model.sparsesym("dx_rdatadx_solver")),
             "NDXRDATADTCL": len(self.model.sparsesym("dx_rdatadtcl")),
             "NDTOTALCLDXRDATA": len(self.model.sparsesym("dtotal_cldx_rdata")),

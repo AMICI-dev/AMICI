@@ -176,6 +176,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdJrzdrz;
     using AbstractModel::fdJrzdsigmaz;
     using AbstractModel::fdJydsigmay;
+    using AbstractModel::fdJydsigmay_colptrs;
+    using AbstractModel::fdJydsigmay_rowvals;
     using AbstractModel::fdJydy;
     using AbstractModel::fdJydy_colptrs;
     using AbstractModel::fdJydy_rowvals;
@@ -187,6 +189,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdrzdx;
     using AbstractModel::fdsigmaydp;
     using AbstractModel::fdsigmaydy;
+    using AbstractModel::fdsigmaydy_colptrs;
+    using AbstractModel::fdsigmaydy_rowvals;
     using AbstractModel::fdsigmazdp;
     using AbstractModel::fdtaudp;
     using AbstractModel::fdtaudx;
@@ -2215,6 +2219,18 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param edata Pointer to experimental data
      */
     void fdJydy(int it, AmiVector const& x, ExpData const& edata);
+
+    /**
+     * @brief Total observable derivative of the time-resolved measurement
+     * negative log-likelihood of one observable, `dJydy + dJydsigmay *
+     * dsigmaydy`
+     *
+     * Requires fdJydy for the current output time point.
+     *
+     * @param iyt observable index
+     * @return the derivative (`nJ` x `ny`), valid until the next call
+     */
+    SUNMatrixWrapper const& total_dJydy(int iyt);
 
     /**
      * @brief Sensitivity of time-resolved measurement negative log-likelihood
