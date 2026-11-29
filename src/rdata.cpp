@@ -603,15 +603,14 @@ void ReturnData::process_backward_problem(
     if (preeq_bwd && preeq_bwd->has_quadrature()) {
         // Pre-equilibration with ASA steady-state shortcuts
 
-        // If pre-equilibration is run in adjoint mode, the scalar product of
-        // sx0 with its adjoint counterpart (see handleSx0Forward()) is not
-        // necessary:
-        // the actual simulation is "extended" by the pre-equilibration time.
-        // At initialization (at t=-inf), the adjoint state is in steady state
-        // (= 0) and so is the scalar product.
-        // Instead of the scalar product, the quadratures xQB from
-        // pre-equilibration contribute to the gradient
-        // (see example notebook on equilibration for further documentation).
+        // If pre-equilibration is run in adjoint mode, the actual simulation
+        // is "extended" by the pre-equilibration time.
+        // The quadratures xQB from pre-equilibration contribute to the
+        // gradient (see example notebook on equilibration for further
+        // documentation).
+        // At t=-inf, the adjoint state is in steady state. If the Jacobian
+        // is non-singular, it is zero, otherwise, its scalar product with
+        // sx0 (see handle_sx0_backward()) contributes to the gradient.
 
         // Adjoint quadratures after pre-equilibration
         auto const& xQB_post_preeq = preeq_bwd->get_adjoint_quadrature();

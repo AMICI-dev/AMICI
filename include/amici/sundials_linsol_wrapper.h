@@ -12,6 +12,8 @@
 #include <sunlinsol/sunlinsol_spgmr.h>
 #include <sunlinsol/sunlinsol_sptfqmr.h>
 
+#include <utility>
+
 namespace amici {
 
 /**
@@ -224,6 +226,16 @@ class SUNLinSolKLU : public SUNLinSolWrapper {
      * (condition number < 1/machine precision)
      */
     bool is_singular() const;
+
+    /**
+     * @brief Estimate the 1-norm condition number of the factorized matrix
+     * and the 1-norm of its inverse.
+     *
+     * Requires a successful setup.
+     *
+     * @return Estimates of ||A||_1 * ||A^{-1}||_1 and ||A^{-1}||_1
+     */
+    std::pair<realtype, realtype> estimate_condition() const;
 };
 
 #ifdef SUNDIALS_SUPERLUMT
