@@ -238,15 +238,17 @@ functions = {
         assume_pow_positivity=True,
     ),
     "dydx": _FunctionInfo(
-        "realtype *dydx, const realtype t, const realtype *x, "
+        "realtype *dydx, const int iy, const realtype t, const realtype *x, "
         "const realtype *p, const realtype *k, const realtype *h, "
-        "const realtype *w"
+        "const realtype *w",
+        sparse=True,
     ),
     "dydp": _FunctionInfo(
-        "realtype *dydp, const realtype t, const realtype *x, "
+        "realtype *dydp, const int iy, const realtype t, const realtype *x, "
         "const realtype *p, const realtype *k, const realtype *h, "
-        "const int ip, const realtype *w, const realtype *tcl, "
-        "const realtype *dtcldp, const realtype *spl, const realtype *sspl"
+        "const realtype *w, const realtype *tcl, "
+        "const realtype *dtcldp, const realtype *spl, const realtype *sspl",
+        sparse=True,
     ),
     "dzdx": _FunctionInfo(
         "realtype *dzdx, const int ie, const realtype t, "
@@ -279,8 +281,9 @@ functions = {
         sparse=True,
     ),
     "dsigmaydp": _FunctionInfo(
-        "realtype *dsigmaydp, const realtype t, const realtype *p, "
-        "const realtype *k, const realtype *y, const int ip",
+        "realtype *dsigmaydp, const int iy, const realtype t, "
+        "const realtype *p, const realtype *k, const realtype *y",
+        sparse=True,
     ),
     "sigmay": _FunctionInfo(
         "realtype *sigmay, const realtype t, const realtype *p, "
@@ -526,12 +529,19 @@ event_sensi_functions = [
     and "const int ip" in func_info.arguments()
 ]
 
+#: list of sparse functions with one sparsity pattern for all observables
+#: (rows), whose values are evaluated per observable (``const int iy``)
+row_functions = ["dydx", "dydp", "dsigmaydp"]
+
 #: list of multiobs functions
 multiobs_functions = [
     func_name
     for func_name, func_info in functions.items()
-    if "const int iy" in func_info.arguments()
-    or "const int iz" in func_info.arguments()
+    if (
+        "const int iy" in func_info.arguments()
+        or "const int iz" in func_info.arguments()
+    )
+    and func_name not in row_functions
 ]
 
 

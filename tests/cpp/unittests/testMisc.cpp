@@ -736,6 +736,36 @@ TEST_F(SunMatrixWrapperTest, SparseMultiplyAndAdd) {
     }
 }
 
+TEST_F(SunMatrixWrapperTest, AddToDense) {
+    auto const n = B.rows();
+    auto const b = to_dense(B);
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto Bs = to_sparse(b, n, n, sparsetype, sunctx);
+
+        // dense += B
+        std::vector<double> dense(n * n, 1.0);
+        Bs.add_to_dense(dense);
+        auto expected = b;
+        for (auto& value : expected)
+            value += 1.0;
+        checkEqualArray(expected, dense, TEST_ATOL, TEST_RTOL, name);
+
+        // dense[:, {1, -, 0, -}] += B: columns 0 and 2 to columns 1 and 0
+        std::vector<int> const column_map{1, -1, 0, -1};
+        std::vector<double> mapped(n * 2, 0.0);
+        Bs.add_to_dense(mapped, column_map);
+        std::vector<double> expected_mapped(n * 2);
+        for (sunindextype i = 0; i < n; ++i) {
+            expected_mapped[i] = b[i + 2 * n];
+            expected_mapped[i + n] = b[i];
+        }
+        checkEqualArray(
+            expected_mapped, mapped, TEST_ATOL, TEST_RTOL, name + " mapped"
+        );
+    }
+}
+
 TEST_F(SunMatrixWrapperTest, StdVectorCtor) {
     sundials::Context sunctx;
     auto b_amivector = AmiVector(b, sunctx);

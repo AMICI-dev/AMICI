@@ -48,6 +48,7 @@ from .cxx_functions import (
     functions,
     multiobs_functions,
     nobody_functions,
+    row_functions,
     sensi_functions,
     sparse_functions,
     sparse_sensi_functions,
@@ -735,6 +736,19 @@ class DEExporter:
                 outer_cases[ie] = copy.copy(inner_lines)
             lines.extend(get_switch_statement("ie", outer_cases, 1))
 
+        elif function in row_functions:
+            # one case per row (observable), assigning the entries of that
+            #  row, with indices relative to the start of the row
+            row_ptrs = self.model.colptrs(function)
+            cases = {
+                iy: self._code_printer._get_sym_lines_array(
+                    equations[row_ptrs[iy] : row_ptrs[iy + 1], :], function, 0
+                )
+                for iy in range(len(row_ptrs) - 1)
+                if row_ptrs[iy + 1] > row_ptrs[iy]
+            }
+            lines.extend(get_switch_statement("iy", cases, 1))
+
         elif (
             function in sensi_functions
             and equations.shape[1] == self.model.num_par()
@@ -1029,6 +1043,17 @@ class DEExporter:
                 map(len, self.model.sparsesym("dJydsigmay"))
             ),
             "NDSIGMAYDY": len(self.model.sparsesym("dsigmaydy")),
+            "NDYDX": len(self.model.sparsesym("dydx")),
+            "NDYDP": len(
+                self.model.sparsesym(
+                    "dydp", force_generate=self.generate_sensitivity_code
+                )
+            ),
+            "NDSIGMAYDP": len(
+                self.model.sparsesym(
+                    "dsigmaydp", force_generate=self.generate_sensitivity_code
+                )
+            ),
             "NDXRDATADXSOLVER": len(self.model.sparsesym("dx_rdatadx_solver")),
             "NDXRDATADTCL": len(self.model.sparsesym("dx_rdatadtcl")),
             "NDTOTALCLDXRDATA": len(self.model.sparsesym("dtotal_cldx_rdata")),

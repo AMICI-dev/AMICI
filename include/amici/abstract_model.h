@@ -394,15 +394,19 @@ class AbstractModel {
        realtype const* k, realtype const* h, realtype const* w);
 
     /**
-     * @brief Model-specific implementation of fdydp
+     * @brief Model-specific implementation of fdydp: the nonzero entries of
+     * one row (observable) of the derivative of the observables w.r.t. the
+     * model parameters
      *
-     * @param dydp partial derivative of observables y w.r.t. model parameters p
+     * `dydp` is stored with compressed rows (see fdydp_colptrs).
+     *
+     * @param dydp nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param x current state
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
-     * @param ip parameter index w.r.t. which the derivative is requested
      * @param w repeating elements vector
      * @param tcl total abundances for conservation laws
      * @param dtcldp Sensitivities of total abundances for conservation laws
@@ -411,16 +415,37 @@ class AbstractModel {
      * \f$
      */
     virtual void fdydp(
-        realtype* dydp, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, int ip, realtype const* w,
-        realtype const* tcl, realtype const* dtcldp, realtype const* spl,
-        realtype const* sspl
+        realtype* dydp, int iy, realtype t, realtype const* x,
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* w, realtype const* tcl, realtype const* dtcldp,
+        realtype const* spl, realtype const* sspl
     );
 
     /**
-     * @brief Model-specific implementation of fdydx
+     * @brief Model-specific implementation of fdydp, colptrs part (row
+     * pointers of the compressed rows)
      *
-     * @param dydx partial derivative of observables y w.r.t. model states x
+     * @param dydp sparse matrix to which colptrs will be written
+     */
+    virtual void fdydp_colptrs(SUNMatrixWrapper& dydp);
+
+    /**
+     * @brief Model-specific implementation of fdydp, rowvals part (column
+     * indices of the compressed rows)
+     *
+     * @param dydp sparse matrix to which rowvals will be written
+     */
+    virtual void fdydp_rowvals(SUNMatrixWrapper& dydp);
+
+    /**
+     * @brief Model-specific implementation of fdydx: the nonzero entries of
+     * one row (observable) of the derivative of the observables w.r.t. the
+     * model states
+     *
+     * `dydx` is stored with compressed rows (see fdydx_colptrs).
+     *
+     * @param dydx nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param x current state
      * @param p parameter vector
@@ -429,9 +454,26 @@ class AbstractModel {
      * @param w repeating elements vector
      */
     virtual void fdydx(
-        realtype* dydx, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* w
+        realtype* dydx, int iy, realtype t, realtype const* x,
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* w
     );
+
+    /**
+     * @brief Model-specific implementation of fdydx, colptrs part (row
+     * pointers of the compressed rows)
+     *
+     * @param dydx sparse matrix to which colptrs will be written
+     */
+    virtual void fdydx_colptrs(SUNMatrixWrapper& dydx);
+
+    /**
+     * @brief Model-specific implementation of fdydx, rowvals part (column
+     * indices of the compressed rows)
+     *
+     * @param dydx sparse matrix to which rowvals will be written
+     */
+    virtual void fdydx_rowvals(SUNMatrixWrapper& dydx);
 
     /**
      * @brief Model-specific implementation of fz
@@ -798,19 +840,39 @@ class AbstractModel {
     );
 
     /**
-     * @brief Model-specific implementation of fdsigmaydp
+     * @brief Model-specific implementation of fdsigmaydp: the nonzero entries
+     * of one row (sigma) of the partial derivative of the standard deviations
+     * of the measurements w.r.t. the model parameters
      *
-     * @param dsigmaydp partial derivative of standard deviation of measurements
+     * `dsigmaydp` is stored with compressed rows (see fdsigmaydp_colptrs).
+     *
+     * @param dsigmaydp nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param p parameter vector
      * @param k constant vector
      * @param y model output at timepoint t
-     * @param ip sensitivity index
      */
     virtual void fdsigmaydp(
-        realtype* dsigmaydp, realtype t, realtype const* p, realtype const* k,
-        realtype const* y, int ip
+        realtype* dsigmaydp, int iy, realtype t, realtype const* p,
+        realtype const* k, realtype const* y
     );
+
+    /**
+     * @brief Model-specific implementation of fdsigmaydp, colptrs part (row
+     * pointers of the compressed rows)
+     *
+     * @param dsigmaydp sparse matrix to which colptrs will be written
+     */
+    virtual void fdsigmaydp_colptrs(SUNMatrixWrapper& dsigmaydp);
+
+    /**
+     * @brief Model-specific implementation of fdsigmaydp, rowvals part
+     * (column indices of the compressed rows)
+     *
+     * @param dsigmaydp sparse matrix to which rowvals will be written
+     */
+    virtual void fdsigmaydp_rowvals(SUNMatrixWrapper& dsigmaydp);
     /**
      * @brief Model-specific implementation of fsigmay
      *

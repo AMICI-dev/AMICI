@@ -44,6 +44,9 @@ struct ModelDimensions {
         Expects(ndwdw <= nw * nw);
         Expects(ndxdotdw >= 0);
         Expects(ndsigmaydy >= 0);
+        Expects(ndydx >= 0);
+        Expects(ndydp >= 0);
+        Expects(ndsigmaydp >= 0);
         Expects(ndxrdatadxsolver >= 0);
         Expects(ndxrdatadxsolver <= nx_rdata * nx_solver);
         Expects(ndxrdatadtcl >= 0);
@@ -145,6 +148,22 @@ struct ModelDimensions {
      * \f$ \sigma_y \f$
      */
     int ndsigmaydy{0};
+
+    /**
+     * Number of nonzero elements in the \f$ x \f$ derivative of \f$ y \f$
+     */
+    int ndydx{0};
+
+    /**
+     * Number of nonzero elements in the \f$ p \f$ derivative of \f$ y \f$
+     */
+    int ndydp{0};
+
+    /**
+     * Number of nonzero elements in the \f$ p \f$ derivative of
+     * \f$ \sigma_y \f$
+     */
+    int ndsigmaydp{0};
 
     /** Number of nonzero elements in the \f$ x \f$ derivative of \f$ x\_rdata
      * \f$ */

@@ -108,11 +108,10 @@ void AbstractModel::
 }
 
 void AbstractModel::fdydp(
-    realtype* /*dydp*/, realtype const /*t*/, realtype const* /*x*/,
+    realtype* /*dydp*/, int /*iy*/, realtype const /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    int /*ip*/, realtype const* /*w*/, realtype const* /*tcl*/,
-    realtype const* /*dtcldp*/, realtype const* /*spl*/,
-    realtype const* /*sspl*/
+    realtype const* /*w*/, realtype const* /*tcl*/, realtype const* /*dtcldp*/,
+    realtype const* /*spl*/, realtype const* /*sspl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
@@ -121,8 +120,40 @@ void AbstractModel::fdydp(
     );
 }
 
+void AbstractModel::fdydp_colptrs(SUNMatrixWrapper& /*dydp*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdydp_rowvals(SUNMatrixWrapper& /*dydp*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdydx_colptrs(SUNMatrixWrapper& /*dydx*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdydx_rowvals(SUNMatrixWrapper& /*dydx*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
 void AbstractModel::fdydx(
-    realtype* /*dydx*/, realtype const /*t*/, realtype const* /*x*/,
+    realtype* /*dydx*/, int /*iy*/, realtype const /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
     realtype const* /*w*/
 ) {
@@ -357,9 +388,25 @@ void AbstractModel::fsigmay(
     );
 }
 
+void AbstractModel::fdsigmaydp_colptrs(SUNMatrixWrapper& /*dsigmaydp*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdsigmaydp_rowvals(SUNMatrixWrapper& /*dsigmaydp*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
 void AbstractModel::fdsigmaydp(
-    realtype* /*dsigmaydp*/, realtype const /*t*/, realtype const* /*p*/,
-    realtype const* /*k*/, realtype const* /*y*/, int const /*ip*/
+    realtype* /*dsigmaydp*/, int /*iy*/, realtype const /*t*/,
+    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*y*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is "

@@ -392,6 +392,37 @@ void SUNMatrixWrapper::multiply(
     }
 }
 
+void SUNMatrixWrapper::add_to_dense(
+    gsl::span<realtype> dense, gsl::span<int const> column_map
+) const {
+    if (!matrix_ || !num_nonzeros())
+        return;
+    if (matrix_id() != SUNMATRIX_SPARSE)
+        throw std::domain_error("Not Implemented.");
+
+    assert(
+        column_map.empty()
+        || column_map.size() == gsl::narrow<std::size_t>(columns())
+    );
+
+    auto const nrows = rows();
+    for (sunindextype j = 0; j < num_indexptrs(); ++j) {
+        for (auto idx = get_indexptr(j); idx < get_indexptr(j + 1); ++idx) {
+            // compressed vector j is column j for CSC and row j for CSR
+            auto const row = sparsetype() == CSC_MAT ? get_indexval(idx) : j;
+            auto const col = sparsetype() == CSC_MAT ? j : get_indexval(idx);
+            auto const dense_col
+                = column_map.empty()
+                      ? col
+                      : column_map[gsl::narrow<std::size_t>(col)];
+            if (dense_col < 0)
+                continue;
+            dense[gsl::narrow<std::size_t>(row + dense_col * nrows)]
+                += get_data(idx);
+        }
+    }
+}
+
 sunindextype SUNMatrixWrapper::num_minor() const {
     return sparsetype() == CSC_MAT ? rows() : columns();
 }
