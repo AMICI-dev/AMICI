@@ -1426,15 +1426,14 @@ void Model::add_observable_objective(
     fsigmay(it, &edata);
 
     std::vector<realtype> nllh(nJ, 0.0);
-    for (int iyt = 0; iyt < nytrue; iyt++) {
-        if (edata.is_set_measurement(it, iyt)) {
-            std::ranges::fill(nllh, 0.0);
-            fJy(nllh.data(), iyt, state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.y_.data(),
-                derived_state_.sigmay_.data(), edata.get_measurements_ptr(it));
-            Jy -= nllh.at(0);
-        }
-    }
+    auto const my = measurements_at(it, edata);
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
+        std::ranges::fill(nllh, 0.0);
+        fJy(nllh.data(), iyt, state_.unscaled_parameters.data(),
+            state_.fixed_parameters.data(), derived_state_.y_.data(),
+            derived_state_.sigmay_.data(), my);
+        Jy -= nllh.at(0);
+    });
 }
 
 void Model::add_observable_objective_sensitivity(
@@ -2628,32 +2627,33 @@ void Model::fsigmay(int const it, ExpData const* edata) {
     );
 
     if (edata) {
-        auto sigmay_edata = edata->get_noise_scales_ptr(it);
-        /* extract the value for the standard deviation from ExpData,
-         * if the data value is NaN, use the parameter value */
-        for (int iytrue = 0; iytrue < nytrue; iytrue++) {
-            if (edata->is_set_noise_scale(it, iytrue))
-                derived_state_.sigmay_.at(iytrue) = sigmay_edata[iytrue];
+        /* noise scales given in ExpData replace those of the model */
+        auto const observables = edata->get_data_observables(it);
+        auto const noise_scales = edata->get_sparse_noise_scales(it);
+        for (std::size_t k = 0; k < observables.size(); ++k) {
+            if (!std::isnan(noise_scales[k]))
+                derived_state_.sigmay_.at(observables[k]) = noise_scales[k];
+        }
 
-            /* TODO: when moving second order code to cpp, verify
-             * that this is actually what we want
-             */
-            for (int iJ = 1; iJ < nJ; iJ++)
+        /* TODO: when moving second order code to cpp, verify
+         * that this is actually what we want
+         */
+        for (int iJ = 1; iJ < nJ; iJ++)
+            for (int iytrue = 0; iytrue < nytrue; iytrue++)
                 derived_state_.sigmay_.at(iytrue + iJ * nytrue) = 0;
 
-            if (edata->is_set_measurement(it, iytrue)) {
-                std::string obs_id
-                    = has_observable_ids()
-                          ? std::string(get_observable_ids()[iytrue])
-                          : std::to_string(iytrue);
-                std::stringstream ss;
-                ss << "sigmay (" << obs_id << ", ExpData::id=" << edata->id
-                   << ", t=" << get_timepoint(it) << ")";
-                check_sigma_positivity(
-                    derived_state_.sigmay_.at(iytrue), ss.str().c_str()
-                );
-            }
-        }
+        edata->for_each_measurement(it, [&](int const iytrue, realtype) {
+            auto const sigma = derived_state_.sigmay_.at(iytrue);
+            if (sigma > 0.0)
+                return;
+            std::string obs_id = has_observable_ids()
+                                     ? std::string(get_observable_ids()[iytrue])
+                                     : std::to_string(iytrue);
+            std::stringstream ss;
+            ss << "sigmay (" << obs_id << ", ExpData::id=" << edata->id
+               << ", t=" << get_timepoint(it) << ")";
+            check_sigma_positivity(sigma, ss.str().c_str());
+        });
     }
 }
 
@@ -2707,13 +2707,14 @@ void Model::fdsigmaydy(int const it, ExpData const* edata) {
     // sigmas in edata override model-sigma -> for those sigmas, set dsigmaydy
     // to zero
     if (edata) {
-        for (int isigmay = 0; isigmay < nytrue; ++isigmay) {
-            if (!edata->is_set_noise_scale(it, isigmay))
+        auto const observables = edata->get_data_observables(it);
+        auto const noise_scales = edata->get_sparse_noise_scales(it);
+        for (std::size_t k = 0; k < observables.size(); ++k) {
+            if (std::isnan(noise_scales[k]))
                 continue;
-            for (auto idx = dsigmaydy.get_indexptr(isigmay);
-                 idx < dsigmaydy.get_indexptr(isigmay + 1); ++idx) {
-                dsigmaydy.set_data(idx, 0.0);
-            }
+            std::ranges::fill(
+                compressed_vector(dsigmaydy, observables[k]), 0.0
+            );
         }
     }
 
@@ -2735,10 +2736,11 @@ void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
     fdJydsigmay(it, x, edata);
     fdsigmaydy(it, &edata);
 
-    for (int iyt = 0; iyt < nytrue; iyt++) {
+    auto const my = measurements_at(it, edata);
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
         auto& dJydy = derived_state_.dJydy_.at(iyt);
-        if (!edata.is_set_measurement(it, iyt) || !dJydy.capacity())
-            continue;
+        if (!dJydy.capacity())
+            return;
 
         dJydy.zero();
         fdJydy_colptrs(dJydy, iyt);
@@ -2746,14 +2748,14 @@ void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
         fdJydy(
             dJydy.data(), iyt, state_.unscaled_parameters.data(),
             state_.fixed_parameters.data(), derived_state_.y_.data(),
-            derived_state_.sigmay_.data(), edata.get_measurements_ptr(it)
+            derived_state_.sigmay_.data(), my
         );
         if (always_check_finite_) {
             check_finite(
                 dJydy.get(), ModelQuantity::dJydy, edata.get_timepoint(it)
             );
         }
-    }
+    });
 }
 
 SUNMatrixWrapper const& Model::total_dJydy(int const iyt) {
@@ -2776,10 +2778,11 @@ void Model::fdJydsigmay(
     fy(edata.get_timepoint(it), x);
     fsigmay(it, &edata);
 
-    for (int iyt = 0; iyt < nytrue; iyt++) {
+    auto const my = measurements_at(it, edata);
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
         auto& dJydsigmay = derived_state_.dJydsigmay_.at(iyt);
-        if (!edata.is_set_measurement(it, iyt) || !dJydsigmay.capacity())
-            continue;
+        if (!dJydsigmay.capacity())
+            return;
 
         dJydsigmay.zero();
         fdJydsigmay_colptrs(dJydsigmay, iyt);
@@ -2787,7 +2790,7 @@ void Model::fdJydsigmay(
         fdJydsigmay(
             dJydsigmay.data(), iyt, state_.unscaled_parameters.data(),
             state_.fixed_parameters.data(), derived_state_.y_.data(),
-            derived_state_.sigmay_.data(), edata.get_measurements_ptr(it)
+            derived_state_.sigmay_.data(), my
         );
         if (always_check_finite_) {
             check_finite(
@@ -2796,7 +2799,7 @@ void Model::fdJydsigmay(
             );
         }
         set_nan_to_zero(gsl::make_span(dJydsigmay.get()));
-    }
+    });
 }
 
 void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
@@ -2815,16 +2818,14 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
     // measured observables depend on
     auto& rows = derived_state_.observable_rows_;
     rows.clear();
-    for (int iyt = 0; iyt < nytrue; ++iyt) {
-        if (edata.is_set_measurement(it, iyt))
-            append_indexvals(rows, total_dJydy(iyt));
-    }
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
+        append_indexvals(rows, total_dJydy(iyt));
+    });
     fdydp(edata.get_timepoint(it), x, rows);
     rows.clear();
-    for (int iyt = 0; iyt < nytrue; ++iyt) {
-        if (edata.is_set_measurement(it, iyt))
-            append_indexvals(rows, derived_state_.dJydsigmay_.at(iyt));
-    }
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
+        append_indexvals(rows, derived_state_.dJydsigmay_.at(iyt));
+    });
     fdsigmaydp(it, &edata, rows);
     for (auto const isigmay : rows) {
         set_nan_to_zero(compressed_vector(
@@ -2834,10 +2835,7 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
 
     auto const index = plist_index();
     auto& dJydp_observable = derived_state_.dJydp_observable_;
-    for (int iyt = 0; iyt < nytrue; ++iyt) {
-        if (!edata.is_set_measurement(it, iyt))
-            continue;
-
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
         // dJydp += dJydy * dydp + dJydsigmay * dsigmaydp
         total_dJydy(iyt).sparse_multiply(
             dJydp_observable, derived_state_.dydp_
@@ -2847,7 +2845,7 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
             dJydp_observable, derived_state_.dsigmaydp_
         );
         dJydp_observable.add_to_dense(derived_state_.dJydp_, index);
-    }
+    });
     copy_duplicate_plist_columns(derived_state_.dJydp_, nJ);
 }
 
@@ -2862,23 +2860,19 @@ void Model::fdJydx(int const it, AmiVector const& x, ExpData const& edata) {
     // observables depend on
     auto& rows = derived_state_.observable_rows_;
     rows.clear();
-    for (int iyt = 0; iyt < nytrue; ++iyt) {
-        if (edata.is_set_measurement(it, iyt))
-            append_indexvals(rows, total_dJydy(iyt));
-    }
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
+        append_indexvals(rows, total_dJydy(iyt));
+    });
     fdydx(edata.get_timepoint(it), x, rows);
 
     auto& dJydx_observable = derived_state_.dJydx_observable_;
-    for (int iyt = 0; iyt < nytrue; ++iyt) {
-        if (!edata.is_set_measurement(it, iyt))
-            continue;
-
+    edata.for_each_measurement(it, [&](int const iyt, realtype) {
         // dJydx += dJydy * dydx
         total_dJydy(iyt).sparse_multiply(
             dJydx_observable, derived_state_.dydx_
         );
         dJydx_observable.add_to_dense(derived_state_.dJydx_);
-    }
+    });
 
     if (always_check_finite_) {
         check_finite(derived_state_.dJydx_, ModelQuantity::dJydx, nx_solver);
@@ -2900,6 +2894,19 @@ gsl::span<int const> Model::plist_index() {
         derived_state_.plist_index_for_ = state_.plist;
     }
     return index;
+}
+
+realtype const* Model::measurements_at(int const it, ExpData const& edata) {
+    auto& my = derived_state_.my_;
+    auto& observables = derived_state_.my_observables_;
+    for (auto const iy : observables)
+        my[iy] = get_nan();
+    observables.clear();
+    edata.for_each_measurement(it, [&](int const iy, realtype const value) {
+        my[iy] = value;
+        observables.push_back(iy);
+    });
+    return my.data();
 }
 
 void Model::copy_duplicate_plist_columns(gsl::span<realtype> dense, int nrows) {

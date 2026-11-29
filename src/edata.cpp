@@ -5,6 +5,7 @@
 #include "amici/symbolic_functions.h" // get_nan
 
 #include <algorithm>
+#include <numeric>
 #include <random>
 #include <utility>
 
@@ -109,17 +110,21 @@ ExpData::ExpData(
     check_sigma_positivity(sigma_y, "sigma_y");
     check_sigma_positivity(sigma_z, "sigma_z");
 
+    std::vector<realtype> measurements(nt() * nytrue_);
+    std::vector<realtype> noise_scales(nt() * nytrue_);
     for (int iy = 0; iy < nytrue_; ++iy) {
         for (int it = 0; it < nt(); ++it) {
             sigma = sigma_y.size() == static_cast<unsigned>(nytrue_)
                         ? sigma_y.at(iy)
                         : sigma_y.at(iy + nytrue_ * it);
             std::normal_distribution<> e{0, sigma};
-            measurements_.at(iy + nytrue_ * it)
+            measurements.at(iy + nytrue_ * it)
                 = rdata.y.at(iy + rdata.ny * it) + e(gen);
-            noise_scales_.at(iy + nytrue_ * it) = sigma;
+            noise_scales.at(iy + nytrue_ * it) = sigma;
         }
     }
+    set_measurements(measurements);
+    set_noise_scales(noise_scales);
 
     for (int iz = 0; iz < nztrue_; ++iz) {
         for (int ie = 0; ie < nmaxevent_; ++ie) {
@@ -156,57 +161,153 @@ realtype ExpData::get_timepoint(int const it) const {
     return timepoints.at(it);
 }
 
+void ExpData::check_observable_index(int const iy) const {
+    if (iy < 0 || iy >= nytrue_)
+        throw AmiException(
+            "Observable index %i out of range [0, %i)", iy, nytrue_
+        );
+}
+
+std::ptrdiff_t ExpData::data_position(int const it, int const iy) const {
+    if (it < 0 || it >= nt())
+        throw std::out_of_range("Time index out of range");
+    if (iy < 0 || iy >= nytrue_)
+        throw std::out_of_range("Observable index out of range");
+    auto const first = data_observables_.begin() + data_indexptrs_.at(it);
+    auto const last = data_observables_.begin() + data_indexptrs_.at(it + 1);
+    auto const pos = std::lower_bound(first, last, iy);
+    if (pos == last || *pos != iy)
+        return -1;
+    return pos - data_observables_.begin();
+}
+
+void ExpData::replace_data(
+    bool const noise_scales, int const iy,
+    std::function<realtype(int, int)> const& value_at
+) {
+    std::vector<int> indexptrs(nt() + 1, 0);
+    std::vector<int> observables;
+    std::vector<realtype> measurements;
+    std::vector<realtype> sigmas;
+    auto const reserve = iy < 0 ? static_cast<std::size_t>(nt()) * nytrue_
+                                : data_observables_.size() + nt();
+    observables.reserve(reserve);
+    measurements.reserve(reserve);
+    sigmas.reserve(reserve);
+
+    // append an entry with the new value for the replaced field and the
+    // current value of the other one, unless both are unset
+    auto append = [&](int const it, int const jy, std::ptrdiff_t const pos) {
+        auto measurement = pos < 0 ? get_nan() : measurements_[pos];
+        auto sigma = pos < 0 ? get_nan() : noise_scales_[pos];
+        (noise_scales ? sigma : measurement) = value_at(it, jy);
+        if (isnan(measurement) && isnan(sigma))
+            return;
+        observables.push_back(jy);
+        measurements.push_back(measurement);
+        sigmas.push_back(sigma);
+    };
+    // append an existing entry unchanged
+    auto keep = [&](std::ptrdiff_t const pos) {
+        observables.push_back(data_observables_[pos]);
+        measurements.push_back(measurements_[pos]);
+        sigmas.push_back(noise_scales_[pos]);
+    };
+
+    for (int it = 0; it < nt(); ++it) {
+        auto pos = static_cast<std::ptrdiff_t>(data_indexptrs_.at(it));
+        auto const end
+            = static_cast<std::ptrdiff_t>(data_indexptrs_.at(it + 1));
+        for (int jy = iy < 0 ? 0 : iy; jy < (iy < 0 ? nytrue_ : iy + 1); ++jy) {
+            // existing entries of other observables before jy
+            for (; pos < end && data_observables_[pos] < jy; ++pos)
+                if (iy >= 0)
+                    keep(pos);
+            if (pos < end && data_observables_[pos] == jy)
+                append(it, jy, pos++);
+            else
+                append(it, jy, -1);
+        }
+        // existing entries of other observables after iy
+        for (; iy >= 0 && pos < end; ++pos)
+            keep(pos);
+        indexptrs[it + 1] = gsl::narrow<int>(observables.size());
+    }
+
+    data_indexptrs_ = std::move(indexptrs);
+    data_observables_ = std::move(observables);
+    measurements_ = std::move(measurements);
+    noise_scales_ = std::move(sigmas);
+}
+
 void ExpData::set_measurements(std::vector<realtype> const& measurements) {
     check_data_dimension(measurements, "measurements");
-
-    if (measurements.size() == static_cast<unsigned>(nt()) * nytrue_)
-        measurements_ = measurements;
-    else if (measurements.empty())
-        measurements_.clear();
+    if (measurements.empty()) {
+        replace_data(false, -1, [](int, int) { return get_nan(); });
+        measurements_cleared_ = true;
+        return;
+    }
+    replace_data(false, -1, [&](int const it, int const iy) {
+        return measurements[it * nytrue_ + iy];
+    });
+    measurements_cleared_ = false;
 }
 
 void ExpData::set_measurements(
-    std::vector<realtype> const& measurements, int iy
+    std::vector<realtype> const& measurements, int const iy
 ) {
     if (measurements.size() != static_cast<unsigned>(nt()))
         throw AmiException(
             "Input measurements did not match dimensions nt (%i), was %i", nt(),
             measurements.size()
         );
-
-    for (int it = 0; it < nt(); ++it)
-        measurements_.at(iy + it * nytrue_) = measurements.at(it);
+    check_observable_index(iy);
+    if (measurements_cleared_)
+        throw AmiException("Measurements were cleared, set all of them first");
+    replace_data(false, iy, [&](int const it, int) {
+        return measurements[it];
+    });
 }
 
 bool ExpData::is_set_measurement(int const it, int const iy) const {
-    return !measurements_.empty()
-           && !isnan(measurements_.at(it * nytrue_ + iy));
+    if (measurements_cleared_)
+        return false;
+    auto const pos = data_position(it, iy);
+    return pos >= 0 && !isnan(measurements_[pos]);
 }
 
-std::vector<realtype> const& ExpData::get_measurements() const {
-    return measurements_;
-}
-
-realtype const* ExpData::get_measurements_ptr(int const it) const {
-    if (!measurements_.empty())
-        return &measurements_.at(it * nytrue_);
-
-    return nullptr;
+std::vector<realtype> ExpData::get_measurements() const {
+    if (measurements_cleared_)
+        return {};
+    std::vector<realtype> dense(nt() * nytrue_, get_nan());
+    for (int it = 0; it < nt(); ++it) {
+        for (auto pos = data_indexptrs_.at(it);
+             pos < data_indexptrs_.at(it + 1); ++pos)
+            dense[it * nytrue_ + data_observables_[pos]] = measurements_[pos];
+    }
+    return dense;
 }
 
 void ExpData::set_noise_scales(std::vector<realtype> const& sigma_y) {
     check_data_dimension(sigma_y, "sigma_y");
     check_sigma_positivity(sigma_y, "sigma_y");
-
-    if (sigma_y.size() == static_cast<unsigned>(nt()) * nytrue_)
-        noise_scales_ = sigma_y;
-    else if (sigma_y.empty())
-        noise_scales_.clear();
+    if (sigma_y.empty()) {
+        replace_data(true, -1, [](int, int) { return get_nan(); });
+        noise_scales_cleared_ = true;
+        return;
+    }
+    replace_data(true, -1, [&](int const it, int const iy) {
+        return sigma_y[it * nytrue_ + iy];
+    });
+    noise_scales_cleared_ = false;
 }
 
 void ExpData::set_noise_scales(realtype const sigma) {
     check_sigma_positivity(sigma, "sigma");
-    std::ranges::fill(noise_scales_, sigma);
+    // nothing to set if the noise scales were cleared
+    if (noise_scales_cleared_)
+        return;
+    replace_data(true, -1, [sigma](int, int) { return sigma; });
 }
 
 void ExpData::set_noise_scales(
@@ -218,31 +319,111 @@ void ExpData::set_noise_scales(
             sigma_y.size()
         );
     check_sigma_positivity(sigma_y, "sigma_y");
-
-    for (int it = 0; it < nt(); ++it)
-        noise_scales_.at(iy + it * nytrue_) = sigma_y.at(it);
+    check_observable_index(iy);
+    if (noise_scales_cleared_)
+        throw AmiException("Noise scales were cleared, set all of them first");
+    replace_data(true, iy, [&](int const it, int) { return sigma_y[it]; });
 }
 
 void ExpData::set_noise_scales(realtype const sigma, int const iy) {
     check_sigma_positivity(sigma, "sigma");
-    for (int it = 0; it < nt(); ++it)
-        noise_scales_.at(iy + it * nytrue_) = sigma;
+    check_observable_index(iy);
+    if (noise_scales_cleared_)
+        throw AmiException("Noise scales were cleared, set all of them first");
+    replace_data(true, iy, [sigma](int, int) { return sigma; });
 }
 
 bool ExpData::is_set_noise_scale(int const it, int const iy) const {
-    return !noise_scales_.empty()
-           && !isnan(noise_scales_.at(it * nytrue_ + iy));
+    if (noise_scales_cleared_)
+        return false;
+    auto const pos = data_position(it, iy);
+    return pos >= 0 && !isnan(noise_scales_[pos]);
 }
 
-std::vector<realtype> const& ExpData::get_noise_scales() const {
-    return noise_scales_;
+std::vector<realtype> ExpData::get_noise_scales() const {
+    if (noise_scales_cleared_)
+        return {};
+    std::vector<realtype> dense(nt() * nytrue_, get_nan());
+    for (int it = 0; it < nt(); ++it) {
+        for (auto pos = data_indexptrs_.at(it);
+             pos < data_indexptrs_.at(it + 1); ++pos)
+            dense[it * nytrue_ + data_observables_[pos]] = noise_scales_[pos];
+    }
+    return dense;
 }
 
-realtype const* ExpData::get_noise_scales_ptr(int const it) const {
-    if (!noise_scales_.empty())
-        return &noise_scales_.at(it * nytrue_);
+void ExpData::set_sparse_data(
+    std::vector<int> const& time_indices,
+    std::vector<int> const& observable_indices,
+    std::vector<realtype> const& measurements,
+    std::vector<realtype> const& noise_scales
+) {
+    auto const n = time_indices.size();
+    if (observable_indices.size() != n || measurements.size() != n
+        || noise_scales.size() != n)
+        throw AmiException(
+            "Inputs of set_sparse_data must have the same length, were %i, "
+            "%i, %i, %i",
+            n, observable_indices.size(), measurements.size(),
+            noise_scales.size()
+        );
+    for (std::size_t i = 0; i < n; ++i) {
+        if (time_indices[i] < 0 || time_indices[i] >= nt())
+            throw AmiException(
+                "Time index %i out of range [0, %i)", time_indices[i], nt()
+            );
+        check_observable_index(observable_indices[i]);
+    }
+    check_sigma_positivity(noise_scales, "noise_scales");
 
-    return nullptr;
+    // entries by time and observable
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    auto key = [&](std::size_t const i) {
+        return std::pair{time_indices[i], observable_indices[i]};
+    };
+    std::ranges::sort(order, {}, key);
+
+    std::vector<int> indexptrs(nt() + 1, 0);
+    data_observables_.clear();
+    measurements_.clear();
+    noise_scales_.clear();
+    for (std::size_t k = 0; k < n; ++k) {
+        auto const i = order[k];
+        if (k > 0 && key(order[k - 1]) == key(i))
+            throw AmiException(
+                "Duplicate data for observable %i at time index %i",
+                observable_indices[i], time_indices[i]
+            );
+        if (isnan(measurements[i]) && isnan(noise_scales[i]))
+            continue;
+        ++indexptrs[time_indices[i] + 1];
+        data_observables_.push_back(observable_indices[i]);
+        measurements_.push_back(measurements[i]);
+        noise_scales_.push_back(noise_scales[i]);
+    }
+    std::partial_sum(indexptrs.begin(), indexptrs.end(), indexptrs.begin());
+    data_indexptrs_ = std::move(indexptrs);
+    measurements_cleared_ = false;
+    noise_scales_cleared_ = false;
+}
+
+gsl::span<int const> ExpData::get_data_observables(int const it) const {
+    auto const begin = data_indexptrs_.at(it);
+    return gsl::make_span(data_observables_)
+        .subspan(begin, data_indexptrs_.at(it + 1) - begin);
+}
+
+gsl::span<realtype const> ExpData::get_sparse_measurements(int const it) const {
+    auto const begin = data_indexptrs_.at(it);
+    return gsl::make_span(measurements_)
+        .subspan(begin, data_indexptrs_.at(it + 1) - begin);
+}
+
+gsl::span<realtype const> ExpData::get_sparse_noise_scales(int const it) const {
+    auto const begin = data_indexptrs_.at(it);
+    return gsl::make_span(noise_scales_)
+        .subspan(begin, data_indexptrs_.at(it + 1) - begin);
 }
 
 void ExpData::set_event_measurements(
@@ -345,8 +526,10 @@ realtype const* ExpData::get_event_noise_scales_ptr(int const ie) const {
 }
 
 void ExpData::clear_observations() {
-    std::ranges::fill(measurements_, get_nan());
-    std::ranges::fill(noise_scales_, get_nan());
+    std::ranges::fill(data_indexptrs_, 0);
+    data_observables_.clear();
+    measurements_.clear();
+    noise_scales_.clear();
     std::ranges::fill(event_measurements_, get_nan());
     std::ranges::fill(event_noise_scales_, get_nan());
 }
@@ -357,8 +540,15 @@ void ExpData::apply_dimensions() {
 }
 
 void ExpData::apply_data_dimension() {
-    measurements_.resize(nt() * nytrue_, get_nan());
-    noise_scales_.resize(nt() * nytrue_, get_nan());
+    // time points without data are added; the data of dropped time points
+    // is removed
+    data_indexptrs_.resize(nt() + 1, data_indexptrs_.back());
+    auto const num_entries = data_indexptrs_.back();
+    data_observables_.resize(num_entries);
+    measurements_.resize(num_entries);
+    noise_scales_.resize(num_entries);
+    measurements_cleared_ = false;
+    noise_scales_cleared_ = false;
 }
 
 void ExpData::apply_event_dimension() {
