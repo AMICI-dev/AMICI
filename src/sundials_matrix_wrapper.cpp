@@ -3,6 +3,8 @@
 
 #include <amici/cblas.h>
 
+#include <algorithm>
+#include <limits>
 #include <new>       // bad_alloc
 #include <stdexcept> // invalid_argument and domain_error
 #include <utility>
@@ -390,65 +392,115 @@ void SUNMatrixWrapper::multiply(
     }
 }
 
+sunindextype SUNMatrixWrapper::num_minor() const {
+    return sparsetype() == CSC_MAT ? rows() : columns();
+}
+
+sunindextype SUNMatrixWrapper::prepare_workspace(sunindextype const num_marks) {
+    auto const size = gsl::narrow<std::size_t>(num_minor());
+    if (work_marks_.size() != size) {
+        work_marks_.assign(size, 0);
+        work_values_.assign(size, 0.0);
+        work_mark_ = 0;
+    } else if (
+        work_mark_ > std::numeric_limits<sunindextype>::max() - num_marks
+    ) {
+        std::ranges::fill(work_marks_, 0);
+        work_mark_ = 0;
+    }
+    auto const first_mark = work_mark_ + 1;
+    work_mark_ += num_marks;
+    return first_mark;
+}
+
+#ifndef NDEBUG
+static void check_same_sparsetype(
+    SUNMatrixWrapper const* a, SUNMatrixWrapper const* b,
+    SUNMatrixWrapper const* c
+) {
+    assert(a->matrix_id() == SUNMATRIX_SPARSE);
+    assert(a->sparsetype() == CSC_MAT || a->sparsetype() == CSR_MAT);
+    assert(b->matrix_id() == SUNMATRIX_SPARSE);
+    assert(b->sparsetype() == a->sparsetype());
+    assert(c->matrix_id() == SUNMATRIX_SPARSE);
+    assert(c->sparsetype() == a->sparsetype());
+}
+#else
+// avoid "unused parameter" warning
+static void check_same_sparsetype(
+    SUNMatrixWrapper const* /*a*/, SUNMatrixWrapper const* /*b*/,
+    SUNMatrixWrapper const* /*c*/
+) {}
+#endif
+
 void SUNMatrixWrapper::sparse_multiply(
     SUNMatrixWrapper& C, SUNMatrixWrapper const& B
 ) const {
     if (!matrix_ || !B.matrix_ || !C.matrix_)
         return;
 
-    check_csc(this);
-    check_csc(&B);
-    check_csc(&C);
+    check_same_sparsetype(this, &B, &C);
 
     assert(rows() == gsl::narrow<sunindextype>(C.rows()));
     assert(C.columns() == B.columns());
     assert(gsl::narrow<sunindextype>(B.rows()) == columns());
 
-    C.zero();
-
-    if (columns() == 0 || rows() == 0 || B.columns() == 0)
-        return; // matrix will also have zero size
-
-    if (num_nonzeros() == 0 || B.num_nonzeros() == 0)
-        return; // nothing to multiply
+    if (columns() == 0 || rows() == 0 || B.columns() == 0 || num_nonzeros() == 0
+        || B.num_nonzeros() == 0) {
+        C.zero();
+        return;
+    }
 
     /* see
      * https://github.com/DrTimothyAldenDavis/SuiteSparse/blob/master/CSparse/Source/cs_multiply.c
      * modified such that we don't need to use CSparse memory structure and can
      * work with preallocated C. This should minimize number of necessary
      * reallocations as we can assume that C doesn't change size.
+     *
+     * The algorithm is formulated for CSC: column j of C is the sum of the
+     * columns k of A, scaled by B(k, j). The arrays of a CSR matrix are those
+     * of its transpose in CSC, so for CSR, C^T = B^T * A^T is computed: row j
+     * of C is the sum of the rows k of B, scaled by A(j, k).
      */
+    auto const& scattered = sparsetype() == CSC_MAT ? *this : B;
+    auto const& scaling = sparsetype() == CSC_MAT ? B : *this;
+
+    auto const num_vectors = C.num_indexptrs();
+    auto const first_mark = C.prepare_workspace(num_vectors);
+    auto& x = C.work_values_;
 
     sunindextype nnz = 0; // this keeps track of the nonzero index in C
+    for (sunindextype j = 0; j < num_vectors; ++j) {
+        C.set_indexptr(j, nnz); /* vector j of C starts here */
 
-    auto w = std::vector<sunindextype>(rows()); // sparsity of C(:,j)
-    auto x = std::vector<realtype>(rows());     // entries in C(:,j)
-
-    for (sunindextype bcol = 0; bcol < B.columns();
-         bcol++) // k in C(i,j) = sum_k A(i,k)*B(k,j)
-    {
-        C.set_indexptr(bcol, nnz); /* column j of C starts here */
-        if ((B.get_indexptr(bcol + 1) > B.get_indexptr(bcol))
-            && (nnz + rows() > C.capacity())) {
+        // reallocate if the vector might not fit
+        sunindextype max_nnz = 0;
+        for (auto idx = scaling.get_indexptr(j);
+             idx < scaling.get_indexptr(j + 1); ++idx) {
+            auto const k = scaling.get_indexval(idx);
+            max_nnz
+                += scattered.get_indexptr(k + 1) - scattered.get_indexptr(k);
+        }
+        if (nnz + max_nnz > C.capacity()) {
             /*
              * if memory usage becomes a concern, remove the factor two here,
              * as it effectively trades memory efficiency against less
              * reallocations
              */
-            C.reallocate(2 * C.capacity() + rows());
+            C.reallocate(std::max(2 * C.capacity(), nnz + max_nnz));
         }
-        for (sunindextype bidx = B.get_indexptr(bcol);
-             bidx < B.get_indexptr(bcol + 1); bidx++) {
-            nnz = scatter(
-                B.get_indexval(bidx), B.get_data(bidx), w.data(),
-                gsl::make_span(x), bcol + 1, &C, nnz
+
+        for (auto idx = scaling.get_indexptr(j);
+             idx < scaling.get_indexptr(j + 1); ++idx) {
+            nnz = scattered.scatter(
+                scaling.get_indexval(idx), scaling.get_data(idx),
+                C.work_marks_.data(), gsl::make_span(x), first_mark + j, &C, nnz
             );
-            assert(nnz - C.get_indexptr(bcol) <= rows());
         }
-        for (sunindextype cidx = C.get_indexptr(bcol); cidx < nnz; cidx++)
+        for (sunindextype cidx = C.get_indexptr(j); cidx < nnz; cidx++)
             C.set_data(cidx, x[C.get_indexval(cidx)]); // copy data to C
     }
-    C.set_indexptr(C.num_indexptrs(), nnz);
+    C.set_indexptr(num_vectors, nnz);
 
     /*
      * do not reallocate here since we rather keep a matrix that is a bit
@@ -464,26 +516,25 @@ void SUNMatrixWrapper::sparse_add(
     if (!A.matrix_ || !B.matrix_)
         return;
 
-    check_csc(this);
-    check_csc(&A);
-    check_csc(&B);
+    check_same_sparsetype(&A, &B, this);
 
     assert(rows() == gsl::narrow<sunindextype>(A.rows()));
     assert(rows() == gsl::narrow<sunindextype>(B.rows()));
     assert(columns() == gsl::narrow<sunindextype>(A.columns()));
     assert(columns() == gsl::narrow<sunindextype>(B.columns()));
 
-    zero();
-
     if (columns() == 0 || rows() == 0
-        || (A.num_nonzeros() + B.num_nonzeros() == 0))
+        || (A.num_nonzeros() + B.num_nonzeros() == 0)) {
+        zero();
         return; // nothing to do
+    }
 
     /* see
      * https://github.com/DrTimothyAldenDavis/SuiteSparse/blob/master/CSparse/Source/cs_add.c
      * modified such that we don't need to use CSparse memory structure and can
      * work with preallocated C. This should minimize number of necessary
      * reallocations as we can assume that C doesn't change size.
+     * The compressed vectors are columns for CSC and rows for CSR.
      */
 
     sunindextype nnz = 0; // this keeps track of the nonzero index in C
@@ -492,25 +543,32 @@ void SUNMatrixWrapper::sparse_add(
     if (!capacity())
         reallocate(A.num_nonzeros() + B.num_nonzeros());
 
-    auto w = std::vector<sunindextype>(rows());
-    auto x = std::vector<realtype>(rows());
+    auto const num_vectors = num_indexptrs();
+    auto const first_mark = prepare_workspace(num_vectors);
+    auto& x = work_values_;
 
-    for (sunindextype ccol = 0; ccol < columns(); ccol++) {
-        set_indexptr(ccol, nnz); /* column j of C starts here */
+    for (sunindextype j = 0; j < num_vectors; j++) {
+        set_indexptr(j, nnz); /* vector j of C starts here */
+        // reallocate if the vector might not fit
+        auto const max_nnz = A.get_indexptr(j + 1) - A.get_indexptr(j)
+                             + B.get_indexptr(j + 1) - B.get_indexptr(j);
+        if (nnz + max_nnz > capacity())
+            reallocate(std::max(2 * capacity(), nnz + max_nnz));
         nnz = A.scatter(
-            ccol, alpha, w.data(), gsl::make_span(x), ccol + 1, this, nnz
+            j, alpha, work_marks_.data(), gsl::make_span(x), first_mark + j,
+            this, nnz
         );
         nnz = B.scatter(
-            ccol, beta, w.data(), gsl::make_span(x), ccol + 1, this, nnz
+            j, beta, work_marks_.data(), gsl::make_span(x), first_mark + j,
+            this, nnz
         );
-        // no reallocation should happen here
-        for (sunindextype cidx = get_indexptr(ccol); cidx < nnz; cidx++) {
+        for (sunindextype cidx = get_indexptr(j); cidx < nnz; cidx++) {
             auto x_idx = get_indexval(cidx);
             assert(x_idx >= 0 && gsl::narrow<std::size_t>(x_idx) < x.size());
             set_data(cidx, x[x_idx]); // copy data to C
         }
     }
-    set_indexptr(num_indexptrs(), nnz);
+    set_indexptr(num_vectors, nnz);
     if (capacity() == A.num_nonzeros() + B.num_nonzeros())
         // resize if necessary, will have correct size in future calls
         realloc();
@@ -581,9 +639,8 @@ sunindextype SUNMatrixWrapper::scatter(
     if (!matrix_)
         return nnz;
 
-    check_csc(this);
-    if (C && C->matrix_)
-        check_csc(C);
+    // CSC: scatter column acol; CSR: scatter row acol
+    assert(!C || !C->matrix_ || C->sparsetype() == sparsetype());
 
     if (!num_nonzeros())
         return nnz;

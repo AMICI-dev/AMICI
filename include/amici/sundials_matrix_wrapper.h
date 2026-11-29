@@ -456,22 +456,30 @@ class SUNMatrixWrapper {
     /**
      * @brief Perform matrix matrix multiplication C = A * B for sparse A, B, C
      *
+     * A, B and C must all be in CSC or all be in CSR format. The time is
+     * proportional to the number of index pointers of C plus the number of
+     * multiplications, not to the size of the matrices.
+     *
      * @param C output matrix,
      * @param B multiplication matrix
      * @note will overwrite existing data, indexptrs, indexvals for C, but will
-     * use preallocated space for these vars
+     * use preallocated space for these vars, and C's workspace
      */
     void sparse_multiply(SUNMatrixWrapper& C, SUNMatrixWrapper const& B) const;
 
     /**
      * @brief Perform sparse matrix matrix addition C = alpha * A +  beta * B
      *
+     * A, B and C must all be in CSC or all be in CSR format. The time is
+     * proportional to the number of index pointers plus the number of nonzero
+     * entries of A and B, not to the size of the matrices.
+     *
      * @param A addition matrix
      * @param alpha scalar A
      * @param B addition matrix
      * @param beta scalar B
      * @note will overwrite existing data, indexptrs, indexvals for C, but will
-     * use preallocated space for these vars
+     * use preallocated space for these vars, and C's workspace
      */
     void sparse_add(
         SUNMatrixWrapper const& A, realtype alpha, SUNMatrixWrapper const& B,
@@ -583,6 +591,44 @@ class SUNMatrixWrapper {
     }
 
   private:
+    /**
+     * @brief Prepare the workspace of sparse_multiply and sparse_add, which
+     * accumulate one compressed vector (column for CSC, row for CSR) of this
+     * matrix at a time
+     *
+     * The workspace persists across calls. Instead of clearing the marks for
+     * every call, each call uses new marks.
+     *
+     * @param num_marks number of marks needed (one per compressed vector)
+     * @return first mark to use
+     */
+    sunindextype prepare_workspace(sunindextype num_marks);
+
+    /**
+     * @brief Number of entries of a compressed vector (rows for CSC, columns
+     * for CSR)
+     * @return number of entries
+     */
+    [[nodiscard]] sunindextype num_minor() const;
+
+    /**
+     * @brief Index workspace of sparse_multiply and sparse_add:
+     * work_marks_[i] equals the mark of the current compressed vector if
+     * entry i is nonzero in it (dimension: num_minor())
+     */
+    std::vector<sunindextype> work_marks_;
+
+    /**
+     * @brief Value workspace of sparse_multiply and sparse_add
+     * (dimension: num_minor())
+     */
+    std::vector<realtype> work_values_;
+
+    /**
+     * @brief Last mark used in work_marks_
+     */
+    sunindextype work_mark_{0};
+
     /**
      * @brief SUNMatrix to which all methods are applied
      */
