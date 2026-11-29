@@ -239,6 +239,91 @@ TEST_F(ExpDataTest, DimensionChecks) {
     );
 }
 
+TEST_F(ExpDataTest, SparseData) {
+    auto const nan = get_nan();
+    auto const nt = static_cast<int>(timepoints.size());
+    ExpData edata(testModel);
+
+    // coordinates in any order; one entry has only a noise scale
+    edata.set_sparse_data(
+        {1, 0, 1}, {1, 0, 0}, {2.0, 1.0, nan}, {0.2, nan, 0.3}
+    );
+    std::vector<realtype> expected_y(nt * ny, nan);
+    expected_y[0] = 1.0;
+    expected_y[ny + 1] = 2.0;
+    std::vector<realtype> expected_sigma(nt * ny, nan);
+    expected_sigma[ny] = 0.3;
+    expected_sigma[ny + 1] = 0.2;
+    checkEqualArray(
+        expected_y, edata.get_measurements(), TEST_ATOL, TEST_RTOL, "y"
+    );
+    checkEqualArray(
+        expected_sigma, edata.get_noise_scales(), TEST_ATOL, TEST_RTOL,
+        "sigma_y"
+    );
+    ASSERT_TRUE(edata.is_set_measurement(0, 0));
+    ASSERT_FALSE(edata.is_set_measurement(1, 0));
+    ASSERT_TRUE(edata.is_set_noise_scale(1, 0));
+    ASSERT_FALSE(edata.is_set_noise_scale(0, 1));
+    ASSERT_TRUE(edata.get_data_observables(2).empty());
+    auto const observables = edata.get_data_observables(1);
+    ASSERT_EQ(
+        std::vector<int>(observables.begin(), observables.end()),
+        (std::vector<int>{0, 1})
+    );
+    std::vector<int> measured;
+    edata.for_each_measurement(1, [&](int const iy, realtype const my) {
+        measured.push_back(iy);
+        ASSERT_EQ(my, 2.0);
+    });
+    ASSERT_EQ(measured, std::vector<int>{1});
+
+    // the dense setters give the same data
+    ExpData dense(testModel);
+    dense.set_measurements(expected_y);
+    dense.set_noise_scales(expected_sigma);
+    ASSERT_TRUE(edata == dense);
+
+    // setting one observable keeps the data of the others
+    std::vector<realtype> column(nt, nan);
+    column[0] = 5.0;
+    edata.set_measurements(column, 1);
+    expected_y[1] = 5.0;
+    expected_y[ny + 1] = nan;
+    checkEqualArray(
+        expected_y, edata.get_measurements(), TEST_ATOL, TEST_RTOL, "y"
+    );
+    checkEqualArray(
+        expected_sigma, edata.get_noise_scales(), TEST_ATOL, TEST_RTOL,
+        "sigma_y"
+    );
+    edata.set_noise_scales(0.5, 0);
+    for (int it = 0; it < nt; ++it)
+        expected_sigma[it * ny] = 0.5;
+    checkEqualArray(
+        expected_sigma, edata.get_noise_scales(), TEST_ATOL, TEST_RTOL,
+        "sigma_y"
+    );
+
+    // fewer time points drop the data of the others
+    edata.set_timepoints(std::vector<realtype>{timepoints[0]});
+    checkEqualArray(
+        std::vector<realtype>(expected_y.begin(), expected_y.begin() + ny),
+        edata.get_measurements(), TEST_ATOL, TEST_RTOL, "y"
+    );
+    edata.set_timepoints(timepoints);
+    ASSERT_FALSE(edata.is_set_measurement(1, 0));
+
+    ASSERT_THROW(
+        edata.set_sparse_data({0, 0}, {1, 1}, {1.0, 2.0}, {nan, nan}),
+        AmiException
+    );
+    ASSERT_THROW(edata.set_sparse_data({nt}, {0}, {1.0}, {nan}), AmiException);
+    ASSERT_THROW(edata.set_sparse_data({0}, {ny}, {1.0}, {nan}), AmiException);
+    ASSERT_THROW(edata.set_sparse_data({0}, {0}, {1.0}, {-1.0}), AmiException);
+    ASSERT_THROW(edata.set_sparse_data({0}, {0}, {}, {}), AmiException);
+}
+
 TEST_F(ExpDataTest, SettersGetters) {
     ExpData edata(testModel);
 
@@ -296,8 +381,8 @@ TEST_F(ExpDataTest, SettersGetters) {
         edata.set_event_noise_scales(single_z_std, -1), std::exception
     );
 
-    ASSERT_TRUE(edata.get_measurements_ptr(0));
-    ASSERT_TRUE(edata.get_noise_scales_ptr(0));
+    ASSERT_TRUE(edata.is_set_measurement(0, 0));
+    ASSERT_TRUE(edata.is_set_noise_scale(0, 0));
     ASSERT_TRUE(edata.get_event_measurements_ptr(0));
     ASSERT_TRUE(edata.get_event_noise_scales_ptr(0));
 
@@ -308,8 +393,9 @@ TEST_F(ExpDataTest, SettersGetters) {
     edata.set_event_measurements(empty);
     edata.set_event_noise_scales(empty);
 
-    ASSERT_TRUE(!edata.get_measurements_ptr(0));
-    ASSERT_TRUE(!edata.get_noise_scales_ptr(0));
+    ASSERT_FALSE(edata.is_set_measurement(0, 0));
+    ASSERT_FALSE(edata.is_set_noise_scale(0, 0));
+    ASSERT_TRUE(edata.get_data_observables(0).empty());
     ASSERT_TRUE(!edata.get_event_measurements_ptr(0));
     ASSERT_TRUE(!edata.get_event_noise_scales_ptr(0));
 

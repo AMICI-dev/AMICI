@@ -1,4 +1,5 @@
 #include "amici/model_state.h"
+#include "amici/symbolic_functions.h"
 
 #include <numeric>
 
@@ -94,6 +95,7 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     dydp_ = SUNMatrixWrapper(dim.ny, dim.np, dim.ndydp, CSR_MAT, sunctx_);
     dsigmaydp_
         = SUNMatrixWrapper(dim.ny, dim.np, dim.ndsigmaydp, CSR_MAT, sunctx_);
+    my_.assign(dim.nytrue, get_nan());
     all_observables_.resize(dim.ny);
     std::iota(all_observables_.begin(), all_observables_.end(), 0);
 }
