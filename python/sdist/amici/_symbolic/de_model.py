@@ -1154,6 +1154,43 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
+    def output_parameter_indices(self) -> list[int]:
+        """
+        Return the indices of the free parameters that the model state does
+        not depend on.
+
+        These *output parameters* only occur in the observation model, i.e.,
+        in the observables, the event observables, and the noise models.
+        They occur neither in the differential or algebraic equations, the
+        initial conditions, the event triggers, the event assignments, nor
+        the conservation laws, be it directly or via expressions. The state
+        sensitivities with respect to output parameters are zero, unless
+        non-zero initial state sensitivities are provided by the user.
+
+        :return:
+            Indices of the output parameters in the list of free parameters.
+        """
+        expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
+        # symbols the model state directly depends on ...
+        to_visit: set[sp.Symbol] = set()
+        for name in ("xdot", "x0", "root", "deltax", "total_cl", "x_rdata"):
+            eqs = self._eq_raw(name)
+            for eq in eqs if isinstance(eqs, list) else [eqs]:
+                to_visit |= eq.free_symbols
+        # ... and the symbols it depends on via expressions
+        state_dependencies: set[sp.Symbol] = set()
+        while to_visit:
+            symbol = to_visit.pop()
+            state_dependencies.add(symbol)
+            if (expression := expressions.get(symbol)) is not None:
+                to_visit |= expression.free_symbols - state_dependencies
+
+        return [
+            ip
+            for ip, parameter in enumerate(self.sym("p"))
+            if parameter not in state_dependencies
+        ]
+
     def dynamic_indices(self, name: str) -> list[int]:
         """
         Return the indices of dynamic expressions in the given model entity.
