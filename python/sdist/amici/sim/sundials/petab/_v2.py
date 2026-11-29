@@ -205,9 +205,9 @@ class ExperimentManager:
         observable_ids = self._model.get_observable_ids()
         self._output_par_idx_to_obs_ids: dict[int, frozenset[str]] = {
             model_par_idx: frozenset(observable_ids[iy] for iy in obs_idxs)
-            for model_par_idx, obs_idxs in getattr(
-                model.module, "output_parameter_observables", {}
-            ).items()
+            for model_par_idx, obs_idxs in (
+                model.module.output_parameter_observables.items()
+            )
             if model_par_idx in self._model_par_idx_to_x_free_idx
         }
         # (problem parameter ID, model parameter index) for all problem
