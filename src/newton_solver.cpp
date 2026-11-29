@@ -171,4 +171,16 @@ bool NewtonSolver::is_singular(Model& model, DEStateView const& state) const {
     return sparse_solver.is_singular(model, state);
 }
 
+std::pair<realtype, realtype> NewtonSolver::estimate_condition() const {
+    auto s = dynamic_cast<SUNLinSolKLU const*>(linsol_.get());
+    if (!s) {
+        throw NewtonFailure(AMICI_NOT_IMPLEMENTED, "estimate_condition");
+    }
+    try {
+        return s->estimate_condition();
+    } catch (AmiException const& e) {
+        throw NewtonFailure(AMICI_ERROR, e.what());
+    }
+}
+
 } // namespace amici

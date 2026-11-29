@@ -229,7 +229,9 @@ void Solver::run_b(realtype const tout) const {
 
     apply_max_num_steps_B();
     if (nx() > 0) {
+        auto const num_steps_before = count_num_steps_b();
         solve_b(tout, AMICI_NORMAL);
+        cumulative_num_steps_b_ += count_num_steps_b() - num_steps_before;
     }
     cpu_time_b_ += cpu_timer.elapsed_milliseconds();
     t_ = tout;
@@ -408,6 +410,7 @@ void Solver::reset_diagnosis() const {
 
     cpu_time_ = 0.0;
     cpu_time_b_ = 0.0;
+    cumulative_num_steps_b_ = 0;
     t_ = NAN;
 }
 
@@ -440,7 +443,7 @@ void Solver::store_diagnosis() const {
 }
 
 void Solver::store_diagnosis_b(int const which) const {
-    if (!solver_was_called_B_ || !solver_memory_B_.at(which)) {
+    if (which < 0 || !solver_was_called_B_ || !solver_memory_B_.at(which)) {
         nsB_.push_back(0);
         nrhsB_.push_back(0);
         netfB_.push_back(0);
@@ -1450,6 +1453,18 @@ void Solver::switch_forward_sensis_off() const { sens_toggle_off(); }
 realtype Solver::get_cpu_time() const { return cpu_time_; }
 
 realtype Solver::get_cpu_time_b() const { return cpu_time_b_; }
+
+long int Solver::count_num_steps_b() const {
+    long int total = 0;
+    for (auto const& mem : solver_memory_B_) {
+        if (!mem)
+            continue;
+        long int num_steps = 0;
+        get_num_steps(mem.get(), &num_steps);
+        total += num_steps;
+    }
+    return total;
+}
 
 void Solver::reset_mutable_memory(
     int const nx, int const nplist, int const nquad

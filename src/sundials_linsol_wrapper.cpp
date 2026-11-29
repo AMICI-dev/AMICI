@@ -11,6 +11,9 @@
 #include <sunnonlinsol/sunnonlinsol_fixedpoint.h>
 #include <sunnonlinsol/sunnonlinsol_newton.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace amici {
@@ -252,6 +255,35 @@ bool SUNLinSolKLU::is_singular() const {
         return content->common.condest > 1.0 / precision;
     }
     return false;
+}
+
+std::pair<realtype, realtype> SUNLinSolKLU::estimate_condition() const {
+    auto content = (SUNLinearSolverContent_KLU)(solver_->content);
+    auto status = sun_klu_condest(
+        SM_INDEXPTRS_S(A_.get()), SM_DATA_S(A_.get()), content->symbolic,
+        content->numeric, &content->common
+    );
+    if (status == 0)
+        throw AmiException("sun_klu_condest failed");
+
+    // condest = ||A||_1 * ||A^{-1}||_1
+    auto const* indexptrs = SM_INDEXPTRS_S(A_.get());
+    auto const* data = SM_DATA_S(A_.get());
+    realtype norm = 0.0;
+    for (sunindextype icol = 0; icol < SM_COLUMNS_S(A_.get()); ++icol) {
+        realtype col_sum = 0.0;
+        for (auto idx = indexptrs[icol]; idx < indexptrs[icol + 1]; ++idx)
+            col_sum += std::abs(data[idx]);
+        norm = std::max(norm, col_sum);
+    }
+    auto const condest = content->common.condest;
+    if (norm == 0.0) {
+        return {
+            std::numeric_limits<realtype>::infinity(),
+            std::numeric_limits<realtype>::infinity()
+        };
+    }
+    return {condest, condest / norm};
 }
 
 SUNLinSolPCG::SUNLinSolPCG(N_Vector y, int pretype, int maxl)

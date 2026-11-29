@@ -146,6 +146,17 @@ class NewtonSolver {
      */
     bool is_singular(Model& model, DEStateView const& state) const;
 
+    /**
+     * @brief Estimate the 1-norm condition number of the factorized matrix
+     * and the 1-norm of its inverse.
+     *
+     * Requires a successful call to prepare_linear_system or
+     * prepare_linear_system_b. Only implemented for the KLU solver.
+     *
+     * @return Estimates of ||A||_1 * ||A^{-1}||_1 and ||A^{-1}||_1
+     */
+    std::pair<realtype, realtype> estimate_condition() const;
+
   private:
     /** dummy rhs, used as dummy argument when computing J and JB */
     AmiVector xdot_;
