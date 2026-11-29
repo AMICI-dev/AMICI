@@ -1910,7 +1910,11 @@ class DEModel:
             #  here, as a single entry per event. The explicit parameter
             #  dependence is `stau_explicit`.
             drootdt_total = self.eq("drootdt_total")
-            drootdx_sx = smart_multiply(self.eq("drootdx"), self.sym("sx"))
+            drootdx_sx = (
+                smart_multiply(self.eq("drootdx"), self.sym("sx"))
+                if self.num_states_solver()
+                else sp.zeros(self.num_events(), 1)
+            )
             self._eqs[name] = [
                 sp.Matrix(
                     [

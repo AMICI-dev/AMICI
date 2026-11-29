@@ -599,3 +599,34 @@ def test_event_sensitivities_are_split_into_shared_and_explicit_parts():
     assert explicit_parameters(model.eq("stau_explicit")[e2]) == {"t_bolus"}
     assert explicit_parameters(model.eq("ddeltaxdp")[e1]) == {"bolus"}
     assert explicit_parameters(model.eq("ddeltaxdp")[e2]) == set()
+
+
+@skip_on_valgrind
+def test_event_time_sensitivities_without_states():
+    """The event time sensitivity of a model without states only consists of
+    the explicit parameter dependence of the trigger."""
+    ant_str = """
+    model event_time_sensitivities_without_states
+        p1 = 1; t_switch = 2;
+        x := piecewise(p1, time < t_switch, 2 * p1)
+    end
+    """
+    model = SbmlImporter(
+        antimony2sbml(ant_str), from_file=False
+    )._build_ode_model(
+        observation_model=[MeasurementChannel(id_="obs_x", formula="x")],
+    )
+    assert model.num_states_solver() == 0
+    assert model.num_events() > 0
+    par_ids = [str(p) for p in model.sym("p")]
+
+    explicit_parameters = set()
+    for stau, stau_explicit in zip(
+        model.eq("stau"), model.eq("stau_explicit"), strict=True
+    ):
+        assert stau.shape == (1, 1)
+        assert stau.is_zero_matrix
+        explicit_parameters |= {
+            par_ids[ip] for (_, ip) in stau_explicit.todok()
+        }
+    assert explicit_parameters == {"t_switch"}
