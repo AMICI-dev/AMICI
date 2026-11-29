@@ -172,10 +172,6 @@ class DEModel:
     :ivar _value_prototype:
         attribute from which a value should be generated via list comprehension (see :meth:`DEModel._generate_value`)
 
-    :ivar _total_derivative_prototypes:
-        defines how a total derivative equation is computed for an equation, key defines the name and values should be
-        arguments for :meth:`DEModel.totalDerivative`
-
     :ivar _lock_total_derivative:
         chain variables that are held fixed while a total derivative ``d{eq}d{var}`` is computed. Derivatives computed
         while a chain variable is listed here don't apply the chain rule for that variable. In
@@ -298,17 +294,6 @@ class DEModel:
             "p": self.free_parameters,
             "k": self.fixed_parameters,
         }
-        self._total_derivative_prototypes: dict[
-            str, dict[str, str | list[str]]
-        ] = {
-            "sroot": {
-                "eq": "root",
-                "chainvars": ["x"],
-                "var": "p",
-                "dxdz_name": "sx",
-            },
-        }
-
         self._lock_total_derivative: list[str] = list()
         self._simplify: Callable = simplify
         if cache_simplify and simplify is not None:
@@ -1264,7 +1249,8 @@ class DEModel:
         elif name in self._symboldim_funs:
             length = self._symboldim_funs[name]()
         elif name == "stau":
-            length = self.eq(name)[0].shape[1]
+            # a single entry, passed for the respective parameter
+            length = 1
         elif name in sensi_functions:
             length = self.eq(name).shape[0]
         elif name == "spl":
@@ -1315,10 +1301,7 @@ class DEModel:
         else:
             length = len(self.eq(name))
         self._syms[name] = sp.Matrix(
-            [
-                sp.Symbol(f"{name}{0 if name == 'stau' else i}", real=True)
-                for i in range(length)
-            ]
+            [sp.Symbol(f"{name}{i}", real=True) for i in range(length)]
         )
 
     def generate_basic_variables(self) -> None:
@@ -1590,14 +1573,6 @@ class DEModel:
             self._equation_from_components(
                 name, self._equation_prototype[name]()
             )
-
-        elif name in self._total_derivative_prototypes:
-            args = self._total_derivative_prototypes[name]
-            args["name"] = name
-            self._lock_total_derivative += args["chainvars"]
-            self._total_derivative(**args)
-            for cv in args["chainvars"]:
-                self._lock_total_derivative.remove(cv)
 
         elif name == "xdot":
             if self.is_ode():
@@ -1927,10 +1902,37 @@ class DEModel:
             ]
 
         elif name == "stau":
+            # The event time sensitivity w.r.t. a parameter is
+            #  (drootdp + drootdx * sx) / drootdt_total.
+            # The second term depends on the parameter only via `sx`, which
+            #  is passed for the respective parameter, so it is the same
+            #  expression for all parameters. Only this shared part is stored
+            #  here, as a single entry per event. The explicit parameter
+            #  dependence is `stau_explicit`.
+            drootdt_total = self.eq("drootdt_total")
+            drootdx_sx = smart_multiply(self.eq("drootdx"), self.sym("sx"))
             self._eqs[name] = [
-                self.eq("sroot")[ie, :] / self.eq("drootdt_total")[ie]
-                if not self.eq("drootdt_total")[ie].is_zero
-                else sp.zeros(*self.eq("sroot")[ie, :].shape)
+                sp.Matrix(
+                    [
+                        [
+                            0
+                            if drootdt_total[ie].is_zero
+                            else drootdx_sx[ie] / drootdt_total[ie]
+                        ]
+                    ]
+                )
+                for ie in range(self.num_events())
+            ]
+
+        elif name == "stau_explicit":
+            # The explicit parameter dependence of the event time
+            #  sensitivity, see `stau`. One column per parameter.
+            drootdp = self.eq("drootdp")
+            drootdt_total = self.eq("drootdt_total")
+            self._eqs[name] = [
+                drootdp[ie, :] / drootdt_total[ie]
+                if not drootdt_total[ie].is_zero
+                else sp.zeros(*drootdp[ie, :].shape)
                 for ie in range(self.num_events())
             ]
 
@@ -1977,6 +1979,12 @@ class DEModel:
                 return
 
             xdot_is_zero = smart_is_zero_matrix(self.eq("xdot"))
+            # The sensitivity update w.r.t. a parameter depends on that
+            #  parameter via `sx`, `sx_eval`, and `stau`, which are passed
+            #  for the respective parameter, and via the explicit parameter
+            #  dependence of the state update (`ddeltaxdp`). The former
+            #  terms are the same expression for all parameters. Only this
+            #  shared part is stored here, as a single column per event.
             # `sx`/`xdot_pre`: sensitivities and right-hand side right before
             #  this event (which, for simultaneous events, may differ from
             #  those before the first one).
@@ -1988,48 +1996,28 @@ class DEModel:
             #  trigger.
             # deltax = assignment(x_eval) - x, so `ddeltaxdx` applies to `sx`,
             #  `ddeltaxdx_eval` to `sx_eval`.
+            stau = self.sym("stau")[0]
             event_eqs = []
             for ie, event in enumerate(self._events):
-                tmp_eq = sp.zeros(self.num_states_solver(), self.num_par())
+                tmp_eq = sp.zeros(self.num_states_solver(), 1)
 
                 # The event-time terms can't be dropped based on the symbolic
                 # `stau`: events triggered by other events' assignments take
                 # the event time sensitivity of the triggering event at
                 # runtime, also if their own `stau` is symbolically zero.
                 if not xdot_is_zero:
-                    tmp_eq += smart_multiply(
-                        self.sym("xdot") - self.sym("xdot_pre"),
-                        self.sym("stau").T,
-                    )
+                    tmp_eq += (self.sym("xdot") - self.sym("xdot_pre")) * stau
 
                 # only add deltax part if there is a state update
                 if event.updates_state:
-                    # partial derivative for the parameters
-                    tmp_eq += self.eq("ddeltaxdp")[ie]
-
-                    # initial part of chain rule state variables
-                    tmp_dxdp = self.sym("sx") * sp.ones(1, self.num_par())
-                    tmp_dxdp_eval = self.sym("sx_eval") * sp.ones(
-                        1, self.num_par()
-                    )
-
                     # chain rule for the time point
-                    tmp_eq += smart_multiply(
-                        self.eq("ddeltaxdt")[ie],
-                        -self.sym("stau").T,
-                    )
+                    tmp_eq += self.eq("ddeltaxdt")[ie] * (-stau)
 
-                    # additional part of chain rule state variables
-                    tmp_dxdp += smart_multiply(
-                        self.sym("xdot_pre"),
-                        -self.sym("stau").T,
+                    # chain rule for the state variables
+                    tmp_dxdp = self.sym("sx") - self.sym("xdot_pre") * stau
+                    tmp_dxdp_eval = (
+                        self.sym("sx_eval") - self.sym("xdot_eval") * stau
                     )
-                    tmp_dxdp_eval += smart_multiply(
-                        self.sym("xdot_eval"),
-                        -self.sym("stau").T,
-                    )
-
-                    # finish chain rule for the state variables
                     tmp_eq += smart_multiply(
                         self.eq("ddeltaxdx")[ie], tmp_dxdp
                     ) + smart_multiply(
@@ -2379,8 +2367,6 @@ class DEModel:
         eq: str,
         chainvars: list[str],
         var: str,
-        dydx_name: str = None,
-        dxdz_name: str = None,
     ) -> None:
         """
         Creates a new symbolic variable according to a total derivative
@@ -2399,16 +2385,6 @@ class DEModel:
         :param var:
             name of the symbolic variable that defines the identifiers
             with respect to which the derivatives are to be computed
-
-        :param dydx_name:
-            defines the name of the symbolic variable that
-            defines the derivative of the ``eq`` with respect to ``chainvar``,
-            default is ``d{eq}d{chainvar}``, only for a single chain variable
-
-        :param dxdz_name:
-            defines the name of the symbolic variable that
-            defines the derivative of the ``chainvar`` with respect to ``var``,
-            default is ``d{chainvar}d{var}``, only for a single chain variable
         """
         # compute total derivative according to chainrule
         # Dydz = dydx*dxdz + dydz
@@ -2420,31 +2396,15 @@ class DEModel:
             # NB deepcopy does not work safely, see sympy issue #7672
             self._eqs[name] = self._eqs[name].copy()
 
-        if len(chainvars) > 1 and (
-            dydx_name is not None or dxdz_name is not None
-        ):
-            raise ValueError(
-                "`dydx_name` and `dxdz_name` are only supported for a single "
-                "chain variable."
-            )
-
         for chainvar in chainvars:
-            dydx = self.sym_or_eq(name, dydx_name or f"d{eq}d{chainvar}")
-            dxdz = self.sym_or_eq(name, dxdz_name or f"d{chainvar}d{var}")
+            dydx = self.sym_or_eq(name, f"d{eq}d{chainvar}")
+            dxdz = self.sym_or_eq(name, f"d{chainvar}d{var}")
             # Save time for large models if one multiplicand is zero,
             # which is not checked for by sympy
             if not smart_is_zero_matrix(dydx) and not smart_is_zero_matrix(
                 dxdz
             ):
-                dydx_times_dxdz = smart_multiply(dydx, dxdz)
-                if (
-                    dxdz.shape[1] == 1
-                    and self._eqs[name].shape[1] != dxdz.shape[1]
-                ):
-                    for iz in range(self._eqs[name].shape[1]):
-                        self._eqs[name][:, iz] += dydx_times_dxdz
-                else:
-                    self._eqs[name] += dydx_times_dxdz
+                self._eqs[name] += smart_multiply(dydx, dxdz)
 
     def sym_or_eq(self, name: str, varname: str) -> sp.Matrix:
         """

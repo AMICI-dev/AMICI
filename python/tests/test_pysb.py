@@ -670,7 +670,9 @@ def test_pysb_events_disable_conservation_laws(caplog):
         )
 
 
-@pytest.mark.parametrize("first", ["stau", "drootdp", "dtaudp", "drootdtcl"])
+@pytest.mark.parametrize(
+    "first", ["stau", "stau_explicit", "drootdp", "dtaudp", "drootdtcl"]
+)
 def test_conservation_law_derivatives_independent_of_order(first):
     """Derivatives involving conservation laws don't depend on the order in
     which they are computed."""
@@ -701,7 +703,14 @@ def test_conservation_law_derivatives_independent_of_order(first):
         assert de_model.num_cons_law() == 1
         return de_model
 
-    names = ("dwdp", "drootdp", "sroot", "stau", "dtaudp", "drootdtcl")
+    names = (
+        "dwdp",
+        "drootdp",
+        "stau",
+        "stau_explicit",
+        "dtaudp",
+        "drootdtcl",
+    )
     ref = build()
     expected = {name: ref.eq(name) for name in names}
 
@@ -717,8 +726,8 @@ def test_conservation_law_derivatives_independent_of_order(first):
     assert expected["drootdp"] == sp.Matrix(
         [[-stcl_r0, -stcl_k1], [stcl_r0, stcl_k1]]
     )
-    for stau in expected["stau"]:
-        assert set(stcl.values()) <= stau.free_symbols
+    for stau_explicit in expected["stau_explicit"]:
+        assert set(stcl.values()) <= stau_explicit.free_symbols
 
     de_model = build()
     de_model.eq(first)
@@ -727,7 +736,7 @@ def test_conservation_law_derivatives_independent_of_order(first):
         if isinstance(actual, sp.MatrixBase):
             actual, ref_val = [actual], [expected[name]]
         else:
-            # per-event lists for `stau` and `dtaudp`
+            # per-event lists for `stau`, `stau_explicit`, and `dtaudp`
             ref_val = expected[name]
         for a, b in zip(actual, ref_val, strict=True):
             assert (a - b).is_zero_matrix, name
