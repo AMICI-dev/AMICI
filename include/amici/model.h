@@ -2698,6 +2698,41 @@ class Model : public AbstractModel, public ModelDimensions {
     void add_vector_dwdp_product(gsl::span<realtype> c, gsl::span<realtype> v);
 
     /**
+     * @brief Compute `w`, `dwdw`, and the state derivative of `w` without
+     * the chain rule through `dwdw` (stored in `dwdx_hierarchical_[0]`).
+     *
+     * @param t Timepoint
+     * @param x Array with the states
+     * @param include_static Whether to (re-)evaluate only dynamic expressions
+     * (false) or also static expressions (true).
+     */
+    void fdwdx_partial(realtype t, realtype const* x, bool include_static);
+
+    /**
+     * @brief Add the product of a vector and the state derivative of `w`:
+     * `c += v^T * dwdx`.
+     *
+     * `dwdx` is the total derivative as computed by fdwdx. It is not formed:
+     * the chain rule through `dwdw` is applied to `v` instead (see
+     * add_vector_dwdp_product). Requires the values of fdwdx_partial for the
+     * current state.
+     *
+     * @param c Output vector (dimension: `nx_solver`), values are added
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void add_vector_dwdx_product(gsl::span<realtype> c, gsl::span<realtype> v);
+
+    /**
+     * @brief Apply the chain rule through `dwdw` to a vector:
+     * `v = sum_{k=0}^{w_recursion_depth} (dwdw^T)^k * v`.
+     *
+     * Requires the values of fdwdw for the current state.
+     *
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void apply_dwdw_chain_transposed(gsl::span<realtype> v);
+
+    /**
      * @brief Compute state derivative for recurring terms in xdot.
      *
      * @param t Timepoint
