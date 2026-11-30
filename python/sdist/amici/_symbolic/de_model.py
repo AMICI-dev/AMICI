@@ -1149,6 +1149,26 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
+    @property
+    def w_recursion_depth_dynamic(self) -> int:
+        """
+        Recursion depth of ``w``, restricted to dynamic expressions.
+
+        This is the smallest ``k`` with ``D^(k+1) == 0``, where ``D`` is
+        ``dwdw`` restricted to the dynamic entries of ``w`` (see
+        :meth:`dynamic_indices`).
+        Static expressions only depend on other static expressions.
+        Therefore, for derivatives whose explicit part is zero for all static
+        expressions (e.g., ``dwdx``), the chain rule only needs to follow
+        chains of dynamic expressions.
+        """
+        dynamic_idxs = self.dynamic_indices("w")
+        if not dynamic_idxs:
+            return 0
+        return self._compute_w_recursion_depth(
+            self.eq("dwdw").extract(dynamic_idxs, dynamic_idxs)
+        )
+
     def dynamic_indices(self, name: str) -> list[int]:
         """
         Return the indices of dynamic expressions in the given model entity.
