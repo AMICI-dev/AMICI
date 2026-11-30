@@ -160,9 +160,6 @@ def test_compare_to_pysb_simulation(example):
             Path(__file__).parents[1] / "tests" / "pysb_test_models"
         ):
             # load example
-            pysb.SelfExporter.cleanup()  # reset pysb
-            pysb.SelfExporter.do_export = True
-
             module = importlib.import_module(example)
             pysb_model = module.model
             pysb_model.name = pysb_model.name.replace("pysb.examples.", "")
@@ -338,9 +335,6 @@ def test_names_and_ids(pysb_example_presimulation_module):
 
 @skip_on_valgrind
 def test_heaviside_and_special_symbols():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("piecewise_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -366,7 +360,6 @@ def test_heaviside_and_special_symbols():
 
 @skip_on_valgrind
 def test_energy():
-    pysb.SelfExporter.cleanup()
     model_pysb = pysb.Model("energy")
     pysb.Monomer("A", ["a", "b"])
     pysb.Monomer("B", ["a"])
@@ -407,9 +400,6 @@ def test_energy():
 @skip_on_valgrind
 def test_pysb_event(tempdir):
     """Test adding events to PySB models."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_event_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -459,9 +449,6 @@ def test_pysb_reserved_names(tempdir):
     have their original ids restored everywhere they're reported --
     mirrors SBML import's handling of the same collision class, see
     test_reserved_symbols.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_reserved_names_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0", 1.0))
@@ -498,9 +485,6 @@ def test_pysb_reserved_names(tempdir):
 @skip_on_valgrind
 def test_pysb_time(tempdir):
     """`pysb.time` is mapped to the simulation time."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_time_test")
     a = pysb.Monomer("A")
     k = pysb.Parameter("k", 0.5)
@@ -583,9 +567,6 @@ def test_pysb_derived_name_collisions(tempdir):
     user's own parameter keeping its original id. See
     https://github.com/AMICI-dev/AMICI/issues/3240 and the analogous SBML
     coverage in test_derived_symbol_collisions.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_derived_name_collision_test")
     a = pysb.Monomer("A", ["b"])
     b = pysb.Monomer("B", ["a"])
@@ -648,9 +629,6 @@ def test_pysb_named_sigma():
     model. See https://github.com/AMICI-dev/AMICI/issues/3538.
     """
     from amici.importers.pysb import ode_model_from_pysb_importer
-
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
 
     model = pysb.Model("pysb_named_sigma_test")
     a = pysb.Monomer("A")
