@@ -287,3 +287,38 @@ def test_csc_matrix_sparse_input():
         expected[2:], actual[2:], strict=True
     ):
         assert expected_item == actual_item
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize("extract_cse", [False, True])
+def test_sym_lines_array_accumulate(extract_cse):
+    """`accumulate=True` adds to the array entries instead of assigning
+    them."""
+    x, y = sp.symbols("x y")
+    cp = AmiciCxxCodePrinter()
+    cp.extract_cse = extract_cse
+    equations = sp.Matrix([x + y, 0, sp.sin(x + y)])
+
+    assigned = "\n".join(cp._get_sym_lines_array(equations, "out", 0))
+    accumulated = "\n".join(
+        cp._get_sym_lines_array(
+            equations, "out", 0, indices=[4, 5, 6], accumulate=True
+        )
+    )
+    assert " += " not in assigned
+    if extract_cse:
+        assert accumulated.splitlines() == [
+            "{",
+            "realtype &out4_ = out[4];",
+            "realtype &out5_ = out[5];",
+            "realtype &out6_ = out[6];",
+            "const realtype amici_cse_0_ = x_ + y_;",
+            "out4_ += amici_cse_0_;  // out[4]",
+            "out6_ += std::sin(amici_cse_0_);  // out[6]",
+            "}",
+        ]
+    else:
+        assert accumulated.splitlines() == [
+            "out[4] += x_ + y_;",
+            "out[6] += std::sin(x_ + y_);",
+        ]

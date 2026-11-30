@@ -297,13 +297,6 @@ functions = {
         "realtype *sigmaz, const realtype t, const realtype *p, "
         "const realtype *k",
     ),
-    "sroot": _FunctionInfo(
-        "realtype *stau, const realtype t, const realtype *x, "
-        "const realtype *p, const realtype *k, const realtype *h, "
-        "const realtype *sx, const int ip, const int ie, "
-        "const realtype *tcl",
-        generate_body=False,
-    ),
     "drootdt": _FunctionInfo(generate_body=False),
     "drootdt_total": _FunctionInfo(generate_body=False),
     "drootdp": _FunctionInfo(generate_body=False),

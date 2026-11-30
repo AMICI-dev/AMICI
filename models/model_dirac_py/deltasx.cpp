@@ -18,15 +18,8 @@ void deltasx_model_dirac_py(realtype *deltasx, const realtype t, const realtype 
 
     switch(ie) {
         case 0:
-            switch(ip) {
-                case 0:
-                case 1:
-                case 2:
-                case 3:
-                    deltasx[0] = -stau0_*xdot_eval0_ + stau0_*xdot_pre0_ + stau0_*(dx1dt_ - xdot_pre0_) - sx0_ + sx_eval0_;
-                    deltasx[1] = stau0_*(dx2dt_ - xdot_pre1_);
-                    break;
-            }
+            deltasx[0] = -stau0_*xdot_eval0_ + stau0_*xdot_pre0_ + stau0_*(dx1dt_ - xdot_pre0_) - sx0_ + sx_eval0_;
+            deltasx[1] = stau0_*(dx2dt_ - xdot_pre1_);
             break;
     }
 }
