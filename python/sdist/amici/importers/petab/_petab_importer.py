@@ -716,10 +716,15 @@ class PetabImporter:
         #    experiment, and the noise formula is just that placeholder
         #    (the literals are then passed as sigmas via ExpData)
         id_to_observable = {o.id: o for o in self.petab_problem.observables}
+        # group the measurements once: looking them up per experiment scans
+        #  all measurements for every experiment
+        experiment_measurements = {}
+        for measurement in self.petab_problem.measurements:
+            experiment_measurements.setdefault(
+                measurement.experiment_id, []
+            ).append(measurement)
         for experiment in self.petab_problem.experiments:
-            measurements = self.petab_problem.get_measurements_for_experiment(
-                experiment
-            )
+            measurements = experiment_measurements.get(experiment.id, [])
             observable_overrides = {}
             noise_overrides = {}
             for measurement in measurements:
