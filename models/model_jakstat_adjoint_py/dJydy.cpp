@@ -14,7 +14,7 @@ static constexpr std::array<std::array<sunindextype, 2>, 3> dJydy_colptrs_model_
 }};
 
 void dJydy_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &dJydy, int index){
-    dJydy.set_indexptrs(gsl::make_span(dJydy_colptrs_model_jakstat_adjoint_py_[index]).first(dJydy.num_indexptrs() + 1));
+    dJydy.set_indexptrs(gsl::make_span(dJydy_colptrs_model_jakstat_adjoint_py_[index]));
 }
 } // namespace model_model_jakstat_adjoint_py
 } // namespace amici
@@ -35,7 +35,7 @@ static constexpr std::array<std::array<sunindextype, 1>, 3> dJydy_rowvals_model_
 }};
 
 void dJydy_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &dJydy, int index){
-    dJydy.set_indexvals(gsl::make_span(dJydy_rowvals_model_jakstat_adjoint_py_[index]).first(dJydy.capacity()));
+    dJydy.set_indexvals(gsl::make_span(dJydy_rowvals_model_jakstat_adjoint_py_[index]));
 }
 } // namespace model_model_jakstat_adjoint_py
 } // namespace amici

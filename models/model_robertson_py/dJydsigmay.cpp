@@ -14,7 +14,7 @@ static constexpr std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_m
 }};
 
 void dJydsigmay_colptrs_model_robertson_py(SUNMatrixWrapper &dJydsigmay, int index){
-    dJydsigmay.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_robertson_py_[index]).first(dJydsigmay.num_indexptrs() + 1));
+    dJydsigmay.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_robertson_py_[index]));
 }
 } // namespace model_model_robertson_py
 } // namespace amici
@@ -35,7 +35,7 @@ static constexpr std::array<std::array<sunindextype, 1>, 3> dJydsigmay_rowvals_m
 }};
 
 void dJydsigmay_rowvals_model_robertson_py(SUNMatrixWrapper &dJydsigmay, int index){
-    dJydsigmay.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_robertson_py_[index]).first(dJydsigmay.capacity()));
+    dJydsigmay.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_robertson_py_[index]));
 }
 } // namespace model_model_robertson_py
 } // namespace amici
