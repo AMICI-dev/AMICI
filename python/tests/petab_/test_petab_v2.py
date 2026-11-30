@@ -304,6 +304,39 @@ def test_flatten_timepoint_specific_output_overrides_special_cases():
     problem.assert_valid()
 
 
+def test_flatten_timepoint_specific_output_overrides_noise_self_reference():
+    """A noise formula that refers to its own observable refers to the
+    replicated observable after flattening."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("species1 = 1")
+    for p in ("scale1", "scale2", "sigma"):
+        problem.add_parameter(p, estimate=False, nominal_value=1)
+    problem.add_observable(
+        "obs1",
+        formula="observableParameter1_obs1 * species1",
+        noise_formula="noiseParameter1_obs1 * sqrt(obs1)",
+        observable_placeholders=["observableParameter1_obs1"],
+        noise_placeholders=["noiseParameter1_obs1"],
+    )
+    for time, scale in ((1.0, "scale1"), (2.0, "scale2")):
+        problem.add_measurement(
+            "obs1",
+            time=time,
+            measurement=0.1,
+            observable_parameters=[scale],
+            noise_parameters=["sigma"],
+        )
+    problem.assert_valid()
+
+    flatten_timepoint_specific_output_overrides(problem)
+
+    assert {str(o.noise_formula) for o in problem.observables} == {
+        f"noiseParameter1_obs1__{scale}__sigma*sqrt(obs1__{scale}__sigma)"
+        for scale in ("scale1", "scale2")
+    }
+    problem.assert_valid()
+
+
 def test_petab_simulator_deepcopy_and_pickle():
     """Test that PetabImporter can be deep-copied"""
     problem = Problem()

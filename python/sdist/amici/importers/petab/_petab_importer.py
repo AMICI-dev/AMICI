@@ -20,6 +20,7 @@ from petab import v1 as v1
 from petab import v2 as v2
 from petab.v2 import ExperimentPeriod, Observable
 from petab.v2.converters import ExperimentsToSbmlConverter
+from petab.v2.math import petab_symbol
 from petab.v2.models import MODEL_TYPE_PYSB, MODEL_TYPE_SBML
 
 import amici
@@ -1375,7 +1376,9 @@ def flatten_timepoint_specific_output_overrides(
                 strict=True,
             )
         )
-        subs[old_id] = new_id
+        # the noise formula may refer to the observable itself; PEtab
+        #  symbols carry assumptions, so a string key would not match
+        subs[petab_symbol(old_id)] = petab_symbol(new_id)
         observable.noise_formula = observable.noise_formula.subs(subs)
 
         return observable
