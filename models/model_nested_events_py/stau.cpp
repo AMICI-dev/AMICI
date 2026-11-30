@@ -15,31 +15,15 @@ void stau_model_nested_events_py(realtype *stau, const realtype t, const realtyp
 
     switch(ie) {
         case 0:
-            switch(ip) {
-                case 0:
-                case 1:
-                case 2:
-                case 3:
-                case 4:
-                    stau[0] = sx0_/(Heaviside_1_*Virus_*rho_V_ - Virus_*delta_V_);
-                    break;
-            }
+            stau[0] = sx0_/(Heaviside_1_*Virus_*rho_V_ - Virus_*delta_V_);
             break;
         case 1:
-            switch(ip) {
-                case 0:
-                case 1:
-                case 2:
-                case 3:
-                case 4:
-                    stau[0] = -sx0_/(-Heaviside_1_*Virus_*rho_V_ + Virus_*delta_V_);
-                    break;
-            }
+            stau[0] = -sx0_/(-Heaviside_1_*Virus_*rho_V_ + Virus_*delta_V_);
             break;
         case 2:
             switch(ip) {
                 case 2:
-                    stau[0] = -1;
+                    stau[0] += -1;
                     break;
             }
             break;
