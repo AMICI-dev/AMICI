@@ -55,7 +55,8 @@ class _ExperimentParameterMapping:
     """
 
     #: The model parameter indices for which sensitivities are computed
-    #: (``ExpData.plist``), in ascending order.
+    #: (``ExpData.plist``), in ascending order. Only empty if no model
+    #: parameter is estimated.
     plist: tuple[int, ...]
     #: Model parameter IDs of placeholders with symbolic overrides, mapped to
     #: the IDs of the overriding problem parameters. Must not be modified.
@@ -206,7 +207,7 @@ class ExperimentManager:
         self._output_par_idx_to_obs_ids: dict[int, frozenset[str]] = {
             model_par_idx: frozenset(observable_ids[iy] for iy in obs_idxs)
             for model_par_idx, obs_idxs in (
-                model.module.output_parameter_observables.items()
+                model.module._output_parameter_observables.items()
             )
             if model_par_idx in self._model_par_idx_to_x_free_idx
         }
@@ -770,6 +771,13 @@ class ExperimentManager:
             for placeholder, p_id in placeholder_to_problem_par.items()
             if p_id in self._x_free_id_to_idx
         )
+        if not plist and self._model_par_idx_to_x_free_idx:
+            # No estimated parameter affects this experiment. An empty
+            #  `ExpData.plist` does not disable sensitivities, but selects
+            #  the parameter list of the model, i.e., by default, all
+            #  parameters. Keep a single estimated parameter instead; its
+            #  sensitivities are zero.
+            plist.add(min(self._model_par_idx_to_x_free_idx))
 
         def read_only(a: np.ndarray) -> np.ndarray:
             a.flags.writeable = False
@@ -824,7 +832,9 @@ class PetabSimulationResult:
     )
     #: Aggregated first-order sensitivities of the log-likelihood with
     #: respect to PEtab problem parameters. Mapping from parameter ID
-    #: to sensitivity value, or ``None`` if sensitivities were not computed.
+    #: to sensitivity value for all estimated parameters
+    #: (``Problem.x_free_ids``), or ``None`` if sensitivities were not
+    #: computed.
     sllh: dict[str, float] | None = None
     #: Aggregated second-order sensitivities (Hessian or FIM-based)
     #: as a 2D :class:`numpy.ndarray` in the order of
@@ -1001,7 +1011,8 @@ class PetabSimulator:
         :param rdatas:
             The ReturnData objects to aggregate the sensitivities from.
         :return:
-            The aggregated sensitivities (parameter ID -> sensitivity value),
+            The aggregated sensitivities (parameter ID -> sensitivity value)
+            for all estimated problem parameters (``Problem.x_free_ids``),
             or ``None`` if the likelihood sensitivities were not computed.
         """
         if (
@@ -1029,9 +1040,6 @@ class PetabSimulator:
         #  (`Problem.x_free_ids`)
         x_free_ids = self._petab_problem.x_free_ids
         sllh_total = np.zeros(len(x_free_ids))
-        # whether any experiment has sensitivities w.r.t. the respective
-        #  parameter
-        has_sllh = np.zeros(len(x_free_ids), dtype=bool)
         for rdata in rdatas:
             ix_map = self._get_plist_to_problem_par_ix(rdata)
             plist_slice = np.fromiter(ix_map.keys(), dtype=int)
@@ -1040,12 +1048,10 @@ class PetabSimulator:
             #  (i.e. multiple model parameters mapping to the same problem
             #  parameter)
             np.add.at(sllh_total, problem_par_slice, rdata.sllh[plist_slice])
-            has_sllh[problem_par_slice] = True
 
-        return {
-            x_free_ids[ix]: float(sllh_total[ix])
-            for ix in np.flatnonzero(has_sllh)
-        }
+        # Parameters that are not in the parameter list of any experiment do
+        #  not affect the likelihood: their sensitivity is zero.
+        return dict(zip(x_free_ids, sllh_total.tolist(), strict=True))
 
     def _get_plist_to_problem_par_ix(
         self, rdata: amici.sim.sundials.ReturnDataView

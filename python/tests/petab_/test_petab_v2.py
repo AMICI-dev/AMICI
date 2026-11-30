@@ -968,6 +968,102 @@ def test_output_parameters_only_in_plist_of_affected_experiments():
             )
 
 
+def test_estimated_parameters_without_effect():
+    """Estimated parameters that affect no experiment still have an
+    aggregated sensitivity, and an experiment that no estimated parameter
+    affects is not simulated with sensitivities for all parameters.
+
+    ``scale_c`` only enters ``obs_c``, which is never measured, and
+    ``k_unused`` enters no equation. ``exp_x`` only measures ``obs_x``,
+    which does not depend on any estimated parameter.
+    """
+    from amici.adapters.fiddy import (
+        simulate_petab_v2_to_function_and_derivative,
+    )
+    from amici.sim.sundials import SensitivityMethod
+    from fiddy import check_gradient
+
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(
+        "xa = 1; xb = 2; xa' = -0.5 * xa; xb' = -0.3 * xb; k_unused = 1;"
+    )
+    for par_id, nominal_value in (
+        ("scale_a", 2.0),
+        ("scale_c", 3.0),
+        ("k_unused", 1.0),
+    ):
+        problem.add_parameter(
+            par_id, nominal_value=nominal_value, estimate=True, lb=0.01, ub=10
+        )
+    problem.add_observable(
+        "obs_a", formula="scale_a * xa", noise_formula="0.5"
+    )
+    problem.add_observable(
+        "obs_c", formula="scale_c * xb", noise_formula="0.5"
+    )
+    problem.add_observable("obs_x", formula="xb", noise_formula="0.5")
+    problem.add_condition("cond", xa=1.0)
+    problem.add_experiment("exp_a", 0, "cond")
+    problem.add_experiment("exp_x", 0, "cond")
+    for experiment_id, observable_id in (
+        ("exp_a", "obs_a"),
+        ("exp_x", "obs_x"),
+    ):
+        for t in (0.0, 1.0, 2.0):
+            problem.add_measurement(
+                observable_id,
+                experiment_id=experiment_id,
+                time=t,
+                measurement=1.9 - 0.1 * t,
+            )
+    problem.assert_valid()
+
+    with TemporaryDirectoryWinSafe(
+        prefix="petab_v2_parameters_without_effect_"
+    ) as output_dir:
+        pi = PetabImporter(
+            problem,
+            module_name="test_petab_v2_parameters_without_effect",
+            output_dir=output_dir,
+            verbose=False,
+        )
+        pi.import_module(force_import=True)
+        ps = pi.create_simulator()
+        ps.solver.set_absolute_tolerance(1e-14)
+        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_sensitivity_order(SensitivityOrder.first)
+
+        result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
+        model_par_ids = ps.model.get_free_parameter_ids()
+        plists = {
+            rdata.id: [model_par_ids[ip] for ip in rdata.plist]
+            for rdata in result.rdatas
+        }
+        assert plists["exp_a"] == ["scale_a"]
+        # An empty `ExpData.plist` would select all parameters of the
+        #  model, so a single estimated parameter is kept.
+        assert len(plists["exp_x"]) == 1
+        assert plists["exp_x"][0] in problem.x_free_ids
+        for edata, rdata in zip(result.edatas, result.rdatas, strict=True):
+            assert list(edata.plist) == list(rdata.plist)
+
+        assert result.sllh.keys() == set(problem.x_free_ids)
+        assert result.sllh["scale_a"] != 0
+        assert result.sllh["scale_c"] == 0
+        assert result.sllh["k_unused"] == 0
+
+        function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
+        point = 1.1 * np.array(problem.x_nominal_free)
+        for sensitivity_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            ps.solver.set_sensitivity_method(sensitivity_method)
+            check_gradient(function, point, derivative(point)).assert_success(
+                always_print=True
+            )
+
+
 def _parameter_scales_test_problem() -> Problem:
     """A small two-experiment problem for parameter scale tests.
 

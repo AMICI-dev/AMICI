@@ -47,10 +47,10 @@ except NameError:
 
 __version__ = "0.1.0"
 
-#: Indices of the free parameters that the model state does not depend on,
-#: mapped to the indices of the observables that depend on them. A simulation
-#: only depends on such an output parameter if one of these observables is
-#: measured.
-output_parameter_observables: dict[int, tuple[int, ...]] = (
+# Indices of the free parameters that the model state does not depend on,
+# mapped to the indices of the observables that depend on them. A simulation
+# only depends on such an output parameter if one of these observables is
+# measured.
+_output_parameter_observables: dict[int, tuple[int, ...]] = (
     {10: (1,), 11: (0,), 12: (1,), 13: (0,), 14: (0,), 15: (1,), 16: (2,)}  # noqa: F821
 )

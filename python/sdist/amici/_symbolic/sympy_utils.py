@@ -187,7 +187,6 @@ def _monkeypatch_sympy(func):
     return wrapper
 
 
-@log_execution_time("running smart_jacobian", logger)
 def free_symbols_recursive(
     expressions: Iterable[sp.Basic],
     definitions: Mapping[sp.Symbol, sp.Basic],
@@ -218,6 +217,7 @@ def free_symbols_recursive(
     return symbols
 
 
+@log_execution_time("running smart_jacobian", logger)
 def smart_jacobian(
     eq: sp.MutableDenseMatrix, sym_var: sp.MutableDenseMatrix
 ) -> sp.MutableSparseMatrix:

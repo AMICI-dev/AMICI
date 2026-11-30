@@ -47,10 +47,10 @@ except NameError:
 
 __version__ = "TPL_PACKAGE_VERSION"
 
-#: Indices of the free parameters that the model state does not depend on,
-#: mapped to the indices of the observables that depend on them. A simulation
-#: only depends on such an output parameter if one of these observables is
-#: measured.
-output_parameter_observables: dict[int, tuple[int, ...]] = (
+# Indices of the free parameters that the model state does not depend on,
+# mapped to the indices of the observables that depend on them. A simulation
+# only depends on such an output parameter if one of these observables is
+# measured.
+_output_parameter_observables: dict[int, tuple[int, ...]] = (
     TPL_OUTPUT_PARAMETER_OBSERVABLES  # noqa: F821
 )
