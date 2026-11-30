@@ -580,18 +580,28 @@ void SUNMatrixWrapper::sparse_add(
 
     for (sunindextype j = 0; j < num_vectors; j++) {
         set_indexptr(j, nnz); /* vector j of C starts here */
-        // reallocate if the vector might not fit
-        auto const max_nnz = A.get_indexptr(j + 1) - A.get_indexptr(j)
-                             + B.get_indexptr(j + 1) - B.get_indexptr(j);
-        if (nnz + max_nnz > capacity())
-            reallocate(std::max(2 * capacity(), nnz + max_nnz));
+        auto const mark = first_mark + j;
+        // Reallocate if the vector does not fit. All entries of A are new to
+        //  it, those of B only if A does not have them.
+        auto num_new = A.get_indexptr(j + 1) - A.get_indexptr(j);
+        if (nnz + num_new > capacity())
+            reallocate(std::max(2 * capacity(), nnz + num_new));
         nnz = A.scatter(
-            j, alpha, work_marks_.data(), gsl::make_span(x), first_mark + j,
-            this, nnz
+            j, alpha, work_marks_.data(), gsl::make_span(x), mark, this, nnz
         );
+        num_new = B.get_indexptr(j + 1) - B.get_indexptr(j);
+        if (nnz + num_new > capacity()) {
+            // Count the new entries, so that a matrix that exactly fits the
+            //  sum, as after the first call, is not reallocated.
+            num_new = 0;
+            for (auto idx = B.get_indexptr(j); idx < B.get_indexptr(j + 1);
+                 ++idx)
+                num_new += work_marks_[B.get_indexval(idx)] < mark;
+            if (nnz + num_new > capacity())
+                reallocate(std::max(2 * capacity(), nnz + num_new));
+        }
         nnz = B.scatter(
-            j, beta, work_marks_.data(), gsl::make_span(x), first_mark + j,
-            this, nnz
+            j, beta, work_marks_.data(), gsl::make_span(x), mark, this, nnz
         );
         for (sunindextype cidx = get_indexptr(j); cidx < nnz; cidx++) {
             auto x_idx = get_indexval(cidx);

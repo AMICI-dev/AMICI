@@ -583,16 +583,9 @@ class DEExporter:
 
         if len(values):
             if function in multiobs_functions:
-                # without the padding
-                length = (
-                    f"{function}.num_indexptrs() + 1"
-                    if indextype == "colptrs"
-                    else f"{function}.capacity()"
-                )
                 lines.append(
                     f"    {function}.set_{setter}"
-                    f"(gsl::make_span({static_array_name}[index])"
-                    f".first({length}));"
+                    f"(gsl::make_span({static_array_name}[index]));"
                 )
             else:
                 lines.append(
