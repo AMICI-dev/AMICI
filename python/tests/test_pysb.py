@@ -496,6 +496,85 @@ def test_pysb_reserved_names(tempdir):
 
 
 @skip_on_valgrind
+def test_pysb_time(tempdir):
+    """`pysb.time` is mapped to the simulation time."""
+    pysb.SelfExporter.cleanup()  # reset pysb
+    pysb.SelfExporter.do_export = True
+
+    model = pysb.Model("pysb_time_test")
+    a = pysb.Monomer("A")
+    k = pysb.Parameter("k", 0.5)
+    a0 = pysb.Parameter("a0", 10.0)
+    # collides with AMICI's time symbol and is renamed internally
+    t_par = pysb.Parameter("t", 3.0)
+    pysb.Initial(a(), a0)
+    pysb.Observable("a_obs", a())
+    k_t = pysb.Expression("k_t", k * pysb.time)
+    pysb.Expression("obs_t", pysb.time + t_par)
+    pysb.Rule("deg", a() >> None, k_t)
+
+    outdir = tempdir
+    pysb2amici(
+        model,
+        outdir,
+        observation_model=[
+            MeasurementChannel("obs_t"),
+            MeasurementChannel("a_obs"),
+        ],
+        compute_conservation_laws=False,
+    )
+
+    model_module = import_model_module(
+        module_name=model.name, module_path=outdir
+    )
+    amici_model = model_module.get_model()
+    t = np.linspace(0, 3, 7)
+    amici_model.set_timepoints(t)
+    solver = amici_model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_relative_tolerance(1e-12)
+    solver.set_absolute_tolerance(1e-12)
+    rdata = run_simulation(amici_model, solver)
+    assert rdata.status == amici.sim.sundials.AMICI_SUCCESS
+
+    obs_ids = amici_model.get_observable_ids()
+    iy_t = obs_ids.index("obs_t")
+    iy_a = obs_ids.index("a_obs")
+    # dA/dt = -k * t * A
+    a_expected = a0.value * np.exp(-k.value * t**2 / 2)
+    assert_allclose(rdata.y[:, iy_t], t + t_par.value, rtol=1e-12)
+    assert_allclose(rdata.y[:, iy_a], a_expected, rtol=1e-8)
+
+    par_ids = amici_model.get_free_parameter_ids()
+    ik = par_ids.index("k")
+    it = par_ids.index("t")
+    # d a_obs / d k = -t^2 / 2 * A
+    sy_a_k = rdata.sy[:, ik, iy_a]
+    assert np.any(sy_a_k != 0)
+    assert_allclose(sy_a_k, -(t**2) / 2 * a_expected, rtol=1e-6, atol=1e-10)
+    assert_allclose(rdata.sy[:, it, iy_t], 1.0)
+
+
+def test_pysb_component_named_time():
+    """Observables named `time` are rejected, as in SBML import."""
+    from amici.importers.pysb import ode_model_from_pysb_importer
+
+    model = pysb.Model("pysb_time_name_test", _export=False)
+    a = pysb.Monomer("A", _export=False)
+    model.add_component(a)
+    k = pysb.Parameter("k", 1.0, _export=False)
+    model.add_component(k)
+    model.add_initial(pysb.Initial(a(), k, _export=False))
+    model.add_component(pysb.Rule("deg", a() >> None, k, _export=False))
+    # BioNetGen already rejects parameters and expressions named `time`,
+    # but not observables
+    model.add_component(pysb.Observable("time", a(), _export=False))
+
+    with pytest.raises(ValueError, match="must not be named `time`"):
+        ode_model_from_pysb_importer(model, compute_conservation_laws=False)
+
+
+@skip_on_valgrind
 def test_pysb_derived_name_collisions(tempdir):
     """Model quantities literally named after AMICI-internally-derived
     symbols (a conservation-law total `tcl_s{n}`, or an observable's
@@ -670,39 +749,66 @@ def test_pysb_events_disable_conservation_laws(caplog):
         )
 
 
-@pytest.mark.parametrize("first", ["stau", "drootdp", "dtaudp", "drootdtcl"])
+def _conservation_law_root_model():
+    """PySB model with a conservation law and nested expressions.
+
+    The conserved total of `R` enters the root function and the observable
+    via the expression `Rp`, which depends on the eliminated state.
+    """
+    from amici.importers.pysb import ode_model_from_pysb_importer
+
+    model = pysb.Model("cl_root", _export=False)
+    r = pysb.Monomer("R", ["s"], {"s": ["u", "p"]}, _export=False)
+    c = pysb.Monomer("C", _export=False)
+    r_0 = pysb.Parameter("R_0", 2.0, _export=False)
+    k1 = pysb.Parameter("k1", 1.0, _export=False)
+    rp = pysb.Observable("Rp", r(s="p"), _export=False)
+    # root function depending on `w`
+    rate = pysb.Expression(
+        "rate", sp.Piecewise((1, rp > 1.5), (0, True)), _export=False
+    )
+    # observable depending on `Rp`
+    rp2 = pysb.Expression("Rp2", 2 * rp, _export=False)
+    for component in (r, c, r_0, k1, rp, rate, rp2):
+        model.add_component(component)
+    model.add_initial(pysb.Initial(r(s="u"), r_0, _export=False))
+    for rule in (
+        pysb.Rule("conv", r(s="u") >> r(s="p"), k1, _export=False),
+        pysb.Rule("prod", None >> c(), rate, _export=False),
+    ):
+        model.add_component(rule)
+    de_model = ode_model_from_pysb_importer(
+        model,
+        observation_model=[MeasurementChannel("Rp2")],
+        compute_conservation_laws=True,
+    )
+    assert de_model.num_cons_law() == 1
+    return de_model
+
+
+def _assert_eqs_equal(actual, expected, name):
+    """Compare a matrix or a list of per-event matrices."""
+    if isinstance(actual, sp.MatrixBase):
+        actual, expected = [actual], [expected]
+    for a, b in zip(actual, expected, strict=True):
+        assert (a - b).is_zero_matrix, name
+
+
+@pytest.mark.parametrize(
+    "first", ["stau", "stau_explicit", "drootdp", "dtaudp", "drootdtcl"]
+)
 def test_conservation_law_derivatives_independent_of_order(first):
     """Derivatives involving conservation laws don't depend on the order in
     which they are computed."""
-    from amici.importers.pysb import ode_model_from_pysb_importer
-
-    def build():
-        model = pysb.Model("lock_order", _export=False)
-        r = pysb.Monomer("R", ["s"], {"s": ["u", "p"]}, _export=False)
-        c = pysb.Monomer("C", _export=False)
-        r_0 = pysb.Parameter("R_0", 2.0, _export=False)
-        k1 = pysb.Parameter("k1", 1.0, _export=False)
-        rp = pysb.Observable("Rp", r(s="p"), _export=False)
-        # root function depending on `w`
-        rate = pysb.Expression(
-            "rate", sp.Piecewise((1, rp > 1.5), (0, True)), _export=False
-        )
-        for component in (r, c, r_0, k1, rp, rate):
-            model.add_component(component)
-        model.add_initial(pysb.Initial(r(s="u"), r_0, _export=False))
-        for rule in (
-            pysb.Rule("conv", r(s="u") >> r(s="p"), k1, _export=False),
-            pysb.Rule("prod", None >> c(), rate, _export=False),
-        ):
-            model.add_component(rule)
-        de_model = ode_model_from_pysb_importer(
-            model, compute_conservation_laws=True
-        )
-        assert de_model.num_cons_law() == 1
-        return de_model
-
-    names = ("dwdp", "drootdp", "sroot", "stau", "dtaudp", "drootdtcl")
-    ref = build()
+    names = (
+        "dwdp",
+        "drootdp",
+        "stau",
+        "stau_explicit",
+        "dtaudp",
+        "drootdtcl",
+    )
+    ref = _conservation_law_root_model()
     expected = {name: ref.eq(name) for name in names}
 
     # The conserved total of `R` enters the root functions via `Rp`, so
@@ -717,17 +823,117 @@ def test_conservation_law_derivatives_independent_of_order(first):
     assert expected["drootdp"] == sp.Matrix(
         [[-stcl_r0, -stcl_k1], [stcl_r0, stcl_k1]]
     )
-    for stau in expected["stau"]:
-        assert set(stcl.values()) <= stau.free_symbols
+    for stau_explicit in expected["stau_explicit"]:
+        assert set(stcl.values()) <= stau_explicit.free_symbols
 
-    de_model = build()
+    de_model = _conservation_law_root_model()
     de_model.eq(first)
     for name in names:
-        actual = de_model.eq(name)
-        if isinstance(actual, sp.MatrixBase):
-            actual, ref_val = [actual], [expected[name]]
-        else:
-            # per-event lists for `stau` and `dtaudp`
-            ref_val = expected[name]
-        for a, b in zip(actual, ref_val, strict=True):
-            assert (a - b).is_zero_matrix, name
+        _assert_eqs_equal(de_model.eq(name), expected[name], name)
+
+
+@pytest.mark.parametrize("seed", [None, 0, 1])
+def test_derivatives_independent_of_order_permuted(seed):
+    """Derivatives don't depend on the order in which they are computed.
+
+    Compares the derivatives computed in the order below with
+    those computed in reversed (``seed=None``) or shuffled order.
+    """
+    import random
+
+    names = [
+        "dwdw",
+        "dwdp",
+        "dwdx",
+        "dwdtcl",
+        # (`dxdotdw`, `dxdotdx_explicit`, and `dxdotdp_explicit` are
+        #  precomputed by the PySB importer, so their order can't be varied)
+        "dydw",
+        "dydx",
+        "dydp",
+        "drootdw",
+        "drootdtcl",
+        "drootdx",
+        "drootdp",
+        "stau",
+        "stau_explicit",
+        "dtaudx",
+        "dtaudp",
+        "deltasx",
+    ]
+    ref = _conservation_law_root_model()
+    expected = {name: ref.eq(name) for name in names}
+    # `y = 2 * Rp`; the derivative w.r.t. the eliminated state (`w[0]`)
+    #  enters only via `dwdw`
+    assert expected["dydw"][0, 0] == 2
+
+    order = names[::-1]
+    if seed is not None:
+        random.Random(seed).shuffle(order)
+    de_model = _conservation_law_root_model()
+    for name in order:
+        de_model.eq(name)
+    for name in names:
+        _assert_eqs_equal(de_model.eq(name), expected[name], name)
+
+
+def test_total_derivatives():
+    """Total derivatives match the derivatives of the fully substituted
+    formulas."""
+    de_model = _conservation_law_root_model()
+    w, p, x = de_model.sym("w"), de_model.sym("p"), de_model.sym("x")
+    # `tcl` as a function of `p` with derivative `dtcldp`
+    tcl = de_model.sym("tcl")
+    tcl_of_p = tcl + de_model.sym("dtcldp") * p
+
+    def substitute(expr):
+        for _ in range(len(w)):
+            expr = expr.subs(dict(zip(w, de_model.eq("w"), strict=True)))
+        return expr.subs(dict(zip(tcl, tcl_of_p, strict=True)))
+
+    for eq in ("y", "root"):
+        formula = de_model.eq(eq).applyfunc(substitute)
+        for var, sym_var in (("x", x), ("p", p)):
+            actual = de_model.eq(f"d{eq}d{var}")
+            if eq == "y" and var == "x":
+                # stored transposed
+                actual = actual.T
+            expected = formula.jacobian(sym_var)
+            assert not expected.is_zero_matrix
+            assert sp.simplify(
+                actual.applyfunc(substitute) - expected
+            ).is_zero_matrix, f"d{eq}d{var}"
+
+
+def test_chain_variables():
+    """The chain variables of the total derivatives, see
+    `DEModel._derivative`."""
+    de_model = _conservation_law_root_model()
+    expected = {
+        # total in `tcl`; the dependencies on `w` are added at runtime
+        ("w", "p"): ["tcl"],
+        # `dwdx` is computed separately (`dtcldx = 0`)
+        ("w", "x"): ["tcl"],
+        # partial w.r.t. chain variables
+        ("w", "w"): [],
+        ("w", "tcl"): [],
+        ("root", "w"): [],
+        ("root", "tcl"): [],
+        ("y", "w"): [],
+        # total
+        ("y", "p"): ["w"],
+        ("y", "x"): ["w"],
+        ("root", "p"): ["w", "tcl"],
+        ("root", "x"): ["w", "tcl"],
+        # the dependencies via `w` are added at runtime
+        ("xdot", "p"): [],
+        ("xdot", "x"): [],
+        # `w` is substituted in per-event equations
+        ("deltax", "p"): [],
+        ("z", "p"): [],
+        ("rz", "p"): [],
+    }
+    actual = {
+        (eq, var): de_model._chain_variables(eq, var) for eq, var in expected
+    }
+    assert actual == expected

@@ -350,9 +350,6 @@ class DEExporter:
             if is_used is not None and not is_used(mangled):
                 continue
             lines.append(f"    const realtype {mangled} = {name}[{index}];")
-            if name == "stau":
-                # all entries share the same symbol; only declare it once
-                break
 
         return lines
 
@@ -719,6 +716,37 @@ class DEExporter:
                 if not smart_is_zero_matrix(equations[ie])
             }
             lines.extend(get_switch_statement("ie", cases, 1))
+
+        elif function in ("stau", "deltasx"):
+            # Per event, `equations` holds the terms that are the same for
+            #  all parameters. The explicit parameter dependence is added for
+            #  those parameters that have one.
+            explicit_equations = self.model.eq(
+                "stau_explicit" if function == "stau" else "ddeltaxdp"
+            )
+            outer_cases = {}
+            for ie, (shared, explicit) in enumerate(
+                zip(equations, explicit_equations, strict=True)
+            ):
+                inner_lines = self._code_printer._get_sym_lines_array(
+                    shared, function, 0
+                )
+                explicit_by_par: dict[int, dict[int, sp.Expr]] = {}
+                for (index, ipar), formula in explicit.todok().items():
+                    explicit_by_par.setdefault(ipar, {})[index] = formula
+                inner_cases = {
+                    ipar: self._code_printer._get_sym_lines_array(
+                        sp.Matrix([formulas[i] for i in sorted(formulas)]),
+                        function,
+                        0,
+                        indices=sorted(formulas),
+                        accumulate=True,
+                    )
+                    for ipar, formulas in sorted(explicit_by_par.items())
+                }
+                inner_lines.extend(get_switch_statement("ip", inner_cases, 0))
+                outer_cases[ie] = inner_lines
+            lines.extend(get_switch_statement("ie", outer_cases, 1))
 
         elif function in event_sensi_functions:
             outer_cases = {}
@@ -1103,6 +1131,7 @@ class DEExporter:
             "AMICI_VERSION_STRING": __version__,
             "AMICI_COMMIT_STRING": __commit__,
             "W_RECURSION_DEPTH": self.model._w_recursion_depth,
+            "W_RECURSION_DEPTH_DYNAMIC": self.model.w_recursion_depth_dynamic,
             "EVENT_LIST_INITIALIZER": event_initializer_list(),
             "Z2EVENT": ", ".join(map(str, self.model._z2event)),
             "ID": ", ".join(
