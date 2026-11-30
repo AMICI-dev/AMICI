@@ -1594,7 +1594,7 @@ int IDASolveB(void* ida_mem, sunrealtype tBout, int itaskB)
   IDAckpntMem ck_mem;
   IDABMem IDAB_mem, tmp_IDAB_mem;
   int flag = 0, sign;
-  sunrealtype tfuzz, tBret, tBn;
+  sunrealtype tfuzz, tBret, tBn, tstopB;
   sunbooleantype gotCkpnt, reachedTBout, isActive;
 
   /* Is the mem OK? */
@@ -1794,7 +1794,18 @@ int IDASolveB(void* ida_mem, sunrealtype tBout, int itaskB)
         IDAADJ_mem->ia_bckpbCrt = tmp_IDAB_mem;
 
         /* Integrate current backward problem */
-        IDASetStopTime(tmp_IDAB_mem->IDA_mem, ck_mem->ck_t0);
+        /* AMICI: Stop at tBout if it lies within the current check point,
+         * instead of only at the start of the check point. Otherwise, the
+         * backward problem may be integrated past tBout and interpolated
+         * back. AMICI stops the backward integration at discontinuities of
+         * the forward solution, where the interpolation data change (see
+         * IDASolver::store_pre_discontinuity_point). Steps past tBout
+         * would evaluate the backward problem with the forward solution on
+         * the other side of the discontinuity, and the error test may
+         * prevent any step from reaching tBout.
+         * AMICI reinitializes the backward problems at each tBout anyway. */
+        tstopB = (sign * (tBout - ck_mem->ck_t0) > ZERO) ? tBout : ck_mem->ck_t0;
+        IDASetStopTime(tmp_IDAB_mem->IDA_mem, tstopB);
         flag = IDASolve(tmp_IDAB_mem->IDA_mem, tBout, &tBret,
                         tmp_IDAB_mem->ida_yy, tmp_IDAB_mem->ida_yp, itaskB);
 
@@ -3618,6 +3629,7 @@ static int IDAAfindIndex(IDAMem ida_mem, sunrealtype t, long int* index,
   IDAdtpntMem* dt_mem;
   int sign;
   sunbooleantype to_left, to_right;
+  IDABMem bckpb;
 
   IDA_mem    = (IDAMem)ida_mem;
   IDAADJ_mem = IDA_mem->ida_adj_mem;
@@ -3687,6 +3699,38 @@ static int IDAAfindIndex(IDAMem ida_mem, sunrealtype t, long int* index,
 
     *index = IDAADJ_mem->ia_ilast;
   }
+
+  /* AMICI: The forward solution may be discontinuous at a time with several
+   * data points, before and after the discontinuity (see
+   * IDASolver::store_pre_discontinuity_point). At such a time, use the data
+   * after the discontinuity if it is the stop time of the current backward
+   * problem, i.e., the lower end of the interval it is integrated over (the
+   * limit from above), and the data before the discontinuity otherwise, e.g.,
+   * at the start of the integration below the discontinuity (the limit from
+   * below). Interpolation never uses the interval between such points. */
+  if (*index > 0)
+  {
+    bckpb = IDAADJ_mem->ia_bckpbCrt;
+    if (bckpb != NULL && bckpb->IDA_mem->ida_tstopset &&
+        t == bckpb->IDA_mem->ida_tstop)
+    {
+      while (*index < IDAADJ_mem->ia_np - 1 && dt_mem[*index]->t == t)
+      {
+        (*index)++;
+        *newpoint = SUNTRUE;
+      }
+    }
+    else
+    {
+      while (*index > 1 && dt_mem[*index - 1]->t == t)
+      {
+        (*index)--;
+        *newpoint = SUNTRUE;
+      }
+    }
+    IDAADJ_mem->ia_ilast = *index;
+  }
+
   return (IDA_SUCCESS);
 }
 
