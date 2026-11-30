@@ -154,6 +154,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         variable: str,
         indent_level: int,
         indices: Sequence[int] | None = None,
+        accumulate: bool = False,
     ) -> list[str]:
         """
         Generate C++ code for assigning symbolic terms in symbols to C++ array
@@ -168,12 +169,16 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         :param indices:
             List of custom indices corresponding to entries in `equations`.
             If `None`, the indices will be 0..(N-1).
+        :param accumulate:
+            Whether to add the terms to the entries of `variable` instead of
+            assigning them.
 
         :return:
             C++ code as list of lines
         """
         if indices is None:
             indices = range(len(equations))
+        operator = "+=" if accumulate else "="
 
         if self.extract_cse:
             # placeholder names only, never seen by users -- must still be
@@ -193,6 +198,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                 variable=variable,
                 indent_level=indent_level,
                 indices=indices,
+                accumulate=accumulate,
             )
             # make compound statement so that extracted subexpressions are
             #  scoped locally and can be used in switch-cases
@@ -204,7 +210,8 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
             ]
 
         return [
-            " " * indent_level + f"{variable}[{index}] = {self.doprint(math)};"
+            " " * indent_level
+            + f"{variable}[{index}] {operator} {self.doprint(math)};"
             for index, math in zip(indices, equations, strict=True)
             if math not in [0, 0.0]
         ]
@@ -253,6 +260,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         variable: str,
         indent_level: int,
         indices: Sequence[int] | None = None,
+        accumulate: bool = False,
     ) -> list[str]:
         """
         Generate C++ code assigning each entry's expression through the
@@ -274,10 +282,15 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         :param indices:
             Optional custom indices corresponding to entries in `symbols`.
 
+        :param accumulate:
+            Whether to add the expressions to the entries of `variable`
+            instead of assigning them.
+
         :return:
             C++ code as list of lines
         """
         assert len(symbols) == len(equations)
+        operator = "+=" if accumulate else "="
         if indices is None:
             indices = range(len(symbols))
         else:
@@ -332,7 +345,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                     math_str = self.doprint(math).replace("\n", "\n" + indent)
                     idx = symbol_to_idx[symbol]
                     return (
-                        f"{indent}{self.doprint(symbol)} = {math_str};"
+                        f"{indent}{self.doprint(symbol)} {operator} {math_str};"
                         f"  // {variable}[{idx}]"
                     )
 
@@ -349,7 +362,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                 continue
             math_str = self.doprint(math).replace("\n", "\n" + indent)
             lines.append(
-                f"{indent}{self.doprint(sym)} = {math_str};"
+                f"{indent}{self.doprint(sym)} {operator} {math_str};"
                 f"  // {variable}[{index}]"
             )
         return lines
