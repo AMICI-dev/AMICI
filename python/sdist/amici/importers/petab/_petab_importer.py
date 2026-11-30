@@ -1338,9 +1338,11 @@ def flatten_timepoint_specific_output_overrides(
         get_observable_replacement_id,
     )
 
+    old_observable_ids = {o.id for o in petab_problem.observables}
+
     # Update observables
     def create_new_observable(old_id, new_id) -> Observable:
-        if old_id not in petab_problem.observable_df.index:
+        if old_id not in old_observable_ids:
             raise ValueError(
                 f"Observable {old_id} not found in observable table."
             )
@@ -1399,15 +1401,21 @@ def flatten_timepoint_specific_output_overrides(
         petab_problem.measurement_df, _POSSIBLE_GROUPVARS_FLATTENED_PROBLEM
     )
     for measurement_table in petab_problem.measurement_tables:
-        for measurement in measurement_table.measurements:
-            # TODO: inefficient, but ok for a start
-            group_vals = (
-                v2.MeasurementTable([measurement])
-                .to_df()
-                .iloc[0][groupvars]
-                .tolist()
+        # one data frame per table, not per measurement; its rows are the
+        #  measurements in table order
+        group_rows = (
+            measurement_table.to_df()[groupvars].itertuples(
+                index=False, name=None
             )
-            new_obs_id = get_observable_replacement_id(groupvars, group_vals)
+            if measurement_table.measurements
+            else ()
+        )
+        for measurement, group_vals in zip(
+            measurement_table.measurements, group_rows, strict=True
+        ):
+            new_obs_id = get_observable_replacement_id(
+                groupvars, list(group_vals)
+            )
             measurement.observable_id = new_obs_id
 
 
