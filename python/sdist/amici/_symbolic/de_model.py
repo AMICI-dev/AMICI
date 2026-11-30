@@ -1150,6 +1150,64 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
+    #: Names of the equations that determine the model state.
+    _STATE_EQUATION_NAMES = (
+        "xdot",
+        "x0",
+        "root",
+        "deltax",
+        "total_cl",
+        "x_rdata",
+    )
+
+    def _free_symbols_via_expressions(
+        self, names: Sequence[str]
+    ) -> set[sp.Symbol]:
+        """
+        Return the symbols that the given model entities depend on, directly
+        or via expressions.
+
+        :param names:
+            Names of the model entities.
+        :return:
+            The free symbols of the equations of the given entities, and
+            those of all expressions they depend on.
+        """
+
+        def equations(name: str) -> list[sp.Matrix]:
+            # equations defined per event are lists of matrices
+            eqs = self._eq_raw(name)
+            return eqs if isinstance(eqs, list) else [eqs]
+
+        return free_symbols_recursive(
+            chain.from_iterable(map(equations, names)),
+            dict(zip(self.sym("w"), self._eq_raw("w"), strict=True)),
+        )
+
+    def output_parameter_indices(self) -> list[int]:
+        """
+        Return the indices of the free parameters that the model state does
+        not depend on.
+
+        These parameters occur neither in the differential or algebraic
+        equations, the initial conditions, the event triggers, the event
+        assignments, nor the conservation laws, be it directly or via
+        expressions. The state sensitivities with respect to these
+        parameters are zero, unless non-zero initial state sensitivities are
+        provided by the user.
+
+        :return:
+            Indices of the parameters in the list of free parameters.
+        """
+        state_dependencies = self._free_symbols_via_expressions(
+            self._STATE_EQUATION_NAMES
+        )
+        return [
+            ip
+            for ip, parameter in enumerate(self.sym("p"))
+            if parameter not in state_dependencies
+        ]
+
     def output_parameter_observables(self) -> dict[int, tuple[int, ...]]:
         """
         Return the free parameters that the model state does not depend on,
@@ -1169,41 +1227,22 @@ class DEModel:
             Indices of the output parameters, mapped to the indices of the
             observables whose value or noise model depends on them.
         """
-        expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
-
-        def equations(name: str) -> list[sp.Matrix]:
-            # equations defined per event are lists of matrices
-            eqs = self._eq_raw(name)
-            return eqs if isinstance(eqs, list) else [eqs]
-
         # symbols the model state or the event observables depend on
-        excluded = free_symbols_recursive(
-            chain.from_iterable(
-                map(
-                    equations,
-                    (
-                        "xdot",
-                        "x0",
-                        "root",
-                        "deltax",
-                        "total_cl",
-                        "x_rdata",
-                        "z",
-                        "rz",
-                        "sigmaz",
-                    ),
-                )
-            ),
-            expressions,
+        excluded = self._free_symbols_via_expressions(
+            (*self._STATE_EQUATION_NAMES, "z", "rz", "sigmaz")
         )
         output_parameters = {
             parameter: ip
             for ip, parameter in enumerate(self.sym("p"))
             if parameter not in excluded
         }
-        # noise models may depend on observables
-        definitions = expressions | dict(
-            zip(self.sym("y"), self._eq_raw("y"), strict=True)
+        # expressions and observables, which noise models may depend on
+        definitions = dict(
+            zip(
+                (*self.sym("w"), *self.sym("y")),
+                (*self._eq_raw("w"), *self._eq_raw("y")),
+                strict=True,
+            )
         )
         observables: dict[int, list[int]] = {
             ip: [] for ip in output_parameters.values()
