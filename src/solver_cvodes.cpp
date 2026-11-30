@@ -616,7 +616,11 @@ int CVodeSolver::reInit_post_process(
          to the end of the internal step (cv_tn), not to the root time *t
          on a root return. */
         dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]->t = cv_mem->cv_tn;
-        ca_mem->ca_IMstore(cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]);
+        if (ca_mem->ca_IMstore(
+                cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]
+            )
+            != CV_SUCCESS)
+            throw CvodeException(CV_MEM_FAIL, "reInitPostProcess");
 
         /* Set t1 field of the current check point structure
          for the case in which there will be no future
@@ -714,6 +718,9 @@ void CVodeSolver::store_post_discontinuity_point() const {
     // (`reInit_post_process`) follows it instead of overwriting it.
     ++cv_mem->cv_nst;
     auto const dt_pnt = ca_mem->dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps];
+    // The data of a data point are allocated when it is first stored
+    if (cvAllocAdjDataPnt(cv_mem, dt_pnt) != CV_SUCCESS)
+        throw CvodeException(CV_MEM_FAIL, "store_post_discontinuity_point");
     dt_pnt->t = cv_mem->cv_tn;
     // After `reinit`, the first column of the Nordsieck array, `cv_zn[0]`,
     // holds the new state.
