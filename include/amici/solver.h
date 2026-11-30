@@ -1404,8 +1404,6 @@ class Solver {
 
     /**
      * @brief Initialize non-linear solver for sensitivities
-     *
-     * @param model Model instance
      */
     void initialize_non_linear_solver_sens() const;
 
