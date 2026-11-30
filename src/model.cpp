@@ -1881,6 +1881,8 @@ void Model::add_state_sensitivity_event_update(
     std::vector<realtype> const& stau, std::vector<realtype> const& h_assign
 ) {
     fspl(t);
+    // evaluated for other Heaviside variables, not cached (see `fw`)
+    derived_state_.w_inputs_.valid = false;
     fw(derived_state_.w_.data(), t, x_eval.data(),
        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
        h_assign.data(), state_.total_cl.data(), derived_state_.spl_.data(),
@@ -3471,7 +3473,33 @@ void Model::fsspl(realtype const t) {
     }
 }
 
+namespace {
+/** Whether `a` and the first `a.size()` elements of `b` are bitwise equal */
+bool bitwise_equal(std::vector<realtype> const& a, realtype const* b) {
+    return a.empty()
+           || std::memcmp(a.data(), b, a.size() * sizeof(realtype)) == 0;
+}
+} // namespace
+
 void Model::fw(realtype const t, realtype const* x, bool include_static) {
+    // w (and the spline values) only depend on t, x, and the constants. Skip
+    //  re-evaluating the dynamic expressions for the same inputs, e.g., in
+    //  the nonlinear-solver iterations of the backward problem and for its
+    //  quadratures, where the forward state is the same.
+    auto& inputs = derived_state_.w_inputs_;
+    if (include_static) {
+        // e.g., the forward right-hand side; not worth the comparison
+        inputs.valid = false;
+    } else if (
+        inputs.valid && inputs.t == t && bitwise_equal(inputs.x, x)
+        && bitwise_equal(inputs.p, state_.unscaled_parameters.data())
+        && bitwise_equal(inputs.k, state_.fixed_parameters.data())
+        && bitwise_equal(inputs.h, state_.h.data())
+        && bitwise_equal(inputs.tcl, state_.total_cl.data())
+    ) {
+        return;
+    }
+
     if (include_static) {
         std::ranges::fill(derived_state_.w_, 0.0);
     }
@@ -3482,6 +3510,16 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
 
     if (always_check_finite_) {
         check_finite(derived_state_.w_, ModelQuantity::w, t);
+    }
+
+    if (!include_static) {
+        inputs.valid = true;
+        inputs.t = t;
+        inputs.x.assign(x, x + nx_solver);
+        inputs.p = state_.unscaled_parameters;
+        inputs.k = state_.fixed_parameters;
+        inputs.h = state_.h;
+        inputs.tcl = state_.total_cl;
     }
 }
 
