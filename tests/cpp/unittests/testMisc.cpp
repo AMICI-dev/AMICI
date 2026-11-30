@@ -176,6 +176,26 @@ TEST_F(ModelTest, ReinitializeFixedParameterInitialStates) {
     AmiVectorArray sx(model.np(), nx, sunctx);
 }
 
+TEST_F(ModelTest, CheckFiniteSparseMatrix) {
+    // a Jacobian with one entry, and storage for another one
+    sundials::Context sunctx;
+    SUNMatrixWrapper J(nx, nx, 2, CSC_MAT, sunctx);
+    J.set_indexptr(0, 0);
+    J.set_indexptr(1, 1);
+    J.set_indexval(0, 0);
+    J.set_data(0, 1.0);
+    J.set_data(1, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0), AMICI_SUCCESS
+    );
+
+    J.set_data(0, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0),
+        AMICI_RECOVERABLE_ERROR
+    );
+}
+
 TEST(SymbolicFunctionsTest, Sign) {
     ASSERT_EQ(-1, sign(-2));
     ASSERT_EQ(0, sign(0));
@@ -835,6 +855,44 @@ TEST_F(SunMatrixWrapperTest, SetIndexvalsLength) {
         T.set_indexvals(gsl::make_span(indexvals_padded).first(1)),
         std::invalid_argument
     );
+}
+
+TEST_F(SunMatrixWrapperTest, SparseAddKeepsCapacity) {
+    // Summands whose patterns partially overlap, also in the last row and
+    //  in the last column.
+    sunindextype const n = 4;
+    std::vector<double> a(n * n, 0.0);
+    std::vector<double> e(n * n, 0.0);
+    a[0 + 0 * n] = 1.0;
+    a[0 + 3 * n] = 2.0;
+    a[1 + 3 * n] = 3.0;
+    a[3 + 0 * n] = 4.0;
+    a[3 + 1 * n] = 5.0;
+    e[1 + 3 * n] = 6.0;
+    e[2 + 3 * n] = 7.0;
+    e[3 + 1 * n] = 8.0;
+    e[3 + 2 * n] = 9.0;
+    std::vector<double> sum(n * n);
+    for (sunindextype i = 0; i < n * n; ++i)
+        sum[i] = a[i] + 2.0 * e[i];
+
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto As = to_sparse(a, n, n, sparsetype, sunctx);
+        auto Es = to_sparse(e, n, n, sparsetype, sunctx);
+        // output without capacity, like the Jacobian of the linear solver
+        SUNMatrixWrapper C(n, n, 0, sparsetype, sunctx);
+        for (int call = 0; call < 3; ++call) {
+            C.sparse_add(As, 1.0, Es, 2.0);
+            checkEqualArray(
+                sum, to_dense(C), TEST_ATOL, TEST_RTOL, name + " add"
+            );
+            EXPECT_EQ(C.num_nonzeros(), 7);
+            // no storage beyond the entries of the sum, which would not be
+            //  initialized
+            EXPECT_EQ(C.capacity(), C.num_nonzeros());
+        }
+    }
 }
 
 TEST(UnravelIndex, UnravelIndex) {
