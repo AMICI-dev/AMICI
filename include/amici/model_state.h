@@ -125,6 +125,7 @@ struct ModelStateDerived {
         , dydp_(other.dydp_)
         , dydx_(other.dydx_)
         , w_(other.w_)
+        , w_inputs_(other.w_inputs_)
         , sx_(other.sx_)
         , sy_(other.sy_)
         , x_rdata_(other.x_rdata_)
@@ -394,6 +395,34 @@ struct ModelStateDerived {
 
     /** temporary storage of w data across functions (dimension: nw) */
     std::vector<realtype> w_;
+
+    /**
+     * @brief Inputs for which `w_` was last evaluated.
+     *
+     * `w` depends on the time, the state, and the constants of the model
+     * only. Solvers evaluate it repeatedly for the same inputs, e.g., in each
+     * nonlinear-solver iteration of the backward problem, where the forward
+     * state is the same, and for the quadratures. See `Model::fw`.
+     */
+    struct WInputs {
+        /** whether `w_` was evaluated for these inputs */
+        bool valid{false};
+        /** time */
+        realtype t{0.0};
+        /** state (dimension: `nx_solver`) */
+        std::vector<realtype> x;
+        /** unscaled parameters (dimension: `np`) */
+        std::vector<realtype> p;
+        /** fixed parameters (dimension: `nk`) */
+        std::vector<realtype> k;
+        /** Heaviside variables (dimension: `ne`) */
+        std::vector<realtype> h;
+        /** total quantities of conservation laws (dimension: `ncl`) */
+        std::vector<realtype> tcl;
+    };
+
+    /** inputs for which `w_` was last evaluated */
+    WInputs w_inputs_;
 
     /** temporary storage for flattened sx,
      * (dimension: `nx_solver` x `nplist`, row-major)
