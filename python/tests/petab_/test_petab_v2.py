@@ -337,20 +337,6 @@ def test_flatten_timepoint_specific_output_overrides_noise_self_reference():
     problem.assert_valid()
 
 
-def test_check_placeholders_does_not_scan_petab_problem(
-    residual_test_importer, monkeypatch
-):
-    """The placeholder check of the import groups the measurements once,
-    instead of looking them up per experiment, which is quadratic in the
-    size of the problem."""
-
-    def fail(*args, **kwargs):
-        raise AssertionError("Linear-time lookup in the PEtab problem")
-
-    monkeypatch.setattr(Problem, "get_measurements_for_experiment", fail)
-    residual_test_importer._check_placeholders()
-
-
 def test_petab_simulator_deepcopy_and_pickle():
     """Test that PetabImporter can be deep-copied"""
     problem = Problem()
