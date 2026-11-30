@@ -177,6 +177,26 @@ TEST_F(ModelTest, ReinitializeFixedParameterInitialStates) {
     AmiVectorArray sx(model.np(), nx, sunctx);
 }
 
+TEST_F(ModelTest, CheckFiniteSparseMatrix) {
+    // a Jacobian with one entry, and storage for another one
+    sundials::Context sunctx;
+    SUNMatrixWrapper J(nx, nx, 2, CSC_MAT, sunctx);
+    J.set_indexptr(0, 0);
+    J.set_indexptr(1, 1);
+    J.set_indexval(0, 0);
+    J.set_data(0, 1.0);
+    J.set_data(1, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0), AMICI_SUCCESS
+    );
+
+    J.set_data(0, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0),
+        AMICI_RECOVERABLE_ERROR
+    );
+}
+
 TEST(SymbolicFunctionsTest, Sign) {
     ASSERT_EQ(-1, sign(-2));
     ASSERT_EQ(0, sign(0));
@@ -785,6 +805,96 @@ TEST_F(SunMatrixWrapperTest, TestPrint) {
     EXPECT_EQ(
         ss.str(), "[[0, 3, 1, 0], [3, 0, 0, 2], [0, 7, 0, 0], [1, 0, 0, 9]]"
     );
+}
+
+TEST_F(SunMatrixWrapperTest, SetIndexvalsAfterGrowth) {
+    // The sequence of `Model::fdJydy`: the static sparsity pattern is set in
+    //  every pass, and adding a matrix with other nonzero entries extends it.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 1> const indexvals{1};
+    SUNMatrixWrapper S(1, 2, 1, CSR_MAT, sunctx);
+
+    SUNMatrixWrapper D(1, 2, sunctx);
+    D.set_data(0, 0, 2.0);
+    auto D_sparse = SUNMatrixWrapper(D, 0.0, CSR_MAT);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        S.zero();
+        S.set_indexptrs(gsl::make_span(indexptrs));
+        S.set_indexvals(gsl::make_span(indexvals));
+        ASSERT_EQ(S.num_nonzeros(), 1);
+        EXPECT_EQ(S.get_indexval(0), 1);
+        S.set_data(0, 1.0);
+
+        ASSERT_EQ(SUNMatScaleAdd(1.0, S, D_sparse), SUN_SUCCESS);
+        S.refresh();
+        // there is storage for more entries than the static pattern has
+        ASSERT_GT(S.capacity(), gsl::narrow<sunindextype>(indexvals.size()));
+        ASSERT_EQ(S.num_nonzeros(), 2);
+        EXPECT_EQ(S.get_indexval(0), 0);
+        EXPECT_EQ(S.get_indexval(1), 1);
+        EXPECT_EQ(S.get_data(0), 2.0);
+        EXPECT_EQ(S.get_data(1), 1.0);
+    }
+}
+
+TEST_F(SunMatrixWrapperTest, SetIndexvalsLength) {
+    // Only the index values of the nonzero entries are set, the others are
+    //  ignored, e.g., the padding of index values that are stored in a
+    //  common array for several matrices.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 3> const indexvals_padded{2, 0, 0};
+    SUNMatrixWrapper S(1, 3, 1, CSR_MAT, sunctx);
+    S.set_indexptrs(gsl::make_span(indexptrs));
+    S.set_indexvals(gsl::make_span(indexvals_padded));
+    EXPECT_EQ(S.get_indexval(0), 2);
+
+    // an index value is required for every nonzero entry
+    std::array<sunindextype, 2> const indexptrs_two{0, 2};
+    SUNMatrixWrapper T(1, 3, 2, CSR_MAT, sunctx);
+    T.set_indexptrs(gsl::make_span(indexptrs_two));
+    EXPECT_THROW(
+        T.set_indexvals(gsl::make_span(indexvals_padded).first(1)),
+        std::invalid_argument
+    );
+}
+
+TEST_F(SunMatrixWrapperTest, SparseAddKeepsCapacity) {
+    // Summands whose patterns partially overlap, also in the last row and
+    //  in the last column.
+    sunindextype const n = 4;
+    std::vector<double> a(n * n, 0.0);
+    std::vector<double> e(n * n, 0.0);
+    a[0 + 0 * n] = 1.0;
+    a[0 + 3 * n] = 2.0;
+    a[1 + 3 * n] = 3.0;
+    a[3 + 0 * n] = 4.0;
+    a[3 + 1 * n] = 5.0;
+    e[1 + 3 * n] = 6.0;
+    e[2 + 3 * n] = 7.0;
+    e[3 + 1 * n] = 8.0;
+    e[3 + 2 * n] = 9.0;
+    std::vector<double> sum(n * n);
+    for (sunindextype i = 0; i < n * n; ++i)
+        sum[i] = a[i] + 2.0 * e[i];
+
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto As = to_sparse(a, n, n, sparsetype, sunctx);
+        auto Es = to_sparse(e, n, n, sparsetype, sunctx);
+        // output without capacity, like the Jacobian of the linear solver
+        SUNMatrixWrapper C(n, n, 0, sparsetype, sunctx);
+        for (int call = 0; call < 3; ++call) {
+            C.sparse_add(As, 1.0, Es, 2.0);
+            checkEqualArray(
+                sum, to_dense(C), TEST_ATOL, TEST_RTOL, name + " add"
+            );
+            EXPECT_EQ(C.num_nonzeros(), 7);
+            // no storage beyond the entries of the sum, which would not be
+            //  initialized
+            EXPECT_EQ(C.capacity(), C.num_nonzeros());
+        }
+    }
 }
 
 TEST(UnravelIndex, UnravelIndex) {

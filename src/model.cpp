@@ -2247,6 +2247,11 @@ int Model::check_finite(
     // check flat array, to see if there are any issues
     // (faster, in particular for sparse arrays)
     auto m_flat = gsl::make_span(m);
+    if (SUNMatGetID(m) == SUNMATRIX_SPARSE) {
+        // A sparse matrix may have storage for more entries than it has.
+        //  That storage is not necessarily initialized.
+        m_flat = m_flat.first(SM_INDEXPTRS_S(m)[SM_NP_S(m)]);
+    }
     auto it = std::ranges::find_if(m_flat, [](realtype x) {
         return !std::isfinite(x);
     });
