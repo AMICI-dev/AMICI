@@ -1345,7 +1345,12 @@ class DEExporter:
         apply_template(
             TEMPLATE_DIR / "__init__.template.py",
             Path(self.model_path, self.model_name, "__init__.py"),
-            template_data,
+            template_data
+            | {
+                "OUTPUT_PARAMETER_OBSERVABLES": repr(
+                    self.model.output_parameter_observables()
+                ),
+            },
         )
 
     def set_paths(self, output_dir: str | Path | None = None) -> None:

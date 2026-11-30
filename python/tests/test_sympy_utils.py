@@ -11,6 +11,7 @@ from amici._symbolic.sympy_utils import (
     _parallel_applyfunc,
     _piecewise_to_minmax,
     _shutdown_pool,
+    free_symbols_recursive,
     smart_jacobian,
 )
 from amici.testing import skip_on_valgrind
@@ -198,3 +199,23 @@ def test_get_n_procs(monkeypatch):
         monkeypatch.setenv("AMICI_IMPORT_NPROCS", invalid)
         with pytest.raises(ValueError, match="AMICI_IMPORT_NPROCS"):
             _get_n_procs()
+
+
+def test_free_symbols_recursive():
+    """Defined symbols are resolved recursively, and are part of the result
+    themselves."""
+    a, b, c, d, w1, w2, w3 = sp.symbols("a b c d w1 w2 w3")
+    definitions = {w1: a + w2, w2: b * c, w3: d}
+
+    assert free_symbols_recursive([sp.sin(w1), sp.Matrix([c, 2])], {}) == {
+        w1,
+        c,
+    }
+    assert free_symbols_recursive([sp.sin(w1)], definitions) == {
+        w1,
+        w2,
+        a,
+        b,
+        c,
+    }
+    assert free_symbols_recursive([], definitions) == set()

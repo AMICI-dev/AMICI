@@ -57,6 +57,7 @@ from .de_model_components import (
 )
 from .sympy_utils import (
     _parallel_applyfunc,
+    free_symbols_recursive,
     smart_is_zero_matrix,
     smart_jacobian,
     smart_multiply,
@@ -1148,6 +1149,73 @@ class DEModel:
         :py:meth:`amici._symbolic.de_model_components.Event.has_explicit_trigger_times`.
         """
         return self.static_symbols | self.constant_state_symbols
+
+    def output_parameter_observables(self) -> dict[int, tuple[int, ...]]:
+        """
+        Return the free parameters that the model state does not depend on,
+        with the observables that depend on them.
+
+        These *output parameters* only occur in the observation model, i.e.,
+        in the observables and their noise models. They occur neither in the
+        differential or algebraic equations, the initial conditions, the
+        event triggers, the event assignments, nor the conservation laws, be
+        it directly or via expressions. The simulation of an experiment only
+        depends on an output parameter if one of its observables is measured.
+
+        Parameters that event observables or their noise models depend on
+        are not included.
+
+        :return:
+            Indices of the output parameters, mapped to the indices of the
+            observables whose value or noise model depends on them.
+        """
+        expressions = dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
+
+        def equations(name: str) -> list[sp.Matrix]:
+            # equations defined per event are lists of matrices
+            eqs = self._eq_raw(name)
+            return eqs if isinstance(eqs, list) else [eqs]
+
+        # symbols the model state or the event observables depend on
+        excluded = free_symbols_recursive(
+            chain.from_iterable(
+                map(
+                    equations,
+                    (
+                        "xdot",
+                        "x0",
+                        "root",
+                        "deltax",
+                        "total_cl",
+                        "x_rdata",
+                        "z",
+                        "rz",
+                        "sigmaz",
+                    ),
+                )
+            ),
+            expressions,
+        )
+        output_parameters = {
+            parameter: ip
+            for ip, parameter in enumerate(self.sym("p"))
+            if parameter not in excluded
+        }
+        # noise models may depend on observables
+        definitions = expressions | dict(
+            zip(self.sym("y"), self._eq_raw("y"), strict=True)
+        )
+        observables: dict[int, list[int]] = {
+            ip: [] for ip in output_parameters.values()
+        }
+        for iy, y_and_sigmay in enumerate(
+            zip(self._eq_raw("y"), self._eq_raw("sigmay"), strict=True)
+        ):
+            for symbol in free_symbols_recursive(y_and_sigmay, definitions):
+                if (ip := output_parameters.get(symbol)) is not None:
+                    observables[ip].append(iy)
+
+        return {ip: tuple(iys) for ip, iys in observables.items()}
 
     @property
     def w_recursion_depth_dynamic(self) -> int:
