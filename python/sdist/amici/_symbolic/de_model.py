@@ -2340,9 +2340,12 @@ class DEModel:
                 if (syms := eq_sigma_yz.free_symbols & syms_unavailable)
             }
             if unavailable_in_sigma:
+                original_ids = self.reserved_symbol_original_ids
                 msg = "; ".join(
-                    f"the sigma of {yz} depends on "
-                    f"{', '.join(sorted(map(str, syms)))}"
+                    f"the sigma of {original_ids.get(str(yz), yz)} depends on "
+                    + ", ".join(
+                        sorted(original_ids.get(str(s), str(s)) for s in syms)
+                    )
                     for yz, syms in unavailable_in_sigma.items()
                 )
                 if name == "sigmay":
