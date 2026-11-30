@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <ostream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include <cassert>
@@ -304,14 +306,24 @@ class SUNMatrixWrapper {
     /**
      * @brief Set the index values of a sparse matrix
      *
+     * Sets the index values of the num_nonzeros() entries that the index
+     * pointers account for, so set_indexptrs() must be called first. Any
+     * further entries of `vals`, e.g., padding, are ignored.
+     *
      * @param vals rows (CSC) or columns (CSR) for data entries
      */
     void set_indexvals(gsl::span<sunindextype const> const vals) {
         assert(matrix_);
         assert(matrix_id() == SUNMATRIX_SPARSE);
-        assert(gsl::narrow<sunindextype>(vals.size()) == capacity());
         assert(indexvals_ == SM_INDEXVALS_S(matrix_));
-        std::copy_n(vals.begin(), capacity(), indexvals_);
+        assert(num_nonzeros() <= capacity());
+        if (gsl::narrow<sunindextype>(vals.size()) < num_nonzeros())
+            throw std::invalid_argument(
+                "Expected an index value for each of the "
+                + std::to_string(num_nonzeros()) + " nonzero entries, got "
+                + std::to_string(vals.size()) + "."
+            );
+        std::copy_n(vals.begin(), num_nonzeros(), indexvals_);
     }
 
     /**
