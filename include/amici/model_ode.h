@@ -483,6 +483,32 @@ class Model_ODE : public Model {
     void fdxdotdp_explicit(realtype t, const_N_Vector x_pos);
 
     /**
+     * @brief Partial derivative of dx/dt wrt the states, without the chain
+     * rule through w (stored in `dxdotdx_explicit`)
+     *
+     * Requires `w` for the current state.
+     *
+     * @param t timepoint
+     * @param x_pos Vector with the (positified) states
+     */
+    void fdxdotdx_explicit(realtype t, const_N_Vector x_pos);
+
+    /**
+     * @brief Product of the Jacobian of the adjoint right-hand side and a
+     * vector, `JBv = -J^T * v`, without forming `J`.
+     *
+     * `J = dxdotdx_explicit + dxdotdw * dwdx` is applied as vector-matrix
+     * products (see Model::add_vector_dwdx_product). For augmented models
+     * (`nxtrue_solver < nx_solver`), `JB` is formed (see fJSparseB).
+     *
+     * @param t timepoint
+     * @param x Vector with the states
+     * @param v Vector to multiply
+     * @param JBv Output vector
+     */
+    void fJBv(realtype t, const_N_Vector x, const_N_Vector v, N_Vector JBv);
+
+    /**
      * @brief Explicit sensitivity of dx/dt wrt model parameters p
      *
      * @param t timepoint
