@@ -785,6 +785,58 @@ TEST_F(SunMatrixWrapperTest, TestPrint) {
     );
 }
 
+TEST_F(SunMatrixWrapperTest, SetIndexvalsAfterGrowth) {
+    // The sequence of `Model::fdJydy`: the static sparsity pattern is set in
+    //  every pass, and adding a matrix with other nonzero entries extends it.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 1> const indexvals{1};
+    SUNMatrixWrapper S(1, 2, 1, CSR_MAT, sunctx);
+
+    SUNMatrixWrapper D(1, 2, sunctx);
+    D.set_data(0, 0, 2.0);
+    auto D_sparse = SUNMatrixWrapper(D, 0.0, CSR_MAT);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        S.zero();
+        S.set_indexptrs(gsl::make_span(indexptrs));
+        S.set_indexvals(gsl::make_span(indexvals));
+        ASSERT_EQ(S.num_nonzeros(), 1);
+        EXPECT_EQ(S.get_indexval(0), 1);
+        S.set_data(0, 1.0);
+
+        ASSERT_EQ(SUNMatScaleAdd(1.0, S, D_sparse), SUN_SUCCESS);
+        S.refresh();
+        // there is storage for more entries than the static pattern has
+        ASSERT_GT(S.capacity(), gsl::narrow<sunindextype>(indexvals.size()));
+        ASSERT_EQ(S.num_nonzeros(), 2);
+        EXPECT_EQ(S.get_indexval(0), 0);
+        EXPECT_EQ(S.get_indexval(1), 1);
+        EXPECT_EQ(S.get_data(0), 2.0);
+        EXPECT_EQ(S.get_data(1), 1.0);
+    }
+}
+
+TEST_F(SunMatrixWrapperTest, SetIndexvalsLength) {
+    // Only the index values of the nonzero entries are set, the others are
+    //  ignored, e.g., the padding of index values that are stored in a
+    //  common array for several matrices.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 3> const indexvals_padded{2, 0, 0};
+    SUNMatrixWrapper S(1, 3, 1, CSR_MAT, sunctx);
+    S.set_indexptrs(gsl::make_span(indexptrs));
+    S.set_indexvals(gsl::make_span(indexvals_padded));
+    EXPECT_EQ(S.get_indexval(0), 2);
+
+    // an index value is required for every nonzero entry
+    std::array<sunindextype, 2> const indexptrs_two{0, 2};
+    SUNMatrixWrapper T(1, 3, 2, CSR_MAT, sunctx);
+    T.set_indexptrs(gsl::make_span(indexptrs_two));
+    EXPECT_THROW(
+        T.set_indexvals(gsl::make_span(indexvals_padded).first(1)),
+        std::invalid_argument
+    );
+}
+
 TEST(UnravelIndex, UnravelIndex) {
     EXPECT_EQ(unravel_index(0, 2), std::make_pair((size_t)0, (size_t)0));
     EXPECT_EQ(unravel_index(1, 2), std::make_pair((size_t)0, (size_t)1));
