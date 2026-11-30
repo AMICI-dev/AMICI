@@ -8,19 +8,22 @@
 #include <cstddef>
 #include <iterator>
 #include <list>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace amici {
 
 /**
- * @brief Index of the root function that defines the event time of a
+ * @brief Index of a root function that defines the event time of a
  * discontinuity.
  *
  * The last root that changed from negative to positive, or, if there is
- * none, the last root that crossed zero.
+ * none, the last root that crossed zero. If several roots crossed zero,
+ * their event times may differ (see `Discontinuity::tau_root_of`).
  *
  * @param roots_found Root crossing directions (1, -1, or 0)
  * @return Root index, or -1 if no root crossed zero
@@ -39,6 +42,12 @@ inline int event_time_root(std::vector<int> const& roots_found) {
     }
     return ie_tau;
 }
+
+/**
+ * @brief Vectors for some of the root functions, e.g., for those that crossed
+ * zero in a discontinuity, by root index.
+ */
+using RootVectors = std::map<int, std::vector<realtype>>;
 
 /**
  * @brief The Event class
@@ -164,6 +173,13 @@ struct PendingEvent {
      * Only meaningful if `state_at_trigger` is set.
      */
     std::size_t trigger_disc_idx{0};
+    /**
+     * Index of the root function that defines the time of this event (see
+     * `Discontinuity::tau_root_of`), or -1 for events at the initial time.
+     * Its event-time sensitivity is used for this event's sensitivity
+     * update.
+     */
+    int tau_root{-1};
 };
 
 /**
