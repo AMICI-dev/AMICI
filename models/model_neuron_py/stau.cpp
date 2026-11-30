@@ -14,14 +14,7 @@ void stau_model_neuron_py(realtype *stau, const realtype t, const realtype *x, c
 
     switch(ie) {
         case 0:
-            switch(ip) {
-                case 0:
-                case 1:
-                case 2:
-                case 3:
-                    stau[0] = sx0_/(I0_ - u_ + (1.0/25.0)*std::pow(v_, 2) + 5*v_ + 140);
-                    break;
-            }
+            stau[0] = sx0_/(I0_ - u_ + (1.0/25.0)*std::pow(v_, 2) + 5*v_ + 140);
             break;
     }
 }
