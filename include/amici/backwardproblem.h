@@ -137,11 +137,12 @@ class EventHandlingBwdSimulator {
     realtype t_{0};
 
     /**
-     * Adjoint of the event time sensitivity (see `handle_event_b`) of
-     * secondary discontinuities, to be applied at the discontinuity that
-     * triggered them.
+     * Adjoint of the event time sensitivities (see `handle_event_b`) of
+     * secondary discontinuities, to be applied at the primary discontinuity
+     * that triggered them, by the root function that defines the event time
+     * (dimension: nJ each).
      */
-    std::vector<realtype> stauB_secondary_;
+    RootVectors stauB_secondary_;
 
     /**
      * Adjoint contributions of the dependence on `x_eval` (see

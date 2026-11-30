@@ -648,9 +648,17 @@ void EventHandlingSimulator::handle_events(
     }
     std::ranges::fill(ws_->n_slope_flips, 0);
 
+    // Root function that defines the event time of the secondary
+    // discontinuities, i.e., the one of the event whose assignments were
+    // applied last. This is ambiguous if secondary discontinuities occur
+    // before any event is applied, e.g., due to Heaviside updates, or if a
+    // root function was moved to its threshold by an earlier event and only
+    // switches after a later one.
+    int cur_tau_root = -1;
+
     // start a new discontinuity record whenever a new event is triggered
     auto record_new_discontinuity
-        = [this, initial_event, edata](bool const seflag) {
+        = [this, initial_event, edata, &cur_tau_root](bool const seflag) {
               // store Heaviside information at event occurrence
               model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
 
@@ -659,11 +667,13 @@ void EventHandlingSimulator::handle_events(
               // function
               result.discs.emplace_back(ws_->sol.t, ws_->roots_found);
               ws_->rval_tmp = ws_->rootvals;
+              auto& disc = result.discs.back();
+              disc.initial_event = initial_event;
+              disc.secondary_event = seflag;
+              disc.tau_root = seflag ? cur_tau_root : -1;
               if (solver_->computing_asa()) {
-                  result.discs.back().x_at_trigger = ws_->sol.x;
-                  result.discs.back().dx_at_trigger = ws_->sol.dx;
-                  result.discs.back().initial_event = initial_event;
-                  result.discs.back().secondary_event = seflag;
+                  disc.x_at_trigger = ws_->sol.x;
+                  disc.dx_at_trigger = ws_->sol.dx;
               }
 
               if (model_->nz > 0)
@@ -673,10 +683,48 @@ void EventHandlingSimulator::handle_events(
           };
 
     record_new_discontinuity(false);
+    if (!initial_event)
+        cur_tau_root = event_time_root(ws_->roots_found);
 
-    if (!initial_event) {
+    // For ODEs, the jumps in the right-hand side due to the Heaviside updates
+    // are applied to the sensitivities separately for each root, with its own
+    // event-time sensitivity, before the events, also in secondary
+    // discontinuities. Simultaneous roots may define event times that depend
+    // differently on the parameters. For DAEs, this would require consistent
+    // algebraic states after each Heaviside update, so the jumps are part of
+    // the update of the next event.
+    bool const sensitivities
+        = solver_->computing_fsa() || solver_->computing_asa();
+    bool const separate_xdot_jumps
+        = sensitivities && !initial_event && !model_->has_algebraic_states();
+
+    // For DAEs, the sensitivities may be inaccurate if the Heaviside updates
+    // change the equations and the event times depend differently on the
+    // parameters.
+    bool const check_dae_equations
+        = sensitivities && model_->has_algebraic_states() && !initial_event
+          && crossed_roots_have_different_event_times();
+    bool dae_warned = false;
+    auto const update_heaviside = [this, check_dae_equations, &dae_warned]() {
+        if (!check_dae_equations || dae_warned) {
+            model_->update_heaviside(ws_->roots_found);
+            return;
+        }
+        AmiVector residual_pre(ws_->xdot);
+        model_->fxdot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, residual_pre);
         model_->update_heaviside(ws_->roots_found);
-    }
+        AmiVector residual_post(ws_->xdot);
+        model_->fxdot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, residual_post);
+        if (residual_post.get_vector() != residual_pre.get_vector()) {
+            warn_simultaneous_dae_roots();
+            dae_warned = true;
+        }
+    };
+
+    if (separate_xdot_jumps)
+        update_heaviside_per_root();
+    else if (!initial_event)
+        update_heaviside();
 
     // Collect all triggered events waiting for execution
     queue_triggered_events();
@@ -690,21 +738,24 @@ void EventHandlingSimulator::handle_events(
 
     auto const handle_secondary_events = [&]() {
         record_new_discontinuity(true);
-        model_->update_heaviside(ws_->roots_found);
         first_since_discontinuity = true;
+        if (separate_xdot_jumps)
+            update_heaviside_per_root();
+        else
+            update_heaviside();
         queue_triggered_events();
 
-        if (ws_->pending_events.empty()) {
-            // If another event is pending, its sensitivity update includes
-            // the jump in the right-hand side, and the algebraic states are
-            // made consistent after its application. If there is none, e.g.,
-            // if roots were only crossed in the negative direction, do that
-            // here.
+        if (ws_->pending_events.empty() && !separate_xdot_jumps) {
+            // For DAEs, if another event is pending, its sensitivity update
+            // includes the jump in the right-hand side, and the algebraic
+            // states are made consistent after its application. If there is
+            // none, e.g., if roots were only crossed in the negative
+            // direction, do that here.
             solver_->calc_consistent_state(
                 ws_->sol.t, ws_->sol.x, ws_->sol.dx,
                 next_output_timepoint(*model_, ws_->sol.t)
             );
-            apply_xdot_jump_sensitivity_update();
+            apply_xdot_jump_sensitivity_update(result.discs.back().tau_root);
         }
     };
     // Once all events are applied, check the roots once more: Those moved to
@@ -725,6 +776,8 @@ void EventHandlingSimulator::handle_events(
         // get the next event to be handled
         auto const& pending_event = ws_->pending_events.pop();
         auto const ie = pending_event.idx;
+        // secondary discontinuities due to this event share its event time
+        cur_tau_root = pending_event.tau_root;
         // e.g., `E1: at x >= 0: r = -1` and `E2: at x < 0: r = 1` at `x = 0`
         // for `x' = r`
         if (++n_applied.at(ie) > model_->ne) {
@@ -760,10 +813,12 @@ void EventHandlingSimulator::handle_events(
 
         if (solver_->computing_fsa() || solver_->computing_asa()) {
             if (first_since_discontinuity) {
-                // `update_heaviside` already flipped `h`, but the jump in
-                // the right-hand side due to the Heaviside update is part of
-                // this event's sensitivity update, so use the pre-flip
-                // right-hand side from `store_state_at_trigger`.
+                // For DAEs, `update_heaviside` already flipped `h`, but the
+                // jump in the right-hand side due to the Heaviside update is
+                // part of this event's sensitivity update, so use the
+                // pre-flip right-hand side from `store_state_at_trigger`.
+                // For ODEs, the right-hand side after the separately applied
+                // jumps (see `update_heaviside_per_root`).
                 xdot_pre.copy(ws_->xdot_at_trigger);
             } else {
                 // for simultaneous events, the right-hand side after the
@@ -793,6 +848,7 @@ void EventHandlingSimulator::handle_events(
         if (solver_->computing_asa()) {
             event_application.emplace();
             event_application->ie = ie;
+            event_application->tau_root = pending_event.tau_root;
             event_application->x_eval = x_eval;
             event_application->xdot_eval = xdot_eval;
             event_application->h_assign = h_assign;
@@ -844,7 +900,7 @@ void EventHandlingSimulator::handle_events(
                 xdot_eval, xdot_pre,
                 state_at_trigger.has_value() ? state_at_trigger->sol.sx
                                              : ws_->sol.sx,
-                ws_->stau, h_assign
+                stau_of(pending_event.tau_root), h_assign
             );
         }
         if (model_->has_algebraic_states()
@@ -1040,9 +1096,14 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
             continue;
         }
 
-        if (edata && dJzdx_ && solver_->computing_asa()) {
-            auto& disc_dJzdt = result.discs.back().dJzdt;
-            disc_dJzdt.resize(model_->nJ, 0.0);
+        auto& disc = result.discs.back();
+        if (auto const tau_root = disc.tau_root_of(ie);
+            edata && dJzdx_ && solver_->computing_asa() && tau_root >= 0) {
+            // The event outputs depend on the event time (see
+            // `handle_event_b`). The time of events at the initial time does
+            // not depend on the parameters.
+            auto& disc_dJzdt = disc.dJzdt.try_emplace(tau_root, model_->nJ, 0.0)
+                                   .first->second;
             std::vector<realtype> dJzdt(model_->nJ, 0.0);
             model_->get_adjoint_state_event_update(
                 slice(
@@ -1080,27 +1141,29 @@ void EventHandlingSimulator::store_state_at_trigger(
         ws_->xdot_at_trigger.copy(ws_->xdot);
     }
     if (solver_->computing_fsa()) {
-        // compute event-time derivative only for primary events, we get
-        // into trouble with multiple simultaneously firing events here (but
-        // is this really well-defined then?), in that case, just use the
-        // last ie and hope for the best.
-        if (!seflag && !initial_event) {
-            // Transitions false -> true, or, if there are none, any
-            // transition, as secondary events may still be triggered.
-            int const ie_tau = event_time_root(ws_->roots_found);
-            if (ie_tau >= 0) {
+        // Event-time sensitivities are only computed for primary
+        // discontinuities, where each root that crossed zero defines its own
+        // event time. Secondary discontinuities share the one of the event
+        // whose assignments triggered them. The time of events at the initial
+        // time does not depend on the parameters.
+        if (!seflag) {
+            ws_->stau_by_root.clear();
+            for (int ie = 0; !initial_event && ie < model_->ne; ++ie) {
+                if (ws_->roots_found.at(ie) == 0)
+                    continue;
                 model_->get_event_time_sensitivity(
-                    ws_->stau, ws_->sol.t, ie_tau, ws_->sol.x, ws_->sol.sx,
-                    ws_->sol.dx
+                    ws_->stau_by_root.try_emplace(ie, model_->nplist(), 0.0)
+                        .first->second,
+                    ws_->sol.t, ie, ws_->sol.x, ws_->sol.sx, ws_->sol.dx
                 );
             }
         }
-        if (initial_event) {
-            // t0 has no parameter dependency
-            std::ranges::fill(ws_->stau, 0.0);
-        }
         // for the event outputs
-        result.discs.back().stau = ws_->stau;
+        auto& disc = result.discs.back();
+        for (int ie = 0; ie < model_->ne; ++ie) {
+            if (ws_->roots_found.at(ie) == 1)
+                disc.stau[ie] = stau_of(disc.tau_root_of(ie));
+        }
     } else if (solver_->computing_asa()) {
         result.discs.back().h_at_trigger = model_->get_model_state().h;
         result.discs.back().total_cl_at_trigger
@@ -1122,37 +1185,139 @@ void EventHandlingSimulator::queue_triggered_events() {
                  = (uses_trigger_values
                         ? std::optional<SimulationState>(get_simulation_state())
                         : std::nullopt),
-                 // computed before the Heaviside variables were updated
                  .xdot_at_trigger
                  = (uses_trigger_values
                             && (solver_->computing_fsa()
                                 || solver_->computing_asa())
                         ? std::optional<AmiVector>(ws_->xdot_at_trigger)
                         : std::nullopt),
-                 .trigger_disc_idx = result.discs.size() - 1}
+                 .trigger_disc_idx = result.discs.size() - 1,
+                 .tau_root = result.discs.back().tau_root_of(ie)}
             );
         }
     }
 }
 
-void EventHandlingSimulator::apply_xdot_jump_sensitivity_update() {
+void EventHandlingSimulator::apply_xdot_jump_sensitivity_update(
+    int const tau_root
+) {
     if (!solver_->computing_fsa() && !solver_->computing_asa())
         return;
 
-    // `xdot` with the updated Heaviside variables
+    // `xdot` with the updated Heaviside variables, and the jump, computed in
+    // place of the previous right-hand side
     model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
-    AmiVector xdot_jump(ws_->xdot);
+    auto& xdot_jump = ws_->xdot_at_trigger;
     for (int ix = 0; ix < model_->nx_solver; ++ix)
-        xdot_jump[ix] -= ws_->xdot_at_trigger[ix];
+        xdot_jump[ix] = ws_->xdot[ix] - xdot_jump[ix];
 
-    if (solver_->computing_fsa()) {
-        for (int ip = 0; ip < model_->nplist(); ++ip)
-            for (int ix = 0; ix < model_->nx_solver; ++ix)
-                ws_->sol.sx.at(ix, ip) += xdot_jump[ix] * ws_->stau.at(ip);
+    // The time of events at the initial time does not depend on the
+    // parameters. Without a jump, the event-time sensitivity is not needed,
+    // and may not be finite, e.g., for tangential crossings.
+    if (tau_root >= 0
+        && !std::ranges::all_of(xdot_jump.get_vector(), [](realtype const v) {
+               return v == 0.0;
+           })) {
+        if (solver_->computing_fsa()) {
+            auto const& stau = stau_of(tau_root);
+            for (int ip = 0; ip < model_->nplist(); ++ip)
+                for (int ix = 0; ix < model_->nx_solver; ++ix)
+                    ws_->sol.sx.at(ix, ip) += xdot_jump[ix] * stau.at(ip);
+        }
+        if (solver_->computing_asa())
+            result.discs.back().xdot_jumps.emplace_back(tau_root, xdot_jump);
     }
-    if (solver_->computing_asa()) {
-        result.discs.back().xdot_jump = xdot_jump;
+    ws_->xdot_at_trigger.copy(ws_->xdot);
+}
+
+std::vector<realtype> const&
+EventHandlingSimulator::stau_of(int const tau_root) const {
+    if (tau_root < 0)
+        return ws_->stau_zero;
+    auto const stau = ws_->stau_by_root.find(tau_root);
+    if (stau == ws_->stau_by_root.end()) {
+        throw AmiException(
+            "The event-time sensitivity of root function %d was not computed.",
+            tau_root
+        );
     }
+    return stau->second;
+}
+
+void EventHandlingSimulator::update_heaviside_per_root() {
+    auto const& disc = result.discs.back();
+    std::vector<int> h_update(model_->ne, 0);
+    for (int ie = 0; ie < model_->ne; ++ie) {
+        if (ws_->roots_found.at(ie) == 0)
+            continue;
+        h_update.at(ie) = ws_->roots_found.at(ie);
+        model_->update_heaviside(h_update);
+        h_update.at(ie) = 0;
+        apply_xdot_jump_sensitivity_update(disc.tau_root_of(ie));
+    }
+}
+
+bool EventHandlingSimulator::crossed_roots_have_different_event_times() {
+    if (std::ranges::count_if(ws_->roots_found, [](int const rf) {
+            return rf != 0;
+        }) < 2)
+        return false;
+
+    // Up to roundoff, e.g., for differently ordered terms of the same root
+    // function. NaN where the event time is not defined, e.g., for
+    // tangential crossings.
+    auto const same = [](std::vector<realtype> const& a,
+                         std::vector<realtype> const& b) {
+        return std::ranges::equal(a, b, [](realtype const u, realtype const v) {
+            return std::abs(u - v)
+                       <= 1e-10 * std::max(std::abs(u), std::abs(v))
+                   || (std::isnan(u) && std::isnan(v));
+        });
+    };
+    bool have_first = false;
+    std::vector<realtype> dtaudx_first;
+    std::vector<realtype> dtaudp_first;
+    std::vector<realtype> dtaudx;
+    std::vector<realtype> dtaudp;
+    for (int ie = 0; ie < model_->ne; ++ie) {
+        if (ws_->roots_found.at(ie) == 0)
+            continue;
+        if (solver_->computing_fsa()) {
+            // already computed in `store_state_at_trigger`
+            dtaudx.clear();
+            dtaudp = stau_of(ie);
+        } else {
+            model_->get_event_time_derivatives(
+                dtaudx, dtaudp, ie, ws_->sol.t, ws_->sol.x, ws_->sol.dx
+            );
+        }
+        if (!have_first) {
+            have_first = true;
+            dtaudx_first = dtaudx;
+            dtaudp_first = dtaudp;
+        } else if (!same(dtaudx, dtaudx_first)
+                   || !same(dtaudp, dtaudp_first)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void EventHandlingSimulator::warn_simultaneous_dae_roots() const {
+    if (!solver_->get_logger())
+        return;
+    // Without forward sensitivities, the event times are compared by their
+    // partial derivatives, which may differ also for equal event times.
+    solver_->get_logger()->log(
+        LogSeverity::warning, "SIMULTANEOUS_EVENTS",
+        "Root functions whose event times %s on the parameters crossed "
+        "zero simultaneously at t = %g. For DAE models, the sensitivities of "
+        "the resulting jumps in the right-hand side are computed with a "
+        "single event-time sensitivity and may be inaccurate.",
+        solver_->computing_fsa() ? "depend differently"
+                                 : "possibly depend differently",
+        ws_->sol.t
+    );
 }
 
 int EventHandlingSimulator::detect_secondary_events() {

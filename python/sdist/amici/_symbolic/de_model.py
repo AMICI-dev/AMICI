@@ -2194,8 +2194,9 @@ class DEModel:
             #  evaluated at (`x_eval`). For `useValuesFromTriggerTime=true`,
             #  that's the state when the event was triggered, otherwise
             #  the same as `sx`/`xdot_pre`.
-            # The event time is shared, so `stau` refers to the original
-            #  trigger.
+            # `stau`: sensitivity of this event's time, which, for events
+            #  triggered by other events' assignments, is that of the
+            #  triggering event.
             # deltax = assignment(x_eval) - x, so `ddeltaxdx` applies to `sx`,
             #  `ddeltaxdx_eval` to `sx_eval`.
             stau = self.sym("stau")[0]

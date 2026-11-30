@@ -473,12 +473,18 @@ void ReturnData::get_data_sensis_fsa(
 
 void ReturnData::get_event_output(
     std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
-    std::vector<realtype> const& stau, ExpData const* edata
+    RootVectors const& stau, ExpData const* edata
 ) {
 
+    // Not computed for models without state variables or without
+    // forward sensitivities (see `Solver::computing_fsa`).
+    static std::vector<realtype> const no_stau;
     for (int ie = 0; ie < ne; ie++) {
         if (rootidx.at(ie) != 1 || nroots_.at(ie) >= nmaxevent)
             continue;
+        auto const stau_found = stau.find(ie);
+        auto const& stau_ie
+            = stau_found != stau.end() ? stau_found->second : no_stau;
 
         /* get event output */
         if (!z.empty())
@@ -498,7 +504,7 @@ void ReturnData::get_event_output(
 
         if (sensi >= SensitivityOrder::first) {
             if (sensi_meth == SensitivityMethod::forward) {
-                get_event_sensis_fsa(ie, model, sol, stau, edata);
+                get_event_sensis_fsa(ie, model, sol, stau_ie, edata);
             } else if (edata && !sllh.empty()) {
                 model.add_partial_event_objective_sensitivity(
                     sllh, s2llh, ie, nroots_.at(ie), sol.t, sol.x, *edata

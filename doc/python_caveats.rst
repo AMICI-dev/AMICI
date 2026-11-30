@@ -15,6 +15,16 @@ Sensitivity analysis
 AMICI provides high-performance sensitivity analysis for a broad range of
 models. However, there are some limitations to be aware of:
 
+* If events or ``piecewise`` switches with different triggers trigger at the
+  same time, the model outputs are, in general, not differentiable w.r.t. the
+  parameters that determine their trigger times, unless the events are
+  independent of each other. If they are not independent, the computed
+  sensitivities are not meaningful.
+  For :term:`DAE` models, they may be inaccurate also for independent events
+  if ``piecewise`` switches are involved (a warning is issued; for adjoint
+  sensitivities, possibly also if the event times depend identically on the
+  parameters).
+
 * For :term:`DAE` models, the default simultaneous corrector doesn't include
   forward sensitivities in the local error test
   (`SUNDIALS#1065 <https://github.com/LLNL/sundials/pull/1065>`__);

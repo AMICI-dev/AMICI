@@ -1836,6 +1836,26 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
+     * @brief Compute the state and parameter derivatives of an event time.
+     *
+     * The event-time sensitivity is `stau = dtaudx * sx + dtaudp` (see
+     * `fstau` for the sign convention). The model state (e.g., Heaviside
+     * variables) has to be the one at the trigger state.
+     *
+     * @param dtaudx State derivative (dimension `nx_solver`)
+     * @param dtaudp Parameter derivative (dimension `nplist`)
+     * @param ie Index of the root function that defines the event time
+     * @param t Event time
+     * @param x State at which the discontinuity was reached
+     * @param dx Derivative of the state at which the discontinuity was
+     * reached (DAE only)
+     */
+    void get_event_time_derivatives(
+        std::vector<realtype>& dtaudx, std::vector<realtype>& dtaudp, int ie,
+        realtype t, AmiVector const& x, AmiVector const& dx
+    );
+
+    /**
      * @brief Update the Heaviside variables `h` on event occurrences.
      *
      * @param rootsfound Provides the direction of the zero-crossing, so adding
