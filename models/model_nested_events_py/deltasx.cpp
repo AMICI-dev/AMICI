@@ -17,26 +17,13 @@ void deltasx_model_nested_events_py(realtype *deltasx, const realtype t, const r
     switch(ie) {
         case 0:
         case 1:
-            switch(ip) {
-                case 0:
-                case 1:
-                case 2:
-                case 3:
-                case 4:
-                    deltasx[0] = stau0_*(dVirusdt_ - xdot_pre0_);
-                    break;
-            }
+            deltasx[0] = stau0_*(dVirusdt_ - xdot_pre0_);
             break;
         case 2:
+            deltasx[0] = -stau0_*xdot_eval0_ + stau0_*xdot_pre0_ + stau0_*(dVirusdt_ - xdot_pre0_) - sx0_ + sx_eval0_;
             switch(ip) {
-                case 0:
-                case 2:
-                case 3:
-                case 4:
-                    deltasx[0] = -stau0_*xdot_eval0_ + stau0_*xdot_pre0_ + stau0_*(dVirusdt_ - xdot_pre0_) - sx0_ + sx_eval0_;
-                    break;
                 case 1:
-                    deltasx[0] = -stau0_*xdot_eval0_ + stau0_*xdot_pre0_ + stau0_*(dVirusdt_ - xdot_pre0_) - sx0_ + sx_eval0_ + 1;
+                    deltasx[0] += 1;
                     break;
             }
             break;

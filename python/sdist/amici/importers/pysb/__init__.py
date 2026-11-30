@@ -43,6 +43,7 @@ from ..utils import (
     _default_simplify,
     _expr_to_amici,
     _parse_special_functions,
+    amici_time_symbol,
     generate_measurement_symbol,
     make_name_unique,
     noise_distribution_to_cost_function,
@@ -63,6 +64,27 @@ ConservationLaw = dict[str, dict | str | sp.Basic]
 logger = get_logger(__name__, logging.ERROR)
 
 
+def _pysb_expr_to_amici(
+    expr: sp.Basic | sp.MatrixBase, renames: dict[str, str] | None = None
+) -> sp.Basic | sp.MatrixBase:
+    """Convert a PySB expression to an AMICI-compatible expression.
+
+    Like :func:`amici.importers.utils._expr_to_amici`, but additionally
+    maps PySB's time symbol (:data:`pysb.core.time`) to the AMICI time
+    symbol.
+    """
+    symbol_map = {}
+    for s in expr.free_symbols:
+        if not isinstance(s, pysb.core.SpecialSymbol):
+            continue
+        if s.name != "time":
+            raise NotImplementedError(
+                f"Unsupported PySB special symbol: {s.name}"
+            )
+        symbol_map[s] = amici_time_symbol
+    return _expr_to_amici(expr, renames, symbol_map)
+
+
 def pysb2jax(
     model: pysb.Model,
     output_dir: str | Path | None = None,
@@ -77,6 +99,7 @@ def pysb2jax(
     model_name: str | None = None,
     pysb_model_has_obs_and_noise: bool = False,
     skip_if_unchanged: bool = False,
+    _parameter_targets: dict[str, sp.Expr] | None = None,
 ):
     r"""
     Generate AMICI jax files for the provided model.
@@ -182,6 +205,7 @@ def pysb2jax(
         verbose=verbose,
         jax=True,
         pysb_model_has_obs_and_noise=pysb_model_has_obs_and_noise,
+        _parameter_targets=_parameter_targets,
     )
 
     exporter = ODEExporter(
@@ -214,6 +238,7 @@ def pysb2amici(
     pysb_model_has_obs_and_noise: bool = False,
     _events: list[Event] = None,
     skip_if_unchanged: bool = False,
+    _parameter_targets: dict[str, sp.Expr] | None = None,
 ) -> amici.sim.sundials.Model | None:
     r"""
     Generate AMICI C++ files for the provided model.
@@ -343,6 +368,7 @@ def pysb2amici(
         verbose=verbose,
         pysb_model_has_obs_and_noise=pysb_model_has_obs_and_noise,
         _events=_events,
+        _parameter_targets=_parameter_targets,
     )
 
     from amici.exporters.sundials.de_export import (
@@ -427,6 +453,7 @@ def ode_model_from_pysb_importer(
     jax: bool = False,
     pysb_model_has_obs_and_noise: bool = False,
     _events: list[Event] = None,
+    _parameter_targets: dict[str, sp.Expr] | None = None,
 ) -> DEModel:
     """
     Creates an :class:`DEModel` instance from a :class:`pysb.core.Model`
@@ -464,6 +491,15 @@ def ode_model_from_pysb_importer(
         if set to ``True``, the pysb model is expected to have extra
         observables and noise variables added
 
+    :param _events:
+        Events to be added to the model.
+
+    :param _parameter_targets:
+        :class:`pysb.Parameter` IDs that are to be replaced by the given
+        initial values, e.g., to implement PEtab condition changes.
+        Parameters that are assignment targets of ``_events`` are converted
+        to constant state variables, all others to expressions.
+
     :return:
         New DEModel instance according to `model`
     """
@@ -485,6 +521,51 @@ def ode_model_from_pysb_importer(
             "supported for PySB models."
         )
     observation_model = {channel.id: channel for channel in observation_model}
+    _parameter_targets = _parameter_targets or {}
+    event_targets = {
+        str(target)
+        for event in _events or []
+        for target in event.assignment_targets
+    }
+    if unknown := set(_parameter_targets) - {
+        par.name for par in model.parameters
+    }:
+        raise ValueError(f"Unknown parameter targets: {unknown}")
+    if invalid := (
+        event_targets & {par.name for par in model.parameters}
+    ) - set(_parameter_targets):
+        raise ValueError(
+            f"Parameters {invalid} are event assignment targets, but are "
+            "not included in `_parameter_targets`."
+        )
+    # parameter targets to be converted to state variables
+    state_parameters = {
+        par_id: init
+        for par_id, init in _parameter_targets.items()
+        if par_id in event_targets
+    }
+    # parameter targets to be converted to expressions
+    expression_parameters = {
+        par_id: init
+        for par_id, init in _parameter_targets.items()
+        if par_id not in event_targets
+    }
+    if size_parameters := _compartment_size_parameters(model) & set(
+        _parameter_targets
+    ):
+        raise NotImplementedError(
+            "Compartment size parameters can't be changed: "
+            f"{size_parameters}. BioNetGen evaluates compartment sizes "
+            "during network generation."
+        )
+
+    # As in SBML import, `time` always refers to the simulation time.
+    # BioNetGen rejects parameters and expressions named `time` itself.
+    if "time" in model.observables.keys():
+        raise ValueError(
+            "PySB observables must not be named `time`, which is reserved "
+            "for the simulation time (`pysb.time`)."
+        )
 
     pysb.bng.generate_equations(model, verbose=verbose)
 
@@ -515,7 +596,14 @@ def ode_model_from_pysb_importer(
     }
 
     _process_pysb_species(model, ode, renames)
-    _process_pysb_parameters(model, ode, fixed_parameters, renames)
+    _process_pysb_parameters(
+        model,
+        ode,
+        fixed_parameters,
+        renames,
+        state_parameters=state_parameters,
+        expression_parameters=expression_parameters,
+    )
     if compute_conservation_laws and _events:
         logger.warning(
             "Conservation laws are currently not supported for models "
@@ -544,7 +632,14 @@ def ode_model_from_pysb_importer(
     for event in _events or []:
         ode.add_component(event)
 
-    _process_stoichiometric_matrix(model, ode, fixed_parameters, renames)
+    _process_stoichiometric_matrix(
+        model,
+        ode,
+        fixed_parameters,
+        renames,
+        state_parameters=set(state_parameters),
+        expression_parameters=set(expression_parameters),
+    )
 
     ode.generate_basic_variables()
 
@@ -570,6 +665,8 @@ def _process_stoichiometric_matrix(
     ode_model: DEModel,
     fixed_parameters: list[str],
     renames: dict[str, str],
+    state_parameters: set[str] | None = None,
+    expression_parameters: set[str] | None = None,
 ) -> None:
     """
     Exploits the PySB stoichiometric matrix to generate xdot derivatives
@@ -586,7 +683,15 @@ def _process_stoichiometric_matrix(
     :param renames:
         mapping from a PySB-chosen name to a non-colliding replacement, see
         `resolve_reserved_symbol_renames`
+
+    :param state_parameters:
+        IDs of parameters that were converted to state variables
+
+    :param expression_parameters:
+        IDs of parameters that were converted to expressions
     """
+    state_parameters = state_parameters or set()
+    expression_parameters = expression_parameters or set()
 
     x = ode_model.sym("x")
     w = list(ode_model.sym("w"))
@@ -606,6 +711,7 @@ def _process_stoichiometric_matrix(
     w_idx = dict()
     p_idx = dict()
     wx_idx = dict()
+    x_idx = {}
 
     def get_cached_index(symbol, sarray, index_cache):
         idx = index_cache.get(symbol, None)
@@ -627,7 +733,7 @@ def _process_stoichiometric_matrix(
                 values = dflux_dw_dict
 
             values[(ir, idx)] = sp.diff(
-                _expr_to_amici(rxn["rate"], renames), x_rdata[ix]
+                _pysb_expr_to_amici(rxn["rate"], renames), x_rdata[ix]
             )
 
         # typically <= 3 free symbols in rate, we already account for
@@ -635,10 +741,20 @@ def _process_stoichiometric_matrix(
         # can only be a parameter or expression
         for fs in rxn["rate"].free_symbols:
             # dw
-            if isinstance(fs, pysb.Expression):
+            if isinstance(fs, pysb.Expression) or (
+                isinstance(fs, pysb.Parameter)
+                and fs.name in expression_parameters
+            ):
                 var = w
                 idx_cache = w_idx
                 values = dflux_dw_dict
+            # dx (parameters converted to states)
+            elif (
+                isinstance(fs, pysb.Parameter) and fs.name in state_parameters
+            ):
+                var = list(x)
+                idx_cache = x_idx
+                values = dflux_dx_dict
             # dp
             elif isinstance(fs, pysb.Parameter):
                 if fs.name in fixed_parameters:
@@ -654,7 +770,7 @@ def _process_stoichiometric_matrix(
                 var,
                 idx_cache,
             )
-            values[(ir, idx)] = _expr_to_amici(
+            values[(ir, idx)] = _pysb_expr_to_amici(
                 sp.diff(rxn["rate"], fs), renames
             )
 
@@ -662,13 +778,22 @@ def _process_stoichiometric_matrix(
     dflux_dw = sp.ImmutableSparseMatrix(n_r, n_w, dflux_dw_dict)
     dflux_dp = sp.ImmutableSparseMatrix(n_r, n_p, dflux_dp_dict)
 
+    # Rows of the stoichiometric matrix for the species in the solver state.
+    #  Any non-species states (converted parameters) come after the species
+    #  and have zero rows.
+    n_species = len(pysb_model.species)
+    species_rows = [ix for ix in solver_index if ix < n_species]
+    if any(
+        solver_index[ix] >= len(species_rows)
+        for ix in solver_index
+        if ix < n_species
+    ):
+        raise AssertionError("Unexpected state order.")
     # use dok format to convert numeric csc to sparse _symbolic
     S = sp.ImmutableSparseMatrix(
         n_x,
         n_r,  # don't use shape here as we are eliminating rows
-        pysb_model.stoichiometry_matrix[
-            np.asarray(list(solver_index.keys())), :
-        ].todok(),
+        pysb_model.stoichiometry_matrix[np.asarray(species_rows), :].todok(),
     )
     # don't use `.dot` since it's awfully slow
     ode_model._eqs["dxdotdx_explicit"] = S * dflux_dx
@@ -696,10 +821,10 @@ def _process_pysb_species(
         `resolve_reserved_symbol_renames`
     """
     xdot = sp.Matrix(pysb_model.odes)
-    xdot = _expr_to_amici(xdot, renames)
+    xdot = _pysb_expr_to_amici(xdot, renames)
 
     for ix, specie in enumerate(pysb_model.species):
-        init = sp.sympify("0.0")
+        init = sp.Float(0.0)
         for ic in pysb_model.odes.model.initials:
             if pysb.pattern.match_complex_pattern(
                 ic.pattern, specie, exact=True
@@ -710,7 +835,7 @@ def _process_pysb_species(
                 else:
                     init = ic.value
 
-        init = _expr_to_amici(init, renames)
+        init = _pysb_expr_to_amici(init, renames)
         ode_model.add_component(
             DifferentialState(
                 symbol_with_assumptions(f"__s{ix}"),
@@ -728,6 +853,8 @@ def _process_pysb_parameters(
     ode_model: DEModel,
     fixed_parameters: list[str],
     renames: dict[str, str],
+    state_parameters: dict[str, sp.Expr] | None = None,
+    expression_parameters: dict[str, sp.Expr] | None = None,
 ) -> None:
     """
     Converts pysb parameters into Parameters or Constants and adds them to
@@ -745,9 +872,37 @@ def _process_pysb_parameters(
     :param renames:
         mapping from a PySB-chosen name to a non-colliding replacement, see
         `resolve_reserved_symbol_renames`
+
+    :param state_parameters:
+        Parameters to be converted to constant state variables
+        (e.g., to be targets of event assignments), mapped to their
+        initial values.
+
+    :param expression_parameters:
+        Parameters to be converted to expressions, mapped to their values.
     """
+    state_parameters = state_parameters or {}
+    expression_parameters = expression_parameters or {}
+    # parameter symbol -> value at initialization
+    initial_values = {}
+
     for par in pysb_model.parameters:
         symbol = symbol_with_assumptions(renames.get(par.name, par.name))
+        if par.name in state_parameters:
+            init = _pysb_expr_to_amici(state_parameters[par.name], renames)
+            ode_model.add_component(
+                DifferentialState(symbol, par.name, init, sp.Float(0.0))
+            )
+            initial_values[symbol] = init
+            continue
+        if par.name in expression_parameters:
+            value = _pysb_expr_to_amici(
+                expression_parameters[par.name], renames
+            )
+            ode_model.add_component(Expression(symbol, par.name, value))
+            initial_values[symbol] = value
+            continue
+
         args = [symbol, par.name]
         if par.name in fixed_parameters:
             comp = FixedParameter
@@ -757,6 +912,14 @@ def _process_pysb_parameters(
             args.append(par.value)
 
         ode_model.add_component(comp(*args))
+
+    # Species initial values may depend on the converted parameters.
+    #  Those must be expressed in terms of parameters only.
+    if initial_values:
+        for state in ode_model.states():
+            if state.get_sym() in initial_values:
+                continue
+            state.set_val(state.get_val().xreplace(initial_values))
 
 
 @log_execution_time("processing PySB expressions", logger)
@@ -872,6 +1035,7 @@ def _add_expression(
     # `name` stays the original (used for `observation_model` lookups and
     # as the human-readable label); only the identifier is renamed
     sym_name = renames.get(name, name)
+    expr = _parse_special_functions(_pysb_expr_to_amici(expr, renames))
     if not pysb_model_has_obs_and_noise or name not in observation_model:
         # Without `pysb_model_has_obs_and_noise`, sigma expressions stay
         # regular expressions (they may be used elsewhere in the model), and
@@ -883,7 +1047,6 @@ def _add_expression(
             component = SigmaY
         else:
             component = Expression
-        expr = _parse_special_functions(_expr_to_amici(expr, renames))
         ode_model.add_component(
             component(symbol_with_assumptions(sym_name), name, expr)
         )
@@ -899,7 +1062,6 @@ def _add_expression(
         # If this changes, I would expect symbol redefinition warnings in CPP
         # models and overwriting in JAX models, but as both symbols refer to
         # the same _symbolic entity, this should not be a problem (untested)
-        expr = _parse_special_functions(_expr_to_amici(expr, renames))
         # mint (and, if needed, disambiguate) the measurement symbol up
         # front and pass it into the `Observable` explicitly -- a later,
         # independent call to `Observable.get_measurement_symbol()` (e.g.
@@ -944,7 +1106,6 @@ def _add_expression(
         cost_fun_expr = noise_distribution_to_cost_function(noise_dist)(
             y, my, sigma, str_symbol=name
         )
-        cost_fun_expr = _expr_to_amici(cost_fun_expr, renames)
         llh_symbol_name = f"llh_{name}"
         if all_names is not None:
             llh_symbol_name = make_name_unique(llh_symbol_name, all_names)
@@ -997,7 +1158,7 @@ def _get_sigma(
         return symbol_with_assumptions(name)
 
     if sigma_name in pysb_model.expressions.keys():
-        return _expr_to_amici(pysb_model.expressions[sigma_name], renames)
+        return _pysb_expr_to_amici(pysb_model.expressions[sigma_name], renames)
 
     raise ValueError(f"value of sigma {obs_name} is not a valid expression.")
 
