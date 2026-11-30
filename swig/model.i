@@ -43,6 +43,7 @@ using namespace amici;
 // remove functions that use AmiVector(Array) since that class anyways cannot
 // be exposed in swig
 %ignore add_adjoint_event_time_update;
+%ignore get_event_time_derivatives;
 %ignore add_adjoint_event_update;
 %ignore add_adjoint_state_event_regularization_update;
 %ignore add_event_objective;

@@ -11,16 +11,18 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace amici {
 
 /**
- * @brief Index of the root function that defines the event time of a
+ * @brief Index of a root function that defines the event time of a
  * discontinuity.
  *
  * The last root that changed from negative to positive, or, if there is
- * none, the last root that crossed zero.
+ * none, the last root that crossed zero. If several roots crossed zero,
+ * their event times may differ (see `Discontinuity::tau_root_of`).
  *
  * @param roots_found Root crossing directions (1, -1, or 0)
  * @return Root index, or -1 if no root crossed zero
@@ -39,6 +41,71 @@ inline int event_time_root(std::vector<int> const& roots_found) {
     }
     return ie_tau;
 }
+
+/**
+ * @brief Vectors for some of the root functions, e.g., for those that crossed
+ * zero in a discontinuity.
+ *
+ * Usually, only few of possibly many root functions are involved. The
+ * vectors are stored as pairs of the root index and the vector, in the order
+ * they were added.
+ */
+class RootVectors {
+  public:
+    /** Root index and vector */
+    using value_type = std::pair<int, std::vector<realtype>>;
+
+    /**
+     * @brief Vector of a root function.
+     *
+     * @param ie Root index
+     * @return Pointer to the vector, or `nullptr` if there is none
+     */
+    [[nodiscard]] std::vector<realtype> const* find(int const ie) const {
+        auto const it = std::ranges::find(entries_, ie, &value_type::first);
+        return it == entries_.end() ? nullptr : &it->second;
+    }
+
+    /**
+     * @brief Vector of a root function, added if there is none.
+     *
+     * Invalidates references to the other vectors if one is added.
+     *
+     * @param ie Root index
+     * @param n Size of the vector, if added
+     * @return The vector, initialized with zeros if added
+     */
+    std::vector<realtype>& get_or_add(int const ie, std::size_t const n) {
+        auto const it = std::ranges::find(entries_, ie, &value_type::first);
+        if (it != entries_.end())
+            return it->second;
+        return entries_.emplace_back(ie, std::vector<realtype>(n, 0.0)).second;
+    }
+
+    /** @brief Remove all vectors. */
+    void clear() noexcept { entries_.clear(); }
+
+    /**
+     * @brief Whether there are no vectors.
+     * @return `true` if empty
+     */
+    [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+
+    /**
+     * @brief Iterator to the first pair of root index and vector.
+     * @return Iterator
+     */
+    [[nodiscard]] auto begin() const noexcept { return entries_.begin(); }
+
+    /**
+     * @brief Iterator past the last pair of root index and vector.
+     * @return Iterator
+     */
+    [[nodiscard]] auto end() const noexcept { return entries_.end(); }
+
+  private:
+    std::vector<value_type> entries_;
+};
 
 /**
  * @brief The Event class
@@ -164,6 +231,13 @@ struct PendingEvent {
      * Only meaningful if `state_at_trigger` is set.
      */
     std::size_t trigger_disc_idx{0};
+    /**
+     * Index of the root function that defines the time of this event (see
+     * `Discontinuity::tau_root_of`), or -1 for events at the initial time.
+     * Its event-time sensitivity is used for this event's sensitivity
+     * update.
+     */
+    int tau_root{-1};
 };
 
 /**
