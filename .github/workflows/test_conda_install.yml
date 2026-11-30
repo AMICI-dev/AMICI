@@ -3,9 +3,24 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '48 4 * * *'
+  merge_group:
   pull_request:
     branches:
       - main
+    # only changes that may affect building/installing AMICI with conda
+    paths:
+      - .github/workflows/test_conda_install.yml
+      - CMakeLists.txt
+      - cmake/**
+      - swig/CMakeLists.txt
+      - ThirdParty/**
+      - python/sdist/pyproject.toml
+      - python/sdist/setup.py
+      - python/sdist/MANIFEST.in
+      - python/sdist/amici/_installation/**
+      - python/sdist/amici/exporters/sundials/templates/*.cmake
+      - python/sdist/amici/exporters/sundials/templates/setup.template.py
+      - python/sdist/amici/exporters/sundials/templates/MANIFEST.template.in
 
 jobs:
   conda:
