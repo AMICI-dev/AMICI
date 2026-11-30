@@ -11,7 +11,7 @@ void stau_model_dirac_py(realtype *stau, const realtype t, const realtype *x, co
         case 0:
             switch(ip) {
                 case 1:
-                    stau[0] = -1;
+                    stau[0] += -1;
                     break;
             }
             break;
