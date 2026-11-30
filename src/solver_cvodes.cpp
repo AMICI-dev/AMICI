@@ -14,6 +14,10 @@
 #include <klu.h>
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+#include <span>
 #include <sstream>
 
 #define ZERO SUN_RCONST(0.0)
@@ -21,6 +25,54 @@
 #define FOUR SUN_RCONST(4.0)
 
 namespace amici {
+
+namespace {
+
+/**
+ * @brief The data points of the forward solution stored for adjoint
+ * sensitivity analysis, if those of the last check point are available.
+ *
+ * This is the case after forward integration and remains so during
+ * backward integration, unless the backward problems are integrated into an
+ * earlier check point. All data points are kept in a single check point,
+ * unless more than `maxsteps` steps were taken (see `CVodeSolver::adj_init`).
+ *
+ * @param cv_mem CVODES memory of the forward problem
+ * @return Data points, ordered by time, or an empty span
+ */
+std::span<CVdtpntMem const> last_check_point_data(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    if (ca_mem == nullptr || ca_mem->ck_mem == nullptr
+        || ca_mem->ca_ckpntData != ca_mem->ck_mem)
+        return {};
+    // `CVodeF` sets `ca_np` only when it returns. The data points stored by
+    // `reInit_post_process` and `store_post_discontinuity_point` are counted
+    // as steps.
+    return {
+        ca_mem->dt_mem,
+        static_cast<std::size_t>(cv_mem->cv_nst % ca_mem->ca_nsteps + 1)
+    };
+}
+
+/**
+ * @brief Whether the forward solution is discontinuous at time `t`, i.e.,
+ * whether there are data points before and after a discontinuity at `t`
+ * (see `CVodeSolver::store_pre_discontinuity_point`).
+ * @param points Data points, ordered by time
+ * @param t Time
+ * @return Whether `t` is a discontinuity
+ */
+bool is_discontinuity(
+    std::span<CVdtpntMem const> const points, realtype const t
+) {
+    auto const it = std::ranges::lower_bound(
+        points, t, std::ranges::less{}, [](CVdtpntMem const p) { return p->t; }
+    );
+    return std::distance(it, points.end()) >= 2 && (*it)->t == t
+           && (*std::next(it))->t == t;
+}
+
+} // namespace
 
 // Ensure AMICI options and return codes are in sync with SUNDIALS
 static_assert((int)InternalSensitivityMethod::simultaneous == CV_SIMULTANEOUS);
@@ -794,7 +846,17 @@ void CVodeSolver::reinit_b(
     );
     if (solver_was_called_B_)
         force_reinit_postprocess_B_ = true;
-    cv_memB->cv_tn = tB0;
+    // Below a discontinuity of the forward solution, start from the next
+    // representable time below it (see `solve_b`)
+    cv_memB->cv_tn
+        = is_discontinuity(
+              last_check_point_data(
+                  static_cast<CVodeMem>(solver_memory_.get())
+              ),
+              tB0
+          )
+              ? std::nextafter(tB0, -std::numeric_limits<realtype>::infinity())
+              : tB0;
     xB_.copy(yyB0);
     reset_state(cv_memB, xB_.get_nvector());
 }
@@ -1013,9 +1075,51 @@ int CVodeSolver::solve_f(
 }
 
 void CVodeSolver::solve_b(realtype const tBout, int const itaskB) const {
-    if (force_reinit_postprocess_B_)
-        reinit_post_process_b(tBout);
-    int status = CVodeB(solver_memory_.get(), tBout, itaskB);
+    auto const cv_mem = static_cast<CVodeMem>(solver_memory_.get());
+    auto const points = last_check_point_data(cv_mem);
+    int status;
+    if (points.empty() || tBout < points.front()->t) {
+        // The backward problems leave the last check point. `CVodeB` provides
+        // the forward data of the earlier check points.
+        if (force_reinit_postprocess_B_)
+            reinit_post_process_b(tBout);
+        status = CVodeB(solver_memory_.get(), tBout, itaskB);
+    } else {
+        // `CVodeB` would integrate the backward problems up to the start of
+        // the check point and interpolate the solution at `tBout`. Stop at
+        // `tBout` instead: steps past a discontinuity of the forward solution
+        // would evaluate the backward problem with the forward solution on
+        // the other side of it, and the error test may then prevent any step
+        // from reaching it. Exactly at a discontinuity, CVODES interpolates
+        // the forward solution before it, so stop at the next representable
+        // time above it instead, and start below it from the next
+        // representable time below it (see `reinit_b`).
+        auto const tstop
+            = is_discontinuity(points, tBout)
+                  ? std::nextafter(
+                        tBout, std::numeric_limits<realtype>::infinity()
+                    )
+                  : tBout;
+        if (force_reinit_postprocess_B_)
+            reinit_post_process_b(tstop);
+        // As in `CVodeB`, which also sets the current backward problem for
+        // the wrapper functions and the time for `CVodeGetB`
+        auto const ca_mem = cv_mem->cv_adj_mem;
+        status = CV_SUCCESS;
+        for (auto cvB_mem = ca_mem->cvB_mem; cvB_mem != nullptr;
+             cvB_mem = cvB_mem->cv_next) {
+            ca_mem->ca_bckpbCrt = cvB_mem;
+            status = CVodeSetStopTime(cvB_mem->cv_mem, tstop);
+            if (status != CV_SUCCESS)
+                throw CvodeException(status, "CVodeSetStopTime");
+            realtype tBret;
+            status
+                = CVode(cvB_mem->cv_mem, tstop, cvB_mem->cv_y, &tBret, itaskB);
+            cvB_mem->cv_tout = tBret;
+            if (status < 0)
+                break;
+        }
+    }
     // This does not seem to be documented, but CVodeB may also return
     // CV_TSTOP_RETURN
     // https://github.com/LLNL/sundials/issues/580

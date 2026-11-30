@@ -1380,7 +1380,7 @@ int CVodeB(void* cvode_mem, sunrealtype tBout, int itaskB)
   CVodeBMem cvB_mem, tmp_cvB_mem;
   CVckpntMem ck_mem;
   int sign, flag = 0;
-  sunrealtype tfuzz, tBret, tBn, tstopB;
+  sunrealtype tfuzz, tBret, tBn;
   sunbooleantype gotCheckpoint, isActive, reachedTBout;
 
   /* Check if cvode_mem exists */
@@ -1587,18 +1587,7 @@ int CVodeB(void* cvode_mem, sunrealtype tBout, int itaskB)
         ca_mem->ca_bckpbCrt = tmp_cvB_mem;
 
         /* Integrate current backward problem */
-        /* AMICI: Stop at tBout if it lies within the current check point,
-         * instead of only at the start of the check point. Otherwise, the
-         * backward problem may be integrated past tBout and interpolated
-         * back. AMICI stops the backward integration at discontinuities of
-         * the forward solution, where the interpolation data change (see
-         * CVodeSolver::store_pre_discontinuity_point). Steps past tBout
-         * would evaluate the backward problem with the forward solution on
-         * the other side of the discontinuity, and the error test may
-         * prevent any step from reaching tBout.
-         * AMICI reinitializes the backward problems at each tBout anyway. */
-        tstopB = (sign * (tBout - ck_mem->ck_t0) > ZERO) ? tBout : ck_mem->ck_t0;
-        CVodeSetStopTime(tmp_cvB_mem->cv_mem, tstopB);
+        CVodeSetStopTime(tmp_cvB_mem->cv_mem, ck_mem->ck_t0);
         flag = CVode(tmp_cvB_mem->cv_mem, tBout, tmp_cvB_mem->cv_y, &tBret,
                      itaskB);
 
@@ -2574,7 +2563,6 @@ static int CVAfindIndex(CVodeMem cv_mem, sunrealtype t, long int* index,
   CVdtpntMem* dt_mem;
   int sign;
   sunbooleantype to_left, to_right;
-  CVodeBMem bckpb;
 
   ca_mem = cv_mem->cv_adj_mem;
   dt_mem = ca_mem->dt_mem;
@@ -2642,37 +2630,6 @@ static int CVAfindIndex(CVodeMem cv_mem, sunrealtype t, long int* index,
     /* ilast is still OK */
 
     *index = ca_mem->ca_ilast;
-  }
-
-  /* AMICI: The forward solution may be discontinuous at a time with several
-   * data points, before and after the discontinuity (see
-   * CVodeSolver::store_pre_discontinuity_point). At such a time, use the data
-   * after the discontinuity if it is the stop time of the current backward
-   * problem, i.e., the lower end of the interval it is integrated over (the
-   * limit from above), and the data before the discontinuity otherwise, e.g.,
-   * at the start of the integration below the discontinuity (the limit from
-   * below). Interpolation never uses the interval between such points. */
-  if (*index > 0)
-  {
-    bckpb = ca_mem->ca_bckpbCrt;
-    if (bckpb != NULL && bckpb->cv_mem->cv_tstopset &&
-        t == bckpb->cv_mem->cv_tstop)
-    {
-      while (*index < ca_mem->ca_np - 1 && dt_mem[*index]->t == t)
-      {
-        (*index)++;
-        *newpoint = SUNTRUE;
-      }
-    }
-    else
-    {
-      while (*index > 1 && dt_mem[*index - 1]->t == t)
-      {
-        (*index)--;
-        *newpoint = SUNTRUE;
-      }
-    }
-    ca_mem->ca_ilast = *index;
   }
 
   return (CV_SUCCESS);
