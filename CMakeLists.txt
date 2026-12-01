@@ -85,13 +85,17 @@ if(MSVC)
   endforeach()
 endif()
 
+# Options from environment variables for all targets built in this project
+# (amici, the Python extension, C++ tests). Not exported.
+add_library(amici_build_options INTERFACE)
+
 # Debug build?
 if("$ENV{ENABLE_AMICI_DEBUGGING}" OR "$ENV{ENABLE_GCOV_COVERAGE}")
-  add_compile_options(-UNDEBUG)
+  target_compile_options(amici_build_options INTERFACE -UNDEBUG)
   if(MSVC)
-    add_compile_options(-DEBUG)
+    target_compile_options(amici_build_options INTERFACE -DEBUG)
   else()
-    add_compile_options(-O0 -g)
+    target_compile_options(amici_build_options INTERFACE -O0 -g)
   endif()
 endif()
 
@@ -109,11 +113,12 @@ endif()
 # Legacy environment variables from Python-sdist times
 if(DEFINED ENV{AMICI_CXXFLAGS})
   message(STATUS "Appending flags from AMICI_CXXFLAGS: $ENV{AMICI_CXXFLAGS}")
-  add_compile_options("$ENV{AMICI_CXXFLAGS}")
+  target_compile_options(amici_build_options INTERFACE "$ENV{AMICI_CXXFLAGS}")
 endif()
 if(DEFINED ENV{AMICI_LDFLAGS})
   message(STATUS "Appending flags from AMICI_LDFLAGS: $ENV{AMICI_LDFLAGS}")
-  link_libraries("$ENV{AMICI_LDFLAGS}")
+  # Not target_link_options: library flags (`-l...`) must follow the objects
+  target_link_libraries(amici_build_options INTERFACE "$ENV{AMICI_LDFLAGS}")
 endif()
 
 if(DEFINED ENV{SWIG})
@@ -242,6 +247,14 @@ set(AMICI_SRC_LIST
     $<$<BOOL:${HDF5_FOUND}>:src/hdf5.cpp>)
 
 add_library(${PROJECT_NAME} ${AMICI_SRC_LIST})
+# Not via target_link_libraries, which would require exporting
+# amici_build_options
+foreach(_prop COMPILE_OPTIONS COMPILE_DEFINITIONS LINK_OPTIONS)
+  set_property(
+    TARGET ${PROJECT_NAME}
+    APPEND
+    PROPERTY ${_prop} $<TARGET_PROPERTY:amici_build_options,INTERFACE_${_prop}>)
+endforeach()
 
 set(AMICI_CXX_OPTIONS
     ""
@@ -319,8 +332,9 @@ else()
 endif()
 
 if(AMICI_PYTHON_BUILD_EXT_ONLY)
-  add_compile_definitions("gsl_CONFIG_CONTRACT_VIOLATION_THROWS"
-                          "gsl_CONFIG_NARROW_THROWS_ON_TRUNCATION=1")
+  target_compile_definitions(
+    amici_build_options INTERFACE gsl_CONFIG_CONTRACT_VIOLATION_THROWS
+                                  gsl_CONFIG_NARROW_THROWS_ON_TRUNCATION=1)
 endif()
 
 if(NOT AMICI_PYTHON_BUILD_EXT_ONLY)

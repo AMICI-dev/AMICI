@@ -199,18 +199,20 @@ void IDASolver::sens_init_1(
     sx_ = sx0;
     sdx_ = sdx0;
     if (get_sensitivity_method() == SensitivityMethod::forward
-        && nplist() > 0) {
+        && !integrated_sens_idxs_.empty()) {
+        auto sx_integrated = get_integrated_sensitivities(sx_);
+        auto sdx_integrated = get_integrated_sensitivities(sdx_);
         if (get_sens_init_done()) {
             status = IDASensReInit(
                 solver_memory_.get(),
                 static_cast<int>(get_internal_sensitivity_method()),
-                sx_.get_nvector_array(), sdx_.get_nvector_array()
+                sx_integrated.data(), sdx_integrated.data()
             );
         } else {
             status = IDASensInit(
-                solver_memory_.get(), nplist(),
+                solver_memory_.get(), gsl::narrow<int>(sx_integrated.size()),
                 static_cast<int>(get_internal_sensitivity_method()), fsxdot,
-                sx_.get_nvector_array(), sdx_.get_nvector_array()
+                sx_integrated.data(), sdx_integrated.data()
             );
             set_sens_init_done();
         }
@@ -756,27 +758,33 @@ void IDASolver::reinit(
 void IDASolver::sens_reinit(
     AmiVectorArray const& yyS0, AmiVectorArray const& ypS0
 ) const {
+    if (computing_fsa()) {
+        check_non_integrated_sensitivities(yyS0);
+        check_non_integrated_sensitivities(ypS0);
+    }
+
     if (!sens_initialized_) {
         return;
     }
 
     auto ida_mem = static_cast<IDAMem>(solver_memory_.get());
+    auto const nsens = gsl::narrow<int>(integrated_sens_idxs_.size());
     /* Initialize znS[0] in the history array */
-    for (int is = 0; is < nplist(); is++)
+    for (int is = 0; is < nsens; is++)
         ida_mem->ida_cvals[is] = ONE;
     if (solver_was_called_F_)
         force_reinit_postprocess_F_ = true;
     sx_.copy(yyS0);
     sdx_.copy(ypS0);
+    auto sx_integrated = get_integrated_sensitivities(sx_);
+    auto sdx_integrated = get_integrated_sensitivities(sdx_);
     auto status = N_VScaleVectorArray(
-        nplist(), ida_mem->ida_cvals, sx_.get_nvector_array(),
-        ida_mem->ida_phiS[0]
+        nsens, ida_mem->ida_cvals, sx_integrated.data(), ida_mem->ida_phiS[0]
     );
     if (status != IDA_SUCCESS)
         throw IDAException(IDA_VECTOROP_ERR, "IDASensReInit");
     status = N_VScaleVectorArray(
-        nplist(), ida_mem->ida_cvals, sdx_.get_nvector_array(),
-        ida_mem->ida_phiS[1]
+        nsens, ida_mem->ida_cvals, sdx_integrated.data(), ida_mem->ida_phiS[1]
     );
     if (status != IDA_SUCCESS)
         throw IDAException(IDA_VECTOROP_ERR, "IDASensReInit");
@@ -838,15 +846,17 @@ void IDASolver::get_dky(realtype const t, int const k) const {
 
 void IDASolver::get_sens() const {
     realtype tDummy = 0;
-    int status
-        = IDAGetSens(solver_memory_.get(), &tDummy, sx_.get_nvector_array());
+    int status = IDAGetSens(
+        solver_memory_.get(), &tDummy, get_integrated_sensitivities(sx_).data()
+    );
     if (status != IDA_SUCCESS)
         throw IDAException(status, "IDAGetSens");
 }
 
 void IDASolver::get_sens_dky(realtype const t, int const k) const {
-    int status
-        = IDAGetSensDky(solver_memory_.get(), t, k, sx_.get_nvector_array());
+    int status = IDAGetSensDky(
+        solver_memory_.get(), t, k, get_integrated_sensitivities(sx_).data()
+    );
     if (status != IDA_SUCCESS)
         throw IDAException(status, "IDAGetSens");
 }
@@ -1101,10 +1111,11 @@ void IDASolver::calc_ic(realtype tout1) const {
     // IDACalcIC also computes consistent sensitivity initial conditions
     if (get_sensitivity_order() >= SensitivityOrder::first
         && get_sensitivity_method() == SensitivityMethod::forward
-        && nplist() > 0 && get_sens_init_done()) {
-        for (int ip = 0; ip < nplist(); ++ip) {
-            N_VScale(ONE, ida_mem->ida_phiS[0][ip], sx_.get_nvector(ip));
-            N_VScale(ONE, ida_mem->ida_phiS[1][ip], sdx_.get_nvector(ip));
+        && get_sens_init_done()) {
+        for (std::size_t is = 0; is < integrated_sens_idxs_.size(); ++is) {
+            auto const ip = integrated_sens_idxs_[is];
+            N_VScale(ONE, ida_mem->ida_phiS[0][is], sx_.get_nvector(ip));
+            N_VScale(ONE, ida_mem->ida_phiS[1][is], sdx_.get_nvector(ip));
         }
     }
 }
@@ -1681,7 +1692,7 @@ static int fJSparseB_ss(
  * @return status flag indicating successful execution
  */
 int fsxdot(
-    int /*Ns*/, realtype t, N_Vector x, N_Vector dx, N_Vector /*xdot*/,
+    int Ns, realtype t, N_Vector x, N_Vector dx, N_Vector /*xdot*/,
     N_Vector* sx, N_Vector* sdx, N_Vector* sxdot, void* user_data,
     N_Vector /*tmp1*/, N_Vector /*tmp2*/, N_Vector /*tmp3*/
 ) {
@@ -1690,11 +1701,18 @@ int fsxdot(
     Expects(typed_udata);
     auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
+    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
+    Expects(solver);
+    auto const& integrated_sens_idxs
+        = solver->get_integrated_sensitivity_indices();
 
-    for (int ip = 0; ip < model->nplist(); ip++) {
-        model->fsxdot(t, x, dx, ip, sx[ip], sdx[ip], sxdot[ip]);
+    for (int is = 0; is < Ns; is++) {
+        model->fsxdot(
+            t, x, dx, integrated_sens_idxs.at(is), sx[is], sdx[is], sxdot[is],
+            is == 0
+        );
         if (model->check_finite(
-                gsl::make_span(sxdot[ip]), ModelQuantity::sxdot, t
+                gsl::make_span(sxdot[is]), ModelQuantity::sxdot, t
             )
             != AMICI_SUCCESS)
             return AMICI_RECOVERABLE_ERROR;
