@@ -151,9 +151,11 @@ struct ModelStateDerived {
         , dJydy_total_(other.dJydy_total_)
         , dJydx_observable_(other.dJydx_observable_)
         , dJydp_observable_(other.dJydp_observable_)
+        , observable_rows_(other.observable_rows_)
         , plist_index_(other.plist_index_)
         , plist_index_for_(other.plist_index_for_)
         , plist_duplicates_(other.plist_duplicates_)
+        , all_observables_(other.all_observables_)
         , w_vector_(other.w_vector_)
         , w_vector_tmp_(other.w_vector_tmp_)
         , w_vector_tmp2_(other.w_vector_tmp2_) {
@@ -502,6 +504,12 @@ struct ModelStateDerived {
     SUNMatrixWrapper dJydp_observable_;
 
     /**
+     * Temporary storage of the rows (observables) of `dydx`, `dydp` or
+     * `dsigmaydp` to evaluate
+     */
+    std::vector<sunindextype> observable_rows_;
+
+    /**
      * Position of each model parameter in the parameter list, or -1
      * (dimension: `np`), for the parameter list `plist_index_for_`
      */
@@ -515,6 +523,9 @@ struct ModelStateDerived {
      * occurrence), for the parameter list `plist_index_for_`
      */
     std::vector<std::pair<int, int>> plist_duplicates_;
+
+    /** Indices of all observables (dimension: `ny`) */
+    std::vector<sunindextype> all_observables_;
 
     /** Temporary storage of a vector-`dxdotdw` product (dimension: `nw`) */
     std::vector<realtype> w_vector_;

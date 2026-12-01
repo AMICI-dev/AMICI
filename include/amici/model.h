@@ -2237,22 +2237,30 @@ class Model : public AbstractModel, public ModelDimensions {
     void fy(realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute partial derivative of observables \f$ y \f$ w.r.t. model
-     * parameters `p`.
+     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
+     * the model parameters `p` (the given rows of `dydp`).
      *
      * @param t Current timepoint
      * @param x Current state
+     * @param observables observable indices
      */
-    void fdydp(realtype t, AmiVector const& x);
+    void fdydp(
+        realtype t, AmiVector const& x,
+        gsl::span<sunindextype const> observables
+    );
 
     /**
-     * @brief Compute partial derivative of observables \f$ y \f$ w.r.t. state
-     * variables `x`.
+     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
+     * the state variables `x` (the given rows of `dydx`).
      *
      * @param t Current timepoint
      * @param x Current state
+     * @param observables observable indices
      */
-    void fdydx(realtype t, AmiVector const& x);
+    void fdydx(
+        realtype t, AmiVector const& x,
+        gsl::span<sunindextype const> observables
+    );
 
     /**
      * @brief Compute standard deviation of measurements.
@@ -2263,14 +2271,17 @@ class Model : public AbstractModel, public ModelDimensions {
     void fsigmay(int it, ExpData const* edata);
 
     /**
-     * @brief Compute partial derivative of standard deviation of measurements
-     * w.r.t. model parameters.
+     * @brief Compute partial derivative of the given standard deviations of
+     * measurements w.r.t. model parameters (the given rows of `dsigmaydp`).
      *
      * @param it Timepoint index
      * @param edata pointer to `amici::ExpData` data instance holding sigma
      * values
+     * @param observables observable (sigma) indices
      */
-    void fdsigmaydp(int it, ExpData const* edata);
+    void fdsigmaydp(
+        int it, ExpData const* edata, gsl::span<sunindextype const> observables
+    );
 
     /**
      * @brief Position of each model parameter in the parameter list

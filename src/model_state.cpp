@@ -1,5 +1,7 @@
 #include "amici/model_state.h"
 
+#include <numeric>
+
 namespace amici {
 
 ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
@@ -92,6 +94,8 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     dydp_ = SUNMatrixWrapper(dim.ny, dim.np, dim.ndydp, CSR_MAT, sunctx_);
     dsigmaydp_
         = SUNMatrixWrapper(dim.ny, dim.np, dim.ndsigmaydp, CSR_MAT, sunctx_);
+    all_observables_.resize(dim.ny);
+    std::iota(all_observables_.begin(), all_observables_.end(), 0);
 }
 
 } // namespace amici
