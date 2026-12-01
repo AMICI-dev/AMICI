@@ -1525,17 +1525,6 @@ void Model::get_event_sensitivity(
         check_finite(sz, ModelQuantity::sz, nplist());
 }
 
-void Model::get_unobserved_event_sensitivity(
-    gsl::span<realtype> sz, int const ie
-) {
-    check_buffer_size(sz, nz * nplist());
-
-    for (int iz = 0; iz < nz; ++iz)
-        if (z2event_.at(iz) == ie)
-            for (int ip = 0; ip < nplist(); ++ip)
-                sz[ip * nz + iz] = 0.0;
-}
-
 void Model::get_event_regularization(
     gsl::span<realtype> rz, int const ie, realtype const t, AmiVector const& x
 ) {
@@ -1656,15 +1645,17 @@ void Model::add_event_objective_sensitivity(
             derived_state_.dJzdp_[iJ + ip * nJ]
                 -= derived_state_.dJzdt_[iJ] * stau[ip];
 
-    // sJz           nJ x nplist()
+    write_event_objective_sensitivity(sx, sllh, s2llh);
+}
+
+void Model::write_event_objective_sensitivity(
+    AmiVectorArray const& sx, std::vector<realtype>& sllh,
+    std::vector<realtype>& s2llh
+) {
     // dJzdp         nJ x nplist()
     // dJzdx         nJ x nx_solver
     // sx            nx_solver x nplist()
-
-    // Compute dJzdx*sx for current 'ie'
     sx.flatten_to_vector(derived_state_.sx_);
-
-    // C := alpha*op(A)*op(B) + beta*C,
     set_nan_to_zero(derived_state_.dJzdx_);
     set_nan_to_zero(derived_state_.sx_);
     amici_dgemm(
@@ -1673,9 +1664,20 @@ void Model::add_event_objective_sensitivity(
         derived_state_.sx_.data(), nx_solver, 1.0, derived_state_.dJzdp_.data(),
         nJ
     );
-
-    // sJy += multResult + dJydp
     write_llh_sensitivity_slice(derived_state_.dJzdp_, sllh, s2llh);
+}
+
+void Model::add_event_objective_regularization_sensitivity(
+    std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
+    int const nroots, realtype const t, AmiVector const& x,
+    AmiVectorArray const& sx, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    fdJrzdx(ie, nroots, t, x, edata);
+    fdJrzdp(ie, nroots, t, x, edata);
+    write_event_objective_sensitivity(sx, sllh, s2llh);
 }
 
 void Model::get_adjoint_state_event_update(
@@ -1690,6 +1692,20 @@ void Model::get_adjoint_state_event_update(
     write_slice(derived_state_.dJzdt_, dJzdt);
 }
 
+void Model::add_adjoint_state_event_regularization_update(
+    gsl::span<realtype> dJrzdx, int const ie, int const nroots,
+    realtype const t, AmiVector const& x, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    check_buffer_size(dJrzdx, nJ * nx_solver);
+    fdJrzdx(ie, nroots, t, x, edata);
+    project_algebraic_objective_derivatives(t, x, derived_state_.dJzdx_, {});
+    for (int i = 0; i < nJ * nx_solver; ++i)
+        dJrzdx[i] += derived_state_.dJzdx_[i];
+}
+
 void Model::add_partial_event_objective_sensitivity(
     std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
     int const nroots, realtype const t, AmiVector const& x, ExpData const& edata
@@ -1702,6 +1718,26 @@ void Model::add_partial_event_objective_sensitivity(
         // DAEs: event outputs of algebraic states depend on the parameters
         // via the algebraic equations
         fdJzdx(ie, nroots, t, x, edata);
+        project_algebraic_objective_derivatives(
+            t, x, derived_state_.dJzdx_, derived_state_.dJzdp_
+        );
+    }
+
+    write_llh_sensitivity_slice(derived_state_.dJzdp_, sllh, s2llh);
+}
+
+void Model::add_partial_event_objective_regularization_sensitivity(
+    std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
+    int const nroots, realtype const t, AmiVector const& x, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    fdJrzdp(ie, nroots, t, x, edata);
+    if (has_algebraic_states()) {
+        // DAEs: root function values of algebraic states depend on the
+        // parameters via the algebraic equations
+        fdJrzdx(ie, nroots, t, x, edata);
         project_algebraic_objective_derivatives(
             t, x, derived_state_.dJzdx_, derived_state_.dJzdp_
         );
@@ -3118,7 +3154,7 @@ void Model::fdJzdt(
     AmiVector const& dx, ExpData const& edata
 ) {
     derived_state_.dJzdt_.assign(nJ, 0.0);
-    if (!nz || edata.nt() == 0 || t >= edata.get_timepoint(edata.nt() - 1))
+    if (!nz)
         return;
 
     fdJzdz(ie, nroots, t, x, edata);
@@ -3147,66 +3183,55 @@ void Model::fdJzdp(
     // dJzdz         nJ x nz x nztrue
     // dJzdsigmaz     nJ x nz x nztrue
     // dzdp          nz x nplist()
-    // drzdp         nz x nplist()
     // dJzdp         nJ x nplist()
 
     derived_state_.dJzdp_.assign(nJ * nplist(), 0.0);
 
     fdzdp(ie, t, x);
-    fdrzdp(ie, t, x);
     fdsigmazdp(ie, nroots, t, &edata);
     fdJzdz(ie, nroots, t, x, edata);
-    fdJrzdrz(ie, nroots, t, x, edata);
     fdJzdsigmaz(ie, nroots, t, x, edata);
-    fdJrzdsigmaz(ie, nroots, t, x, edata);
 
     set_nan_to_zero(derived_state_.dzdp_);
-    set_nan_to_zero(derived_state_.drzdp_);
     set_nan_to_zero(derived_state_.dsigmazdp_);
     set_nan_to_zero(derived_state_.dJzdz_);
-    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dJzdsigmaz_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nplist(),
+        {{&derived_state_.dJzdz_, &derived_state_.dzdp_},
+         {&derived_state_.dJzdsigmaz_, &derived_state_.dsigmazdp_}},
+        derived_state_.dJzdp_
+    );
+}
+
+void Model::fdJrzdp(
+    int const ie, int const nroots, realtype t, AmiVector const& x,
+    ExpData const& edata
+) {
+    if (!nz)
+        return;
+    // dJrzdrz       nJ x nz x nztrue
+    // dJrzdsigmaz   nJ x nz x nztrue
+    // drzdp         nz x nplist()
+    // dJzdp         nJ x nplist() (output buffer, shared with fdJzdp)
+
+    derived_state_.dJzdp_.assign(nJ * nplist(), 0.0);
+
+    fdrzdp(ie, t, x);
+    fdsigmazdp(ie, nroots, t, &edata);
+    fdJrzdrz(ie, nroots, t, x, edata);
+    fdJrzdsigmaz(ie, nroots, t, x, edata);
+
+    set_nan_to_zero(derived_state_.drzdp_);
+    set_nan_to_zero(derived_state_.dsigmazdp_);
+    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dJrzdsigmaz_);
-    for (int izt = 0; izt < nztrue; ++izt) {
-        if (z2event_.at(izt) != ie
-            || !edata.is_set_event_measurement(nroots, izt))
-            continue;
-
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
-            // with z
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJzdz_.at(izt * nz * nJ), nJ,
-                derived_state_.dzdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJzdsigmaz_.at(izt * nz * nJ), nJ,
-                derived_state_.dsigmazdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-        } else {
-            // with rz
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJrzdsigmaz_.at(izt * nz * nJ), nJ,
-                derived_state_.dsigmazdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJrzdrz_.at(izt * nz * nJ), nJ,
-                derived_state_.drzdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-        }
-    }
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nplist(),
+        {{&derived_state_.dJrzdsigmaz_, &derived_state_.dsigmazdp_},
+         {&derived_state_.dJrzdrz_, &derived_state_.drzdp_}},
+        derived_state_.dJzdp_
+    );
 }
 
 void Model::fdJzdx(
@@ -3222,37 +3247,58 @@ void Model::fdJzdx(
     derived_state_.dJzdx_.assign(nJ * nx_solver, 0.0);
 
     fdJzdz(ie, nroots, t, x, edata);
-    fdJrzdrz(ie, nroots, t, x, edata);
     fdzdx(ie, t, x);
-    fdrzdx(ie, t, x);
 
     set_nan_to_zero(derived_state_.dJzdz_);
-    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dzdx_);
-    set_nan_to_zero(derived_state_.drzdx_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nx_solver,
+        {{&derived_state_.dJzdz_, &derived_state_.dzdx_}}, derived_state_.dJzdx_
+    );
+}
 
+void Model::fdJrzdx(
+    int const ie, int const nroots, realtype const t, AmiVector const& x,
+    ExpData const& edata
+) {
+    // dJrzdrz       nJ x nz        x nztrue
+    // drzdx         nz x nx_solver
+    // dJzdx         nJ x nx_solver (output buffer, shared with fdJzdx)
+    if (!nz)
+        return;
+
+    derived_state_.dJzdx_.assign(nJ * nx_solver, 0.0);
+
+    fdJrzdrz(ie, nroots, t, x, edata);
+    fdrzdx(ie, t, x);
+
+    set_nan_to_zero(derived_state_.dJrzdrz_);
+    set_nan_to_zero(derived_state_.drzdx_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nx_solver,
+        {{&derived_state_.dJrzdrz_, &derived_state_.drzdx_}},
+        derived_state_.dJzdx_
+    );
+}
+
+void Model::add_measured_event_objective_terms(
+    int const ie, int const nroots, ExpData const& edata, int const ncols,
+    std::initializer_list<
+        std::pair<std::vector<realtype> const*, std::vector<realtype> const*>>
+        terms,
+    std::vector<realtype>& out
+) {
     for (int izt = 0; izt < nztrue; ++izt) {
         if (z2event_.at(izt) != ie
             || !edata.is_set_event_measurement(nroots, izt))
             continue;
 
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
-            // z
+        for (auto const& [dJdo, dodv] : terms) {
             amici_dgemm(
                 BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nx_solver, nz, 1.0,
-                &derived_state_.dJzdz_.at(izt * nz * nJ), nJ,
-                derived_state_.dzdx_.data(), nz, 1.0,
-                derived_state_.dJzdx_.data(), nJ
-            );
-        } else {
-            // rz
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nx_solver, nz, 1.0,
-                &derived_state_.dJrzdrz_.at(izt * nz * nJ), nJ,
-                derived_state_.drzdx_.data(), nz, 1.0,
-                derived_state_.dJzdx_.data(), nJ
+                BLASTranspose::noTrans, nJ, ncols, nz, 1.0,
+                &dJdo->at(izt * nz * nJ), nJ, dodv->data(), nz, 1.0, out.data(),
+                nJ
             );
         }
     }

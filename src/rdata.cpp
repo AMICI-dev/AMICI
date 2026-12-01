@@ -391,6 +391,17 @@ void ReturnData::process_forward_problem(
                 disc.root_info, model, simulation_state.sol, disc.stau, edata
             );
         }
+
+        if (auto const& filled = fwd.get_filled_event_outputs()) {
+            Expects(nroots_ == filled->first_slot);
+            model.set_model_state(filled->state.mod);
+            for (auto const [ie, iroot] :
+                 filled_event_slots(filled->first_slot, nmaxevent)) {
+                get_filled_event_output(
+                    ie, iroot, model, filled->state.sol, edata
+                );
+            }
+        }
     }
 }
 
@@ -472,13 +483,6 @@ void ReturnData::get_event_output(
         /* get event output */
         if (!z.empty())
             model.get_event(slice(z, nroots_.at(ie), nz), ie, sol.t, sol.x);
-        /* if called from fillEvent at last timepoint,
-         then also get the root function value */
-        if (sol.t == model.get_timepoint(nt - 1))
-            if (!rz.empty())
-                model.get_event_regularization(
-                    slice(rz, nroots_.at(ie), nz), ie, sol.t, sol.x
-                );
 
         if (edata) {
             if (!sigmaz.empty())
@@ -486,19 +490,10 @@ void ReturnData::get_event_output(
                     slice(sigmaz, nroots_.at(ie), nz), ie, nroots_.at(ie),
                     sol.t, edata
                 );
-            if (!isnan(llh)) {
-                if (sol.t == model.get_timepoint(nt - 1)) {
-                    // The event did not occur until the last timepoint: only
-                    // the root function value enters the likelihood.
-                    model.add_event_objective_regularization(
-                        llh, ie, nroots_.at(ie), sol.t, sol.x, *edata
-                    );
-                } else {
-                    model.add_event_objective(
-                        llh, ie, nroots_.at(ie), sol.t, sol.x, *edata
-                    );
-                }
-            }
+            if (!isnan(llh))
+                model.add_event_objective(
+                    llh, ie, nroots_.at(ie), sol.t, sol.x, *edata
+                );
         }
 
         if (sensi >= SensitivityOrder::first) {
@@ -519,27 +514,63 @@ void ReturnData::get_event_output(
     }
 }
 
+void ReturnData::get_filled_event_output(
+    int const ie, int const iroot, Model& model, SolutionState const& sol,
+    ExpData const* edata
+) {
+    Expects(iroot == nroots_.at(ie));
+    // The event outputs are evaluated at the given state, and only the root
+    // function values enter the likelihood. Their sensitivities don't depend
+    // on the event time, and `sz` remains zero.
+    if (!z.empty())
+        model.get_event(slice(z, iroot, nz), ie, sol.t, sol.x);
+    if (!rz.empty())
+        model.get_event_regularization(slice(rz, iroot, nz), ie, sol.t, sol.x);
+
+    if (edata) {
+        if (!sigmaz.empty())
+            model.get_event_sigma(
+                slice(sigmaz, iroot, nz), ie, iroot, sol.t, edata
+            );
+        if (!isnan(llh))
+            model.add_event_objective_regularization(
+                llh, ie, iroot, sol.t, sol.x, *edata
+            );
+    }
+
+    if (sensi >= SensitivityOrder::first) {
+        if (sensi_meth == SensitivityMethod::forward) {
+            if (!srz.empty())
+                model.get_event_regularization_sensitivity(
+                    slice(srz, iroot, nz * nplist), ie, sol.t, sol.x, sol.sx
+                );
+            if (edata && !sllh.empty())
+                model.add_event_objective_regularization_sensitivity(
+                    sllh, s2llh, ie, iroot, sol.t, sol.x, sol.sx, *edata
+                );
+        } else if (edata && !sllh.empty()) {
+            model.add_partial_event_objective_regularization_sensitivity(
+                sllh, s2llh, ie, iroot, sol.t, sol.x, *edata
+            );
+        }
+        if (edata && !ssigmaz.empty())
+            model.get_event_sigma_sensitivity(
+                slice(ssigmaz, iroot, nz * nplist), ie, iroot, sol.t, edata
+            );
+    }
+    nroots_.at(ie)++;
+}
+
 void ReturnData::get_event_sensis_fsa(
-    int ie, Model& model, SolutionState const& sol,
+    int const ie, Model& model, SolutionState const& sol,
     std::vector<realtype> const& stau, ExpData const* edata
 ) {
-    // Not set for the outputs of events that did not occur, which don't
-    // depend on the event time.
+    // Not computed for models without state variables (see
+    // `Solver::computing_fsa`).
     std::vector<realtype> const no_stau(stau.empty() ? nplist : 0, 0.0);
     auto const& stau_ = stau.empty() ? no_stau : stau;
 
-    if (sol.t == model.get_timepoint(nt - 1)) {
-        // call from fillEvent at last timepoint
-        if (!sz.empty())
-            model.get_unobserved_event_sensitivity(
-                slice(sz, nroots_.at(ie), nz * nplist), ie
-            );
-        if (!srz.empty())
-            model.get_event_regularization_sensitivity(
-                slice(srz, nroots_.at(ie), nz * nplist), ie, sol.t, sol.x,
-                sol.sx
-            );
-    } else if (!sz.empty()) {
+    if (!sz.empty()) {
         model.get_event_sensitivity(
             slice(sz, nroots_.at(ie), nz * nplist), ie, sol.t, sol.x, sol.sx,
             sol.dx, stau_
