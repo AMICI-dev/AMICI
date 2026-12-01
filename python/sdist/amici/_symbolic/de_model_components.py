@@ -2,8 +2,8 @@
 
 import abc
 import numbers
-from collections.abc import Callable, Iterable
-from typing import SupportsFloat
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any, SupportsFloat
 
 import sympy as sp
 
@@ -1016,3 +1016,52 @@ symbol_to_type = {
     SymbolId.NOISE_PARAMETER: NoiseParameter,
     SymbolId.OBSERVABLE_PARAMETER: ObservableParameter,
 }
+
+
+def components_from_symbols(
+    symbols: dict[SymbolId, dict[sp.Symbol, dict[str, Any]]],
+) -> Iterator[ModelQuantity]:
+    """Create model components from a symbol dictionary.
+
+    :param symbols:
+        The symbol dictionary, as created by the model importers: for each
+        :class:`SymbolId`, the properties of the respective symbols.
+        Each entry becomes a component of the type corresponding to its
+        :class:`SymbolId`, see ``symbol_to_type``. Only the properties
+        that are arguments of the respective component constructor are
+        used; others (e.g., ``dist`` of log-likelihoods) are ignored.
+    :returns:
+        The model components, in the order of the symbol dictionary.
+    """
+    for symbol_name in symbols:
+        # the constructor arguments other than `symbol`
+        args = ["name"]
+
+        if symbol_name == SymbolId.SPECIES:
+            args += ["dt", "init"]
+        elif symbol_name == SymbolId.ALGEBRAIC_STATE:
+            args += ["init"]
+        else:
+            args += ["value"]
+
+        if symbol_name == SymbolId.EVENT:
+            args += [
+                "assignments",
+                "initial_value",
+                "priority",
+                "use_values_from_trigger_time",
+            ]
+        elif symbol_name == SymbolId.OBSERVABLE:
+            args += ["noise_distribution", "measurement_symbol"]
+        elif symbol_name == SymbolId.EVENT_OBSERVABLE:
+            args += [
+                "event",
+                "measurement_symbol",
+                "regularization_symbol",
+                "noise_distribution",
+            ]
+
+        for var_id, var in symbols[symbol_name].items():
+            yield symbol_to_type[symbol_name](
+                symbol=var_id, **{k: v for k, v in var.items() if k in args}
+            )
