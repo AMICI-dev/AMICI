@@ -872,7 +872,9 @@ class Event(ModelQuantity):
             if (assignment := self._assignments.get(x_i)) is not None:
                 if substitute_expressions is not None:
                     assignment = substitute_expressions(assignment)
-                return assignment.subs(x_to_x_eval) - x_i
+                # single traversal (`subs` would traverse the expression
+                #  once per state)
+                return assignment.xreplace(x_to_x_eval) - x_i
             else:
                 return sp.Float(0.0)
 
