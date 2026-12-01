@@ -132,5 +132,7 @@ endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
   set(_install_build_depends BUILD_DEPENDS _amici)
 endif()
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/amici.py $<TARGET_FILE:_amici>
-        DESTINATION . ${_install_build_depends})
+install(
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/amici.py $<TARGET_FILE:_amici>
+  DESTINATION .
+  ${_install_build_depends})

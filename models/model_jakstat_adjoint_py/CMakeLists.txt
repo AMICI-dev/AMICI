@@ -24,7 +24,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # try_compile() per flag, on every single model configure) and just gate
 # on the compiler family.
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-  string(APPEND CMAKE_CXX_FLAGS " -Wall -Wno-unused-function -Wno-unused-variable")
+  string(APPEND CMAKE_CXX_FLAGS
+         " -Wall -Wno-unused-function -Wno-unused-variable")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     string(APPEND CMAKE_CXX_FLAGS " -Wno-unused-but-set-variable")
   endif()
@@ -49,10 +50,11 @@ endif()
 find_package(Amici 1.2.0 REQUIRED HINTS
              ${CMAKE_CURRENT_LIST_DIR}/../../build)
 message(STATUS "Found AMICI ${Amici_DIR}")
-set_target_properties(Upstream::amici PROPERTIES
-    MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
-    MAP_IMPORTED_CONFIG_RELEASE Release
-    MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
+set_target_properties(
+  Upstream::amici
+  PROPERTIES MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
+             MAP_IMPORTED_CONFIG_RELEASE Release
+             MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
 
 # Debug build?
 if("$ENV{ENABLE_AMICI_DEBUGGING}" OR "$ENV{ENABLE_GCOV_COVERAGE}")
@@ -105,7 +107,7 @@ add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 
 # ${PROJECT_NAME} might already be "model"
 if(NOT TARGET model)
-    add_library(model ALIAS ${PROJECT_NAME})
+  add_library(model ALIAS ${PROJECT_NAME})
 endif()
 
 # Some special functions require boost
