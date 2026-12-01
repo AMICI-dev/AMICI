@@ -50,6 +50,20 @@ Glossary
     ODE
         Ordinary Differential Equation
 
+    output parameters
+        In AMICI, *output parameters* are :term:`free parameters` that the
+        model state does not depend on. They only occur in the observation
+        model, i.e., in observables and their noise models, but neither in the
+        model equations, the initial conditions, nor in event triggers or
+        event assignments. A typical example are scaling and offset parameters
+        of observables. A simulation only depends on an output parameter if an
+        observable that depends on it is measured. Output parameters are
+        determined during model import. When simulating :term:`PEtab` version
+        2 problems, sensitivities with respect to an output parameter are
+        only computed for the experiments it affects. The state sensitivities
+        with respect to output parameters are zero, and their sensitivity
+        equations are not integrated during forward sensitivity analysis.
+
     PEtab
         `PEtab <https://github.com/PEtab-dev/PEtab>`_ is a format for
         specifying parameter estimation problems. It is based on an
