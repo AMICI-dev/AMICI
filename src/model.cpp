@@ -2274,6 +2274,11 @@ int Model::check_finite(
     // check flat array, to see if there are any issues
     // (faster, in particular for sparse arrays)
     auto m_flat = gsl::make_span(m);
+    if (SUNMatGetID(m) == SUNMATRIX_SPARSE) {
+        // A sparse matrix may have storage for more entries than it has.
+        //  That storage is not necessarily initialized.
+        m_flat = m_flat.first(SM_INDEXPTRS_S(m)[SM_NP_S(m)]);
+    }
     auto it = std::ranges::find_if(m_flat, [](realtype x) {
         return !std::isfinite(x);
     });
@@ -3586,7 +3591,11 @@ void Model::fdwdx(realtype const t, realtype const* x, bool include_static) {
     if (!dwdx_hierarchical_0.data() || !dwdx_hierarchical_0.capacity())
         return;
 
-    for (int irecursion = 1; irecursion <= w_recursion_depth; irecursion++) {
+    // Static expressions don't depend on x, and only depend on other static
+    // expressions. Therefore, only chains through dynamic expressions
+    // contribute.
+    for (int irecursion = 1; irecursion <= dwdx_recursion_depth();
+         irecursion++) {
         derived_state_.dwdw_.sparse_multiply(
             derived_state_.dwdx_hierarchical_.at(irecursion),
             derived_state_.dwdx_hierarchical_.at(irecursion - 1)

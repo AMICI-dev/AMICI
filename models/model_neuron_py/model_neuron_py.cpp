@@ -78,6 +78,11 @@ std::array<int, 2> state_idxs_solver = {
     0, 1
 };
 
+// sorted in ascending order
+extern const std::array<int, 0> output_parameter_idxs = {
+    
+};
+
 // clang-format on
 
 } // namespace amici::model_model_neuron_py

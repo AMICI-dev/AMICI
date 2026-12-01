@@ -130,11 +130,12 @@ def get_extensions():
         cmake_build_type=build_type,
         cmake_configure_options=[
             *global_cmake_configure_options,
-            "-Werror=dev"
-            # Turn warnings into errors on GitHub Actions,
-            #  match original repo and forks with default name
+            # Turn CMake author warnings into errors on GitHub Actions,
+            #  match original repo and forks with default name.
+            #  CMake<4.4 ignores this option.
+            "-Werror=author"
             if os.environ.get("GITHUB_REPOSITORY", "").endswith("/AMICI")
-            else "-Wno-error=dev",
+            else "-Wno-error=author",
             "-DAMICI_PYTHON_BUILD_EXT_ONLY=ON",
             f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}",
             f"-DCMAKE_PREFIX_PATH='{';'.join(cmake_prefix_path)}'",

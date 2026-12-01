@@ -351,9 +351,6 @@ class DEExporter:
             if is_used is not None and not is_used(mangled):
                 continue
             lines.append(f"    const realtype {mangled} = {name}[{index}];")
-            if name == "stau":
-                # all entries share the same symbol; only declare it once
-                break
 
         return lines
 
@@ -586,16 +583,9 @@ class DEExporter:
 
         if len(values):
             if function in multiobs_functions:
-                # without the padding
-                length = (
-                    f"{function}.num_indexptrs() + 1"
-                    if indextype == "colptrs"
-                    else f"{function}.capacity()"
-                )
                 lines.append(
                     f"    {function}.set_{setter}"
-                    f"(gsl::make_span({static_array_name}[index])"
-                    f".first({length}));"
+                    f"(gsl::make_span({static_array_name}[index]));"
                 )
             else:
                 lines.append(
@@ -720,6 +710,37 @@ class DEExporter:
                 if not smart_is_zero_matrix(equations[ie])
             }
             lines.extend(get_switch_statement("ie", cases, 1))
+
+        elif function in ("stau", "deltasx"):
+            # Per event, `equations` holds the terms that are the same for
+            #  all parameters. The explicit parameter dependence is added for
+            #  those parameters that have one.
+            explicit_equations = self.model.eq(
+                "stau_explicit" if function == "stau" else "ddeltaxdp"
+            )
+            outer_cases = {}
+            for ie, (shared, explicit) in enumerate(
+                zip(equations, explicit_equations, strict=True)
+            ):
+                inner_lines = self._code_printer._get_sym_lines_array(
+                    shared, function, 0
+                )
+                explicit_by_par: dict[int, dict[int, sp.Expr]] = {}
+                for (index, ipar), formula in explicit.todok().items():
+                    explicit_by_par.setdefault(ipar, {})[index] = formula
+                inner_cases = {
+                    ipar: self._code_printer._get_sym_lines_array(
+                        sp.Matrix([formulas[i] for i in sorted(formulas)]),
+                        function,
+                        0,
+                        indices=sorted(formulas),
+                        accumulate=True,
+                    )
+                    for ipar, formulas in sorted(explicit_by_par.items())
+                }
+                inner_lines.extend(get_switch_statement("ip", inner_cases, 0))
+                outer_cases[ie] = inner_lines
+            lines.extend(get_switch_statement("ie", outer_cases, 1))
 
         elif function in event_sensi_functions:
             outer_cases = {}
@@ -1003,6 +1024,8 @@ class DEExporter:
                 return f"\n{' ' * 18}{lst}\n{' ' * 14}"
             return ""
 
+        output_parameter_idxs = self.model.output_parameter_indices()
+
         tpl_data = {
             "MODEL_TYPE_LOWER": model_type.lower(),
             "MODEL_TYPE_UPPER": model_type,
@@ -1125,9 +1148,14 @@ class DEExporter:
             "REINIT_FIXPAR_INITCOND": AmiciCxxCodePrinter.print_bool(
                 self.allow_reinit_fixpar_initcond
             ),
+            "N_OUTPUT_PARAMETERS": len(output_parameter_idxs),
+            "OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST": ", ".join(
+                map(str, output_parameter_idxs)
+            ),
             "AMICI_VERSION_STRING": __version__,
             "AMICI_COMMIT_STRING": __commit__,
             "W_RECURSION_DEPTH": self.model._w_recursion_depth,
+            "W_RECURSION_DEPTH_DYNAMIC": self.model.w_recursion_depth_dynamic,
             "EVENT_LIST_INITIALIZER": event_initializer_list(),
             "Z2EVENT": ", ".join(map(str, self.model._z2event)),
             "ID": ", ".join(
@@ -1353,7 +1381,12 @@ class DEExporter:
         apply_template(
             TEMPLATE_DIR / "__init__.template.py",
             Path(self.model_path, self.model_name, "__init__.py"),
-            template_data,
+            template_data
+            | {
+                "OUTPUT_PARAMETER_OBSERVABLES": repr(
+                    self.model.output_parameter_observables()
+                ),
+            },
         )
 
     def set_paths(self, output_dir: str | Path | None = None) -> None:

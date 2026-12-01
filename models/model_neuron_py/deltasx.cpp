@@ -19,19 +19,14 @@ void deltasx_model_neuron_py(realtype *deltasx, const realtype t, const realtype
 
     switch(ie) {
         case 0:
+            deltasx[0] = stau0_*xdot_pre0_ + stau0_*(dvdt_ - xdot_pre0_) - sx0_;
+            deltasx[1] = -stau0_*xdot_eval1_ + stau0_*xdot_pre1_ + stau0_*(dudt_ - xdot_pre1_) - sx1_ + sx_eval1_;
             switch(ip) {
-                case 0:
-                case 1:
-                    deltasx[0] = stau0_*xdot_pre0_ + stau0_*(dvdt_ - xdot_pre0_) - sx0_;
-                    deltasx[1] = -stau0_*xdot_eval1_ + stau0_*xdot_pre1_ + stau0_*(dudt_ - xdot_pre1_) - sx1_ + sx_eval1_;
-                    break;
                 case 2:
-                    deltasx[0] = stau0_*xdot_pre0_ + stau0_*(dvdt_ - xdot_pre0_) - sx0_ - 1;
-                    deltasx[1] = -stau0_*xdot_eval1_ + stau0_*xdot_pre1_ + stau0_*(dudt_ - xdot_pre1_) - sx1_ + sx_eval1_;
+                    deltasx[0] += -1;
                     break;
                 case 3:
-                    deltasx[0] = stau0_*xdot_pre0_ + stau0_*(dvdt_ - xdot_pre0_) - sx0_;
-                    deltasx[1] = -stau0_*xdot_eval1_ + stau0_*xdot_pre1_ + stau0_*(dudt_ - xdot_pre1_) - sx1_ + sx_eval1_ + 1;
+                    deltasx[1] += 1;
                     break;
             }
             break;
