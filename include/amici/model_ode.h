@@ -477,6 +477,17 @@ class Model_ODE : public Model {
     void fdxdotdw(realtype t, const_N_Vector x);
 
     /**
+     * @brief Partial derivative of dx/dt wrt model parameters p, without the
+     * chain rule through w (stored in `dxdotdp_explicit`)
+     *
+     * Requires `w` for the current state.
+     *
+     * @param t timepoint
+     * @param x_pos Vector with the (positified) states
+     */
+    void fdxdotdp_explicit(realtype t, const_N_Vector x_pos);
+
+    /**
      * @brief Explicit sensitivity of dx/dt wrt model parameters p
      *
      * @param t timepoint

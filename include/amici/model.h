@@ -2485,6 +2485,33 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdwdp(realtype t, realtype const* x, bool include_static = true);
 
     /**
+     * @brief Compute `w`, `dwdw`, and the parameter derivative of `w` without
+     * the chain rule through `dwdw` (stored in `dwdp_hierarchical_[0]`).
+     *
+     * @param t Timepoint
+     * @param x Array with the states
+     * @param include_static Whether to (re-)evaluate only dynamic expressions
+     * (false) or also static expressions (true).
+     */
+    void fdwdp_partial(realtype t, realtype const* x, bool include_static);
+
+    /**
+     * @brief Add the product of a vector and the parameter derivative of `w`
+     * for the parameters in the parameter list: `c += (v^T * dwdp)[plist]`.
+     *
+     * `dwdp` is the total derivative as computed by fdwdp. It is not formed:
+     * the chain rule through `dwdw` is applied to `v` instead, which avoids
+     * the sparse matrix-matrix products of fdwdp. Derivatives of expressions
+     * that do not contribute (zero entries of `v` and of the chain applied to
+     * it) are not used. Requires the values of fdwdp_partial for the current
+     * state.
+     *
+     * @param c Output vector (dimension: `nplist`), values are added
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void add_vector_dwdp_product(gsl::span<realtype> c, gsl::span<realtype> v);
+
+    /**
      * @brief Compute state derivative for recurring terms in xdot.
      *
      * @param t Timepoint

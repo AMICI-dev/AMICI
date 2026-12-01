@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -620,6 +621,36 @@ TEST_F(SunMatrixWrapperTest, DenseMultiply) {
     auto c(a); // copy c
     A.multiply(c, b);
     checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply");
+}
+
+TEST_F(SunMatrixWrapperTest, TransposeMultiply) {
+    auto A_sparse = SUNMatrixWrapper(A, 0.0, CSC_MAT);
+
+    // c = b + A^T a
+    auto c(b);
+    A_sparse.transpose_multiply(c, a);
+    checkEqualArray({1.7505, 1.2744}, c, TEST_ATOL, TEST_RTOL, "all columns");
+
+    // c = b[::-1] + A[:, {1, 0}]^T a
+    std::vector<double> c_reordered{b[1], b[0]};
+    std::vector<int> const cols{1, 0};
+    A_sparse.transpose_multiply(c_reordered, a, cols);
+    checkEqualArray(
+        {1.2744, 1.7505}, c_reordered, TEST_ATOL, TEST_RTOL, "columns"
+    );
+
+    // rows for which the vector is zero are skipped, even if not finite
+    A_sparse.set_data(2, std::numeric_limits<double>::quiet_NaN());
+    std::vector<double> c_nan{0.0, 0.0};
+    std::vector<double> const a_zero{0.82, 0.91, 0.0};
+    A_sparse.transpose_multiply(c_nan, a_zero);
+    checkEqualArray(
+        {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_nan,
+        TEST_ATOL, TEST_RTOL, "zero rows skipped"
+    );
+
+    // dense matrices are not supported
+    ASSERT_THROW(A.transpose_multiply(c, a), std::domain_error);
 }
 
 TEST_F(SunMatrixWrapperTest, StdVectorCtor) {

@@ -409,6 +409,24 @@ class SUNMatrixWrapper {
     ) const;
 
     /**
+     * @brief Perform transposed matrix vector multiplication c += A^T*b, or
+     * c += A[:,cols]^T*b
+     *
+     * Only implemented for sparse matrices in CSC format. Entries of A in rows
+     * for which `b` is zero are skipped, as for structural zeros of A. Thus,
+     * non-finite values in those rows do not propagate to `c`.
+     *
+     * @param c output vector (length: number of columns, or of `cols` if
+     * given), may already contain values
+     * @param b multiplication vector (length: number of rows)
+     * @param cols columns of A to multiply with (all columns if empty)
+     */
+    void transpose_multiply(
+        gsl::span<realtype> c, gsl::span<realtype const> b,
+        gsl::span<int const> cols = {}
+    ) const;
+
+    /**
      * @brief Perform reordered matrix vector multiplication c += A[:,cols]*b
      *
      * @param c output vector, may already contain values
