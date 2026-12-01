@@ -110,3 +110,7 @@ def test_evaluate(rdata_by_id_fixture):
         expr0 + state1 * observable0,
         evaluate(f"{expr0_id} + {state1_id} * {observable0_id}", rdata=rdata),
     )
+
+    # functions that numpy, but not sympy, would evaluate
+    with pytest.raises(ValueError, match="unsupported functions: diff"):
+        evaluate(f"diff({state1_id})", rdata=rdata)
