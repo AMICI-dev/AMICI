@@ -28,6 +28,17 @@ set(gtest_force_shared_crt
 # targets.
 add_subdirectory(${CMAKE_CURRENT_BINARY_DIR}/googletest-src
                  ${CMAKE_CURRENT_BINARY_DIR}/googletest-build EXCLUDE_FROM_ALL)
+# Same compile options as for the tests. Not via target_link_libraries, which
+# would break googletest's install(EXPORT).
+foreach(_tgt gtest gtest_main)
+  foreach(_prop COMPILE_OPTIONS COMPILE_DEFINITIONS)
+    set_property(
+      TARGET ${_tgt}
+      APPEND
+      PROPERTY ${_prop}
+               $<TARGET_PROPERTY:amici_build_options,INTERFACE_${_prop}>)
+  endforeach()
+endforeach()
 
 # ------------------------------------------------------------------------------
 # AMICI C++ tests
@@ -55,7 +66,10 @@ endif()
 add_subdirectory(unittests)
 
 include(ExternalProject)
-
+# The models are not installed, so INSTALL_DIR is irrelevant
+if(POLICY CMP0225)
+  cmake_policy(SET CMP0225 NEW)
+endif()
 
 # Amici testing library
 add_library(amici-testing-py testfunctions.cpp)
@@ -68,7 +82,8 @@ target_include_directories(amici-testing-py PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(
   amici-testing-py
   PUBLIC Upstream::amici
-  PUBLIC gtest_main)
+  PUBLIC gtest_main
+  PUBLIC amici_build_options)
 
 
 # Names of models for which tests are to be run
