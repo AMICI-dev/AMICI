@@ -389,6 +389,116 @@ def test_model_import_swig_version_mismatch(sbml_example_presimulation_module):
     assert "(1, 2, 3)" in result.stdout
 
 
+def _run_python(script: str) -> str:
+    """Run `script` in a fresh interpreter, turning warnings into errors.
+
+    Returns the script's stdout.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "error",
+            # as in pytest.ini (SWIG-generated extensions, e.g. libsbml)
+            "-W",
+            "ignore:builtin type:DeprecationWarning",
+            "-c",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def test_import_amici_is_lazy():
+    """`import amici` does not import the heavy model import machinery."""
+    assert (
+        _run_python(
+            "import sys, amici\n"
+            "print(sorted({'sympy', 'libsbml', 'amici.importers.sbml'}"
+            " & set(sys.modules)))\n"
+        ).strip()
+        == "[]"
+    )
+    # the lazy attributes are still available without warnings
+    _run_python(
+        "import amici\n"
+        "from amici import MeasurementChannel, SbmlImporter\n"
+        "from amici.importers.sbml import assignment_rules_to_observables\n"
+        "assert amici.SbmlImporter is SbmlImporter\n"
+        "assert amici.assignment_rules_to_observables "
+        "is assignment_rules_to_observables\n"
+        "assert amici.MeasurementChannel is MeasurementChannel\n"
+        "assert 'SbmlImporter' in dir(amici)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_input_hash",
+        "_model_dir",
+        "_symbolic",
+        "constants",
+        "exporters",
+        "importers",
+        "logging",
+        "JAXModel",
+        # nested, after importing the parent package (but not the submodule)
+        "exporters._mangling",
+        "exporters.sundials",
+        "exporters.sundials.cxx_functions",
+        "exporters.sundials.cxxcodeprinter",
+        "importers._observation_model",
+        "importers.sbml",
+        "importers.utils",
+    ],
+)
+def test_implicit_submodule_access_deprecated(name):
+    """Implicit access to formerly eagerly imported submodules warns."""
+    parent = name.rpartition(".")[0]
+    script = (
+        "import warnings, amici\n"
+        + (f"import amici.{parent}\n" if parent else "")
+        + "with warnings.catch_warnings(record=True) as w:\n"
+        "    warnings.simplefilter('always')\n"
+        f"    obj = amici.{name}\n"
+        f"w = [x for x in w if '`amici.{name}`' in str(x.message)]\n"
+        "assert len(w) == 1, w\n"
+        "assert issubclass(w[0].category, DeprecationWarning)\n"
+        "assert w[0].filename == '<string>', w[0].filename\n"
+        "print(type(obj).__name__)\n"
+    )
+    expected = "type" if name == "JAXModel" else "module"
+    assert _run_python(script).strip() == expected
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "import amici.importers.sbml\namici.importers.sbml.SbmlImporter\n",
+        "from amici import constants\nconstants.SymbolId\n",
+        "from amici import _symbolic, logging\nlogging.get_logger\n",
+    ],
+)
+def test_explicit_submodule_import_no_warning(script):
+    """No deprecation warning after importing the submodule explicitly."""
+    _run_python(f"import amici\n{script}")
+
+
+def test_submodule_access_after_lazy_attribute():
+    """Lazy attributes import all formerly imported submodules."""
+    _run_python(
+        "import amici\n"
+        "amici.MeasurementChannel\n"
+        "amici.importers.sbml.SbmlImporter\n"
+        "amici.constants.SymbolId\n"
+    )
+
+
 def _assert_valid_matching(edges, matching):
     """Check that `matching` is a matching in the bipartite graph `edges`."""
     assert all(right in edges[left] for left, right in matching.items())
