@@ -3408,7 +3408,8 @@ class DEModel:
         topo_expr_syms = tuple(w_toposorted)
         new_order = [old_syms.index(s) for s in topo_expr_syms]
         self._expressions = [self._expressions[i] for i in new_order]
-        self._syms["w"] = sp.Matrix(topo_expr_syms)
-        self._eqs["w"] = sp.Matrix(list(w_toposorted.values()))
+        # regenerated on demand, from the expressions' values at that time
+        self._syms.pop("w", None)
+        self._eqs.pop("w", None)
 
         return w_toposorted

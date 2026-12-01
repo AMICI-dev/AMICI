@@ -7,6 +7,7 @@ boost.
 import amici
 import numpy as np
 import pytest
+import sympy as sp
 from amici import MeasurementChannel as MC
 from amici import SbmlImporter
 from amici.importers.antimony import antimony2amici, antimony2sbml
@@ -267,6 +268,33 @@ def test_rateof_with_expression_dependent_rate(tempdir):
     assert_array_almost_equal_nulp(
         rdata.by_id("S2"), 2 * rdata.by_id("S1"), 10
     )
+
+
+def test_rateof_with_piecewise_expression():
+    """Model expressions are up to date after the reordering due to rateOf.
+
+    The piecewise condition must be replaced by the Heaviside variable that
+    is updated at the corresponding events.
+    """
+    ant_model = """
+    model test_rateof_with_piecewise_expression
+        species S = 1;
+        k = 1;
+        J0: -> S; k;
+        # `rateOf` triggers `DEModel.toposort_expressions(reorder=True)`
+        b := a * 2;
+        a := piecewise(1, S > 2, 0) + rateOf(S);
+    end
+    """
+    de_model = SbmlImporter(
+        antimony2sbml(ant_model), from_file=False
+    )._build_ode_model()
+    w = dict(zip(de_model.sym("w"), de_model.eq("w"), strict=True))
+    a = next(s for s in w if str(s) == "a")
+    assert w[a].free_symbols & set(de_model.sym("h"))
+    assert not w[a].has(sp.Heaviside)
+    for expr in de_model.expressions():
+        assert w[expr.get_sym()] == expr.get_val()
 
 
 @pytest.mark.parametrize("via_rule", [False, True])
