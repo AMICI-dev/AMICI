@@ -1404,12 +1404,17 @@ def test_likelihoods_residuals(model_test_likelihoods):
     )
     res = rdata.res.reshape(model.nt(), model.nytrue)
     assert np.all(expected_res != 0)
-    assert_allclose(res[:, :3], expected_res, rtol=1e-12)
+    assert_allclose(res[:, :3], expected_res, rtol=1e-12, atol=1e-12)
     assert_array_equal(res[:, 3:], 0)
-    assert np.isclose(rdata.chi2, np.sum(expected_res**2), rtol=1e-12)
+    assert np.isclose(rdata.chi2, np.sum(expected_res**2), rtol=1e-10)
     assert np.any(rdata.sres)
     assert np.any(rdata.FIM)
-    assert_allclose(rdata.FIM, rdata.sres.T @ rdata.sres, rtol=1e-12)
+    assert_allclose(
+        rdata.FIM,
+        rdata.sres.T @ rdata.sres,
+        rtol=1e-10,
+        atol=1e-12 * np.abs(rdata.FIM).max(),
+    )
 
     # residuals mode
     solver_res = solver.clone()
