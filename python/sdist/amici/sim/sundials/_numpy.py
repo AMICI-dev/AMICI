@@ -347,6 +347,10 @@ class ReturnDataView(SwigPtrView):
     """
     Interface class for C++ :class:`ReturnData` objects that avoids
     possibly costly copies of member data.
+
+    ``quadratic_llh`` tells whether ``res``, ``sres``, ``chi2``, and ``FIM``
+    can be computed (see :meth:`Model.is_quadratic_llh`). Whether they are
+    computed also depends on the reporting mode and sensitivity settings.
     """
 
     _field_names = [

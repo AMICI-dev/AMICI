@@ -1027,10 +1027,33 @@ NoiseDistribution Model::get_event_noise_distribution(int /*iz*/) const {
     return NoiseDistribution::normal;
 }
 
-bool Model::is_quadratic_llh(ExpData const* /*edata*/) const {
-    for (int iy = 0; iy < nytrue; ++iy) {
-        if (!has_quadratic_residual_llh(get_noise_distribution(iy)))
-            return false;
+bool Model::is_quadratic_llh(ExpData const* edata) const {
+    if (!edata) {
+        for (int iy = 0; iy < nytrue; ++iy) {
+            if (!has_quadratic_residual_llh(get_noise_distribution(iy)))
+                return false;
+        }
+        return true;
+    }
+
+    // Dimensions of edata are not validated here. Out-of-range indices are
+    // ignored, as for mismatching data elsewhere.
+
+    // res, sres, FIM, and chi2 do not include event data
+    for (int ie = 0; ie < std::min(nmaxevent_, edata->nmaxevent()); ++ie) {
+        for (int iz = 0; iz < std::min(nztrue, edata->nztrue()); ++iz) {
+            if (edata->is_set_event_measurement(ie, iz))
+                return false;
+        }
+    }
+
+    for (int iy = 0; iy < std::min(nytrue, edata->nytrue()); ++iy) {
+        if (has_quadratic_residual_llh(get_noise_distribution(iy)))
+            continue;
+        for (int it = 0; it < edata->nt(); ++it) {
+            if (edata->is_set_measurement(it, iy))
+                return false;
+        }
     }
     return true;
 }

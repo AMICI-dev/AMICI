@@ -977,6 +977,22 @@ def test_event_outputs_llh(tempdir):
     expected_llh = -np.sum(0.5 * np.log(2 * np.pi) + 0.5 * res**2)
     assert np.isclose(rdata.llh, expected_llh, rtol=1e-12)
 
+    # residuals and chi2 don't cover event data, so any event data
+    #  disables them
+    assert not rdata.quadratic_llh
+    assert rdata.res is None
+    assert np.isnan(rdata.chi2)
+
+    edata.set_event_measurements(np.full_like(mz, np.nan))
+    edata.set_measurements(np.ones(model.nt() * model.nytrue))
+    rdata = run_simulation(model, model.create_solver(), edata)
+    assert rdata.status == AMICI_SUCCESS
+    assert rdata.quadratic_llh
+    expected_res = ((1.0 - rdata.y) / rdata.sigmay).flatten()
+    assert np.all(np.isfinite(expected_res)) and np.any(expected_res)
+    assert_allclose(rdata.res, expected_res, rtol=1e-12)
+    assert np.isclose(rdata.chi2, np.sum(expected_res**2), rtol=1e-12)
+
 
 @pytest.mark.filterwarnings(
     "ignore:Adjoint sensitivity analysis for models with discontinuous "

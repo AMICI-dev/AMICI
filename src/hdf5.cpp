@@ -557,6 +557,12 @@ void write_return_data_to_hdf5(
         file.getId(), hdf5Location.c_str(), "rdrm", int_buffer.data(), 1
     );
 
+    int_buffer[0] = static_cast<int>(rdata.quadratic_llh);
+    H5LTset_attribute_int(
+        file.getId(), hdf5Location.c_str(), "quadratic_llh", int_buffer.data(),
+        1
+    );
+
     if (!rdata.pscale.empty()) {
         int_buffer.resize(rdata.pscale.size());
         for (int i = 0; (unsigned)i < rdata.pscale.size(); i++)
