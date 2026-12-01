@@ -55,7 +55,8 @@ class _ExperimentParameterMapping:
     """
 
     #: The model parameter indices for which sensitivities are computed
-    #: (``ExpData.plist``), in ascending order.
+    #: (``ExpData.plist``), in ascending order. Only empty if no model
+    #: parameter is estimated.
     plist: tuple[int, ...]
     #: Model parameter IDs of placeholders with symbolic overrides, mapped to
     #: the IDs of the overriding problem parameters. Must not be modified.
@@ -197,6 +198,18 @@ class ExperimentManager:
             )
             if (x_free_idx := self._x_free_id_to_idx.get(model_par_id))
             is not None
+        }
+        # Indices of the estimated free model parameters that the model
+        #  state does not depend on (output parameters), mapped to the IDs
+        #  of the observables that depend on them. These parameters only
+        #  affect experiments in which one of these observables is measured.
+        observable_ids = self._model.get_observable_ids()
+        self._output_par_idx_to_obs_ids: dict[int, frozenset[str]] = {
+            model_par_idx: frozenset(observable_ids[iy] for iy in obs_idxs)
+            for model_par_idx, obs_idxs in (
+                model.module._output_parameter_observables.items()
+            )
+            if model_par_idx in self._model_par_idx_to_x_free_idx
         }
         # (problem parameter ID, model parameter index) for all problem
         #  parameters that are free model parameters
@@ -496,7 +509,8 @@ class ExperimentManager:
 
         mapping = self._get_experiment_mapping(edata.id)
 
-        # plist -- estimated parameters + those mapped via placeholders
+        # plist -- estimated parameters that affect this experiment + those
+        #  mapped via placeholders
         # TODO sufficient to set them during creation of edata
         #   or allow dynamic fixing of parameters?
         edata.plist = mapping.plist
@@ -678,7 +692,9 @@ class ExperimentManager:
                     f"`{experiment_id}'."
                 )
 
+        measured_obs_ids = set()
         for m in self._get_measurements(experiment_id):
+            measured_obs_ids.add(m.observable_id)
             obs = self._petab_id_to_obs[m.observable_id]
             for placeholder, override in zip(
                 obs.observable_placeholders,
@@ -740,13 +756,28 @@ class ExperimentManager:
                     f"{placeholder} in experiment {experiment_id}"
                 )
 
-        # estimated parameters + placeholders mapped to estimated parameters
-        plist = set(self._model_par_idx_to_x_free_idx)
+        # estimated parameters, except for output parameters of observables
+        #  that are not measured in this experiment, + placeholders mapped to
+        #  estimated parameters
+        plist = {
+            model_par_idx
+            for model_par_idx in self._model_par_idx_to_x_free_idx
+            if (obs_ids := self._output_par_idx_to_obs_ids.get(model_par_idx))
+            is None
+            or not obs_ids.isdisjoint(measured_obs_ids)
+        }
         plist.update(
             self._pid_to_idx[placeholder]
             for placeholder, p_id in placeholder_to_problem_par.items()
             if p_id in self._x_free_id_to_idx
         )
+        if not plist and self._model_par_idx_to_x_free_idx:
+            # No estimated parameter affects this experiment. An empty
+            #  `ExpData.plist` does not disable sensitivities, but selects
+            #  the parameter list of the model, i.e., by default, all
+            #  parameters. Keep a single estimated parameter instead; its
+            #  sensitivities are zero.
+            plist.add(min(self._model_par_idx_to_x_free_idx))
 
         def read_only(a: np.ndarray) -> np.ndarray:
             a.flags.writeable = False
@@ -801,7 +832,9 @@ class PetabSimulationResult:
     )
     #: Aggregated first-order sensitivities of the log-likelihood with
     #: respect to PEtab problem parameters. Mapping from parameter ID
-    #: to sensitivity value, or ``None`` if sensitivities were not computed.
+    #: to sensitivity value for all estimated parameters
+    #: (``Problem.x_free_ids``), or ``None`` if sensitivities were not
+    #: computed.
     sllh: dict[str, float] | None = None
     #: Aggregated second-order sensitivities (Hessian or FIM-based)
     #: as a 2D :class:`numpy.ndarray` in the order of
@@ -978,7 +1011,8 @@ class PetabSimulator:
         :param rdatas:
             The ReturnData objects to aggregate the sensitivities from.
         :return:
-            The aggregated sensitivities (parameter ID -> sensitivity value),
+            The aggregated sensitivities (parameter ID -> sensitivity value)
+            for all estimated problem parameters (``Problem.x_free_ids``),
             or ``None`` if the likelihood sensitivities were not computed.
         """
         if (
@@ -1006,9 +1040,6 @@ class PetabSimulator:
         #  (`Problem.x_free_ids`)
         x_free_ids = self._petab_problem.x_free_ids
         sllh_total = np.zeros(len(x_free_ids))
-        # whether any experiment has sensitivities w.r.t. the respective
-        #  parameter
-        has_sllh = np.zeros(len(x_free_ids), dtype=bool)
         for rdata in rdatas:
             ix_map = self._get_plist_to_problem_par_ix(rdata)
             plist_slice = np.fromiter(ix_map.keys(), dtype=int)
@@ -1017,12 +1048,10 @@ class PetabSimulator:
             #  (i.e. multiple model parameters mapping to the same problem
             #  parameter)
             np.add.at(sllh_total, problem_par_slice, rdata.sllh[plist_slice])
-            has_sllh[problem_par_slice] = True
 
-        return {
-            x_free_ids[ix]: float(sllh_total[ix])
-            for ix in np.flatnonzero(has_sllh)
-        }
+        # Parameters that are not in the parameter list of any experiment do
+        #  not affect the likelihood: their sensitivity is zero.
+        return dict(zip(x_free_ids, sllh_total.tolist(), strict=True))
 
     def _get_plist_to_problem_par_ix(
         self, rdata: amici.sim.sundials.ReturnDataView
@@ -1071,14 +1100,17 @@ class PetabSimulator:
                 ix_map[exp_man._pid_to_idx[model_pid]] = problem_par_ix
             # else: mapped-to parameter is not estimated
 
-        # translate model parameter index to plist index
+        # Translate model parameter index to plist index. Estimated output
+        #  parameters that do not affect the experiment are not in its plist.
         model_par_ix_to_plist_ix = {
             model_par_ix: plist_ix
             for plist_ix, model_par_ix in enumerate(plist)
         }
         ix_map = {
-            model_par_ix_to_plist_ix[model_par_ix]: problem_par_ix
+            plist_ix: problem_par_ix
             for model_par_ix, problem_par_ix in ix_map.items()
+            if (plist_ix := model_par_ix_to_plist_ix.get(model_par_ix))
+            is not None
         }
         self._plist_to_problem_par_ix[cache_key] = ix_map
         return ix_map

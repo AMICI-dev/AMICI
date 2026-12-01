@@ -253,6 +253,22 @@ class AbstractModel {
     is_fixed_parameter_state_reinitialization_allowed() const;
 
     /**
+     * @brief Whether the model state is independent of a free parameter.
+     *
+     * Such output parameters only occur in the observation model
+     * (observables, event observables, noise models). They occur neither in
+     * the differential or algebraic equations, the initial conditions, the
+     * event triggers, the event assignments, nor the conservation laws. The
+     * state sensitivities with respect to output parameters are zero, unless
+     * non-zero initial state sensitivities are provided.
+     *
+     * @param ip Index of the free parameter.
+     * @return Whether the parameter is an output parameter. `false` if this
+     * is not known for the model.
+     */
+    [[nodiscard]] virtual bool is_output_parameter(int ip) const;
+
+    /**
      * @brief Model-specific implementation of fx0_fixedParameters
      *
      * @param x0 initial state
