@@ -1,10 +1,12 @@
 #include "amici/misc.h"
 #include "amici/symbolic_functions.h"
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <sstream>
 
 #if defined(_WIN32)
@@ -190,6 +192,16 @@ std::string printf_to_string(char const* fmt, va_list ap) {
 std::pair<size_t, size_t>
 unravel_index(size_t const flat_idx, size_t const num_cols) {
     return {flat_idx / num_cols, flat_idx % num_cols};
+}
+
+bool is_next_t_too_close(realtype const cur_t, realtype const t_next) {
+    auto const tdiff = t_next - cur_t;
+    if (tdiff == 0.0)
+        return true;
+
+    auto const tround = std::numeric_limits<realtype>::epsilon()
+                        * std::max(std::fabs(cur_t), std::fabs(t_next));
+    return std::fabs(tdiff) < 2.0 * tround;
 }
 
 // Windows' per-thread CPU time (GetThreadTimes) only advances with the

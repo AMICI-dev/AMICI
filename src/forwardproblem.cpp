@@ -149,28 +149,6 @@ realtype root_time_tolerance(Solver const& solver, realtype const t) {
 constexpr realtype conv_thresh = 1.0;
 
 /**
- * @brief Check if the next timepoint is too close to the current timepoint.
- *
- * Based on CVODES' `cvHin`.
- * @param cur_t Current time.
- * @param t_next Next stop time.
- * @return True if too close, false otherwise.
- */
-bool is_next_t_too_close(realtype cur_t, realtype t_next) {
-    auto tdiff = t_next - cur_t;
-    if (tdiff == 0.0)
-        return true;
-
-    auto tdist = std::fabs(tdiff);
-    auto tround = std::numeric_limits<realtype>::epsilon()
-                  * std::max(std::fabs(cur_t), std::fabs(t_next));
-    if (tdist < 2.0 * tround)
-        return true;
-
-    return false;
-}
-
-/**
  * @brief First output time after `t`.
  * @param model Model
  * @param t Current time.
@@ -608,7 +586,10 @@ void ForwardProblem::handle_postequilibration() {
 
         // The solver was run before, extract current state from solver.
         solver->write_solution(ws_.sol);
-        Expects(t0 == ws_.sol.t);
+        // The main simulation may have stopped slightly before the last
+        // finite output timepoint if it was too close to integrate to.
+        Expects(t0 == ws_.sol.t || is_next_t_too_close(ws_.sol.t, t0));
+        t0 = ws_.sol.t;
         // The Heaviside variables continue from the main simulation.
         model->set_h_old(model->get_model_state().h);
         posteq_problem_->run(*solver, it, t0);
