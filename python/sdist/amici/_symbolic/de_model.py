@@ -18,6 +18,7 @@ from sympy import ImmutableDenseMatrix, MutableDenseMatrix
 
 from amici.exporters.sundials.cxx_functions import (
     nobody_functions,
+    row_functions,
     sensi_functions,
     sparse_functions,
     var_in_function_signature,
@@ -1650,11 +1651,12 @@ class DEModel:
                 self._sparseeqs[name].append(sparse_list)
                 self._sparsesyms[name].append(symbol_list)
                 self._syms[name].append(sparse_matrix)
-        elif name == "dsigmaydy":
+        elif name in ("dsigmaydy", *row_functions):
             # Stored with compressed rows, i.e., as the transposed matrix in
             #  compressed sparse column format, for direct access to the
-            #  derivatives of each sigma. The matrix is (`ny` x `ny`), so it
-            #  is never represented densely.
+            #  derivatives of each observable (sigma). These matrices have
+            #  `ny` rows, so they are never represented densely. `dydx` is
+            #  already transposed (`nx` x `ny`).
             (
                 symbol_col_ptrs,
                 symbol_row_vals,
@@ -1662,9 +1664,10 @@ class DEModel:
                 symbol_list,
                 sparse_matrix,
             ) = csc_matrix(
-                matrix.T,
+                matrix if name == "dydx" else matrix.T,
                 rownames=colnames,
                 colnames=rownames,
+                pattern_only=name in nobody_functions,
                 taken_names=taken_names,
                 sparse_output=True,
             )
