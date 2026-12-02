@@ -2,8 +2,7 @@
 Test AMICI's C++ spline implementation by comparing
 the results of simulations of simple SBML models
 containing simple splines with a symbolically-computed
-ground truth. NB: The test in this file takes a long
-time to complete.
+ground truth.
 """
 
 import os
@@ -91,6 +90,9 @@ def test_multiple_splines(**kwargs):
     tols[2]["x_atol"] = max(1e-8, tols[2].get("x_atol", -np.inf))
     tols[2]["llh_rtol"] = max(5e-14, tols[2].get("llh_rtol", -np.inf))
     tols[2]["sllh_atol"] = max(5e-5, tols[2].get("sllh_atol", -np.inf))
+    # The adjoint sllh is sensitive to the integration path. With solver
+    #  tolerances of 1e-12, it frequently exceeds the above sllh_atol.
+    tols[2]["rtol"] = tols[2]["atol"] = 1e-13
 
     if os.name == "nt":
         tols[2]["sllh_atol"] = max(5e-4, tols[2]["sllh_atol"])
