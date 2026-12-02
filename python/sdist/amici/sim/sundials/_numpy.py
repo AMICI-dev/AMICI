@@ -347,6 +347,10 @@ class ReturnDataView(SwigPtrView):
     """
     Interface class for C++ :class:`ReturnData` objects that avoids
     possibly costly copies of member data.
+
+    ``quadratic_llh`` tells whether ``res``, ``sres``, ``chi2``, and ``FIM``
+    can be computed (see :meth:`Model.is_quadratic_llh`). Whether they are
+    computed also depends on the reporting mode and sensitivity settings.
     """
 
     _field_names = [
@@ -690,6 +694,13 @@ def evaluate(expr: StrOrExpr, rdata: ReturnDataView) -> np.ndarray:
 
     if isinstance(expr, str):
         expr = sympify_str(expr)
+
+    if undefined := expr.atoms(sp.core.function.AppliedUndef):
+        # lambdify would resolve them to, e.g., numpy functions
+        raise ValueError(
+            f"Expression `{expr}` contains unsupported functions: "
+            f"{', '.join(sorted({f.func.__name__ for f in undefined}))}."
+        )
 
     arg_names = list(sorted(expr.free_symbols, key=lambda x: x.name))
     func = lambdify(arg_names, expr, "numpy")

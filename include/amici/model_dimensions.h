@@ -43,6 +43,7 @@ struct ModelDimensions {
         Expects(ndwdw >= 0);
         Expects(ndwdw <= nw * nw);
         Expects(ndxdotdw >= 0);
+        Expects(ndsigmaydy >= 0);
         Expects(ndxrdatadxsolver >= 0);
         Expects(ndxrdatadxsolver <= nx_rdata * nx_solver);
         Expects(ndxrdatadtcl >= 0);
@@ -56,6 +57,7 @@ struct ModelDimensions {
         Expects(ndxdotdp_explicit >= 0);
         Expects(ndxdotdx_explicit >= 0);
         Expects(w_recursion_depth >= 0);
+        Expects(w_recursion_depth_dynamic <= w_recursion_depth);
     }
     /** Number of state variables */
     int nx_rdata{0};
@@ -133,6 +135,18 @@ struct ModelDimensions {
      */
     std::vector<int> ndJydy;
 
+    /**
+     * Number of nonzero elements in the \f$ \sigma_y \f$ derivative of
+     * \f$ dJy \f$ (dimension `nytrue`)
+     */
+    std::vector<int> ndJydsigmay;
+
+    /**
+     * Number of nonzero elements in the \f$ y \f$ derivative of
+     * \f$ \sigma_y \f$
+     */
+    int ndsigmaydy{0};
+
     /** Number of nonzero elements in the \f$ x \f$ derivative of \f$ x\_rdata
      * \f$ */
     int ndxrdatadxsolver{0};
@@ -165,6 +179,28 @@ struct ModelDimensions {
 
     /** Recursion depth of fw */
     int w_recursion_depth = 0;
+
+    /**
+     * Recursion depth of fw, restricted to dynamic expressions, i.e., those
+     * that depend on time, state variables, Heaviside variables, or splines
+     * (directly or indirectly).
+     *
+     * This is sufficient for the chain rule of derivatives that are zero
+     * for all other expressions, such as `dwdx` and `dwdt`.
+     * A negative value means unknown, in which case `w_recursion_depth` is
+     * used.
+     */
+    int w_recursion_depth_dynamic = -1;
+
+    /**
+     * @brief Recursion depth for the chain rule of `dwdx` and `dwdt`.
+     * @return `w_recursion_depth_dynamic` if known, otherwise
+     * `w_recursion_depth`.
+     */
+    [[nodiscard]] int dwdx_recursion_depth() const {
+        return w_recursion_depth_dynamic < 0 ? w_recursion_depth
+                                             : w_recursion_depth_dynamic;
+    }
 };
 
 } // namespace amici

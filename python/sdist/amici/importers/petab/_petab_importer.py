@@ -20,6 +20,7 @@ from petab import v1 as v1
 from petab import v2 as v2
 from petab.v2 import ExperimentPeriod, Observable
 from petab.v2.converters import ExperimentsToSbmlConverter
+from petab.v2.math import petab_symbol
 from petab.v2.models import MODEL_TYPE_PYSB, MODEL_TYPE_SBML
 
 import amici
@@ -66,7 +67,6 @@ _RESERVED_IMPORT_KWARGS = frozenset(
         "compile",
         "skip_if_unchanged",
         "hybridization",
-        "pysb_model_has_obs_and_noise",
         "_events",
         "_parameter_targets",
         # required for PEtab semantics
@@ -646,7 +646,22 @@ class PetabImporter:
             f"Writing model code to '{self.output_dir}'."
         )
 
-        observation_model = self._get_observation_model()
+        # `_add_observation_model_pysb` added the observable formulas to the
+        #  PySB model as expressions named by the observable IDs. Drop the
+        #  formulas, so that the measurement channels reference these
+        #  expressions by ID.
+        # TODO(#3294): Pass the formulas directly instead, without adding
+        #  them to the PySB model. This avoids the additional model
+        #  expressions.
+        observation_model = [
+            MeasurementChannel(
+                channel.id,
+                name=channel.name,
+                noise_distribution=channel.noise_distribution,
+                sigma=channel.sigma,
+            )
+            for channel in self._get_observation_model()
+        ]
 
         logger.info(f"#Observables: {len(observation_model)}")
         logger.debug(f"Observables: {observation_model}")
@@ -681,7 +696,6 @@ class PetabImporter:
                 output_dir=self.output_dir,
                 observation_model=observation_model,
                 verbose=self._verbose,
-                pysb_model_has_obs_and_noise=True,
                 skip_if_unchanged=skip_if_unchanged,
                 _parameter_targets=self._parameter_targets,
                 **self._import_kwargs,
@@ -695,7 +709,6 @@ class PetabImporter:
                 verbose=True,
                 fixed_parameters=fixed_parameters,
                 observation_model=observation_model,
-                pysb_model_has_obs_and_noise=True,
                 compile=self._compile,
                 _events=self._events,
                 skip_if_unchanged=skip_if_unchanged,
@@ -716,10 +729,15 @@ class PetabImporter:
         #    experiment, and the noise formula is just that placeholder
         #    (the literals are then passed as sigmas via ExpData)
         id_to_observable = {o.id: o for o in self.petab_problem.observables}
+        # group the measurements once: looking them up per experiment scans
+        #  all measurements for every experiment
+        experiment_measurements = {}
+        for measurement in self.petab_problem.measurements:
+            experiment_measurements.setdefault(
+                measurement.experiment_id, []
+            ).append(measurement)
         for experiment in self.petab_problem.experiments:
-            measurements = self.petab_problem.get_measurements_for_experiment(
-                experiment
-            )
+            measurements = experiment_measurements.get(experiment.id, [])
             observable_overrides = {}
             noise_overrides = {}
             for measurement in measurements:
@@ -1332,9 +1350,11 @@ def flatten_timepoint_specific_output_overrides(
         get_observable_replacement_id,
     )
 
+    old_observable_ids = {o.id for o in petab_problem.observables}
+
     # Update observables
     def create_new_observable(old_id, new_id) -> Observable:
-        if old_id not in petab_problem.observable_df.index:
+        if old_id not in old_observable_ids:
             raise ValueError(
                 f"Observable {old_id} not found in observable table."
             )
@@ -1370,7 +1390,9 @@ def flatten_timepoint_specific_output_overrides(
                 strict=True,
             )
         )
-        subs[old_id] = new_id
+        # the noise formula may refer to the observable itself; PEtab
+        #  symbols carry assumptions, so a string key would not match
+        subs[petab_symbol(old_id)] = petab_symbol(new_id)
         observable.noise_formula = observable.noise_formula.subs(subs)
 
         return observable
@@ -1391,15 +1413,21 @@ def flatten_timepoint_specific_output_overrides(
         petab_problem.measurement_df, _POSSIBLE_GROUPVARS_FLATTENED_PROBLEM
     )
     for measurement_table in petab_problem.measurement_tables:
-        for measurement in measurement_table.measurements:
-            # TODO: inefficient, but ok for a start
-            group_vals = (
-                v2.MeasurementTable([measurement])
-                .to_df()
-                .iloc[0][groupvars]
-                .tolist()
+        # one data frame per table, not per measurement; its rows are the
+        #  measurements in table order
+        group_rows = (
+            measurement_table.to_df()[groupvars].itertuples(
+                index=False, name=None
             )
-            new_obs_id = get_observable_replacement_id(groupvars, group_vals)
+            if measurement_table.measurements
+            else ()
+        )
+        for measurement, group_vals in zip(
+            measurement_table.measurements, group_rows, strict=True
+        ):
+            new_obs_id = get_observable_replacement_id(
+                groupvars, list(group_vals)
+            )
             measurement.observable_id = new_obs_id
 
 

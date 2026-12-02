@@ -221,6 +221,8 @@ void Solver::setup(
 
     /* Clear diagnosis storage */
     reset_diagnosis();
+    // any previous backward run is invalid after a new forward setup
+    solver_was_called_B_ = false;
 
     /* Initialize CVodes/IDAs solver*/
     init(t0, x0, dx0);
@@ -249,15 +251,23 @@ void Solver::setup(
     if (sensi_ >= SensitivityOrder::first
         && sensi_meth_ > SensitivityMethod::none && model->nx_solver > 0) {
         auto const plist = model->get_parameter_list();
+        if (sensi_meth_ == SensitivityMethod::forward)
+            select_integrated_sensitivities(*model, sx0, sdx0);
         sens_init_1(sx0, sdx0);
         if (sensi_meth_ == SensitivityMethod::forward && !plist.empty()) {
-            /* Set sensitivity analysis optional inputs */
-            auto const par = model->get_unscaled_parameters();
+            if (!integrated_sens_idxs_.empty()) {
+                /* Set sensitivity analysis optional inputs */
+                auto const par = model->get_unscaled_parameters();
+                std::vector<int> plist_integrated;
+                plist_integrated.reserve(integrated_sens_idxs_.size());
+                for (auto const ip : integrated_sens_idxs_)
+                    plist_integrated.push_back(plist.at(ip));
 
-            /* Activate sensitivity calculations  and apply tolerances */
-            initialize_non_linear_solver_sens(model);
-            set_sens_params(par.data(), nullptr, plist.data());
-            apply_tolerances_fsa();
+                /* Activate sensitivity calculations  and apply tolerances */
+                initialize_non_linear_solver_sens();
+                set_sens_params(par.data(), nullptr, plist_integrated.data());
+                apply_tolerances_fsa();
+            }
         } else {
             /* Allocate space for the adjoint computation */
             adj_init();
@@ -1212,20 +1222,87 @@ void Solver::set_return_data_reporting_mode(RDataReporting const rdrm) {
     rdata_mode_ = rdrm;
 }
 
-void Solver::initialize_non_linear_solver_sens(Model const* model) const {
+void Solver::select_integrated_sensitivities(
+    Model const& model, AmiVectorArray const& sx0, AmiVectorArray const& sdx0
+) const {
+    auto const& plist = model.get_parameter_list();
+    auto const& stotal_cl = model.get_model_state().stotal_cl;
+    auto const ncl = model.ncl();
+    auto const is_nonzero = [](realtype const value) { return value != 0.0; };
+
+    std::vector<int> idxs;
+    for (int ip = 0; ip < gsl::narrow<int>(plist.size()); ++ip) {
+        // sensitivities of the totals of the conservation laws w.r.t. the
+        // model parameter
+        auto const stcl_begin = stotal_cl.begin() + plist[ip] * ncl;
+        if (!model.is_output_parameter(plist[ip])
+            || std::ranges::any_of(sx0[ip].get_vector(), is_nonzero)
+            || std::ranges::any_of(sdx0[ip].get_vector(), is_nonzero)
+            || std::any_of(stcl_begin, stcl_begin + ncl, is_nonzero)) {
+            idxs.push_back(ip);
+        }
+    }
+
+    // The number of sensitivities can only be changed by re-allocating the
+    // sensitivity-related solver memory.
+    if (sens_initialized_ && idxs.size() != integrated_sens_idxs_.size())
+        sens_toggle_off();
+
+    integrated_sens_idxs_ = std::move(idxs);
+}
+
+std::vector<N_Vector>
+Solver::get_integrated_sensitivities(AmiVectorArray& sx) const {
+    std::vector<N_Vector> integrated;
+    integrated.reserve(integrated_sens_idxs_.size());
+    for (auto const ip : integrated_sens_idxs_)
+        integrated.push_back(sx.get_nvector(ip));
+    return integrated;
+}
+
+void Solver::check_non_integrated_sensitivities(
+    AmiVectorArray const& sx
+) const {
+    auto next_integrated = integrated_sens_idxs_.begin();
+    for (int ip = 0; ip < sx.size(); ++ip) {
+        if (next_integrated != integrated_sens_idxs_.end()
+            && *next_integrated == ip) {
+            ++next_integrated;
+            continue;
+        }
+        if (std::ranges::any_of(sx[ip].get_vector(), [](realtype const value) {
+                return value != 0.0;
+            })) {
+            throw AmiException(
+                "The state sensitivities with respect to the parameter at "
+                "index %d of the parameter list are non-zero, but are not "
+                "integrated, because the model state was determined to be "
+                "independent of this parameter. This is a bug in AMICI, "
+                "please report it.",
+                ip
+            );
+        }
+    }
+}
+
+std::vector<int> const& Solver::get_integrated_sensitivity_indices() const {
+    return integrated_sens_idxs_;
+}
+
+void Solver::initialize_non_linear_solver_sens() const {
+    auto const nsens = gsl::narrow<int>(integrated_sens_idxs_.size());
     switch (iter_) {
     case NonlinearSolverIteration::newton:
         switch (ism_) {
         case InternalSensitivityMethod::staggered:
             // sensitivities only
-            non_linear_solver_sens_ = std::make_unique<SUNNonLinSolNewton>(
-                model->nplist(), x_.get_nvector()
-            );
+            non_linear_solver_sens_
+                = std::make_unique<SUNNonLinSolNewton>(nsens, x_.get_nvector());
             break;
         case InternalSensitivityMethod::simultaneous:
             // states and sensitivities
             non_linear_solver_sens_ = std::make_unique<SUNNonLinSolNewton>(
-                1 + model->nplist(), x_.get_nvector()
+                1 + nsens, x_.get_nvector()
             );
             break;
         case InternalSensitivityMethod::staggered1:
@@ -1243,13 +1320,13 @@ void Solver::initialize_non_linear_solver_sens(Model const* model) const {
         case InternalSensitivityMethod::staggered:
             // sensitivities only
             non_linear_solver_sens_ = std::make_unique<SUNNonLinSolFixedPoint>(
-                model->nplist(), x_.get_nvector()
+                nsens, x_.get_nvector()
             );
             break;
         case InternalSensitivityMethod::simultaneous:
             // states and sensitivities
             non_linear_solver_sens_ = std::make_unique<SUNNonLinSolFixedPoint>(
-                1 + model->nplist(), x_.get_nvector()
+                1 + nsens, x_.get_nvector()
             );
             break;
         case InternalSensitivityMethod::staggered1:
@@ -1340,6 +1417,7 @@ void Solver::reset_mutable_memory(
     initialized_ = false;
     adj_initialized_ = false;
     sens_initialized_ = false;
+    integrated_sens_idxs_.clear();
     quad_initialized_ = false;
     solver_was_called_F_ = false;
     solver_was_called_B_ = false;

@@ -1,0 +1,28 @@
+name: Set up BioNetGen
+description: |
+  Download BioNetGen to ThirdParty/ via scripts/buildBNGL.sh, cached across
+  runs to avoid failing downloads, and set BNGPATH.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Get BioNetGen version
+      id: version
+      run: |
+        version=$(sed -n 's/^BNG_VERSION="\(.*\)"$/\1/p' scripts/buildBNGL.sh)
+        test -n "$version"
+        echo "version=$version" >> $GITHUB_OUTPUT
+      shell: bash
+
+    - name: Cache BioNetGen
+      uses: actions/cache@v6
+      with:
+        path: ThirdParty/BioNetGen-${{ steps.version.outputs.version }}
+        key: bionetgen-${{ runner.os }}-${{ steps.version.outputs.version }}
+
+    - name: Download BioNetGen
+      run: scripts/buildBNGL.sh
+      shell: bash
+
+    - run: echo "BNGPATH=${GITHUB_WORKSPACE}/ThirdParty/BioNetGen-${{ steps.version.outputs.version }}" >> $GITHUB_ENV
+      shell: bash

@@ -34,6 +34,7 @@ from amici.sim.sundials import (
     NoiseDistribution,
     ObservableScaling,
     ParameterScaling,
+    RDataReporting,
     ReturnDataView,
     SensitivityMethod,
     SensitivityOrder,
@@ -238,6 +239,25 @@ def test_event_invariant_symbols():
         "e_static",
         "e_conc",
     }
+
+
+def test_generated_event_ids_are_unique():
+    """IDs generated for events without ID don't clash with other IDs."""
+    ant_model = """
+    event_0 = 0
+    x = 0
+    A: at time > 1: x = 1
+    B: at time > 2: x = 2
+    event_1: at time > 3: x = 3
+    """
+    sbml_doc = libsbml.readSBMLFromString(antimony2sbml(ant_model))
+    for event_id in ("A", "B"):
+        sbml_doc.getModel().getEvent(event_id).unsetId()
+    importer = SbmlImporter(sbml_doc.getModel(), from_file=False)
+    importer._process_sbml(hardcode_symbols=[])
+
+    event_ids = [str(e) for e in importer._symbols[SymbolId.EVENT]]
+    assert event_ids == ["event_0_2", "event_1_2", "event_1"]
 
 
 def test_ite_event_trigger_condition_change():
@@ -553,6 +573,39 @@ def test_sbml2amici_observable_dependent_error(
 
 
 @skip_on_valgrind
+def test_sbml2amici_observable_dependent_error_given_sigmas(
+    observable_dependent_error_model,
+):
+    """Check gradients for a model with observable-dependent error, if some
+    sigmas are given in ExpData and some measurements are missing"""
+    model = observable_dependent_error_model.get_model()
+    nt = 61
+    model.set_timepoints(np.linspace(0, 60, nt))
+    solver = model.create_solver()
+
+    edata = ExpData(run_simulation(model, solver), 1.0, 0.0)
+    # sigma of the first observable (which depends on that observable) given
+    #  at every other time point, model sigmas otherwise
+    sigmas = np.full((nt, 2), np.nan)
+    sigmas[::2, 0] = 0.3
+    edata.set_noise_scales(sigmas.flatten())
+    measurements = np.asarray(edata.get_measurements()).reshape(nt, 2)
+    measurements[1::3, 1] = np.nan
+    edata.set_measurements(measurements.flatten())
+
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        if method == SensitivityMethod.forward:
+            # given sigmas don't depend on the parameters
+            assert np.all(rdata.ssigmay[::2, :, 0] == 0.0)
+            assert np.any(rdata.ssigmay[1::2, :, 0] != 0.0)
+        check_derivatives(model, solver=solver, edata=edata)
+
+
+@skip_on_valgrind
 def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     """Check sigmas that depend on targets of assignment rules.
 
@@ -640,6 +693,70 @@ def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     solver.set_sensitivity_order(SensitivityOrder.first)
     for sensi_method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver.set_sensitivity_method(sensi_method)
+        check_derivatives(model, solver=solver, edata=edata)
+
+
+@skip_on_valgrind
+def test_static_and_dynamic_expression_chains(tempdir):
+    """Check derivatives for chains of static and dynamic expressions.
+
+    The chain rule for `dwdx` only follows chains of dynamic expressions.
+    """
+    ant_model = """
+    model test_static_and_dynamic_expression_chains
+        q = 0.2; c = 0.5
+        species A = 1; species B = 0
+        # static chain
+        ks := 10^q
+        ks2 := 2 * ks
+        # dynamic chain, depending on the static one
+        rate := ks2 * A
+        rate2 := rate * A + c * A
+        R1: A => B; rate2
+        R2: B => A; c * B
+        # no conservation law, which would turn A into an expression
+        R3: B => ; c * B
+    end
+    """
+    model_name = "test_static_and_dynamic_expression_chains"
+    sbml_importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
+    de_model = sbml_importer._build_ode_model(
+        observation_model=[MC("obs_a", formula="A"), MC("obs_b", formula="B")]
+    )
+    de_model.generate_basic_variables()
+    de_model.eq("dwdw")
+    w_ids = list(map(str, de_model.sym("w")))
+    static_ids = {w_ids[i] for i in de_model.static_indices("w")}
+    assert {"ks", "ks2"} <= static_ids
+    assert {"rate", "rate2"}.isdisjoint(static_ids)
+    # static chains don't count for the dynamic recursion depth
+    # (flux -> rate2 -> rate vs. flux -> rate2 -> rate -> ks2 -> ks)
+    assert de_model.w_recursion_depth_dynamic == 2
+    assert de_model._w_recursion_depth == 4
+
+    sbml_importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
+    sbml_importer.sbml2amici(
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[MC("obs_a", formula="A"), MC("obs_b", formula="B")],
+    )
+    model = amici.import_model_module(model_name, tempdir).get_model()
+    assert model.w_recursion_depth_dynamic == 2
+    assert model.w_recursion_depth == 4
+    model.set_timepoints(np.linspace(0, 5, 6))
+    solver = model.create_solver()
+    solver.set_relative_tolerance(1e-12)
+    solver.set_absolute_tolerance(1e-12)
+    rdata = run_simulation(model, solver)
+    assert rdata.status == AMICI_SUCCESS
+    edata = ExpData(rdata, 1.0, 0.0)
+    edata.set_measurements((1.1 * rdata.y).flatten())
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    for sensi_method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(sensi_method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        assert np.all(rdata.sllh != 0.0)
         check_derivatives(model, solver=solver, edata=edata)
 
 
@@ -1187,8 +1304,8 @@ def test_solver_reuse(model_steadystate_module):
                 assert val1 == val2, msg
 
 
-@pytest.fixture
-def model_test_likelihoods(tempdir):
+@pytest.fixture(scope="module")
+def model_test_likelihoods(tmp_path_factory):
     """Test model for various likelihood functions."""
     # load sbml model
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
@@ -1212,21 +1329,38 @@ def model_test_likelihoods(tempdir):
     ]
 
     module_name = "model_test_likelihoods"
+    outdir = tmp_path_factory.mktemp(module_name)
     sbml_importer.sbml2amici(
         model_name=module_name,
-        output_dir=tempdir,
+        output_dir=outdir,
         fixed_parameters=["k0"],
         observation_model=observation_model,
     )
 
-    yield amici.import_model_module(
-        module_name=module_name, module_path=tempdir
+    return amici.import_model_module(
+        module_name=module_name, module_path=outdir
     )
 
 
+def _likelihoods_model_and_edata(model_module):
+    """Create model, first-order solver, and data for all observables."""
+    model = model_module.get_model()
+    model.set_timepoints(np.linspace(0, 60, 60))
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+
+    rdata = model.simulate(solver=solver)
+    sigmas = rdata["y"].max(axis=0) * 0.05
+    edata = ExpData(rdata, sigmas, [], 1)
+    # just make all observables positive since some are logarithmic
+    while min(edata.get_measurements()) < 0:
+        edata = ExpData(rdata, sigmas, [], 1)
+    return model, solver, edata
+
+
 @skip_on_valgrind
-def test_likelihoods(model_test_likelihoods):
-    """Test the custom noise distributions used to define cost functions."""
+def test_likelihoods_noise_distributions(model_test_likelihoods):
+    """Test the noise distributions stored in the generated model."""
     model = model_test_likelihoods.get_model()
     assert model.get_noise_distributions() == [
         NoiseDistribution.normal,
@@ -1248,20 +1382,12 @@ def test_likelihoods(model_test_likelihoods):
         assert not model.has_quadratic_llh()
     with pytest.warns(DeprecationWarning, match="get_observable_scaling"):
         assert model.get_observable_scaling(2) == ObservableScaling.log10
-    model.set_timepoints(np.linspace(0, 60, 60))
-    solver = model.create_solver()
-    solver.set_sensitivity_order(SensitivityOrder.first)
 
-    # run model once to create an edata
 
-    rdata = model.simulate(solver=solver)
-    sigmas = rdata["y"].max(axis=0) * 0.05
-    edata = ExpData(rdata, sigmas, [], 1)
-    # just make all observables positive since some are logarithmic
-    while min(edata.get_measurements()) < 0:
-        edata = ExpData(rdata, sigmas, [], 1)
-
-    # and now run for real and also compute likelihood values
+@skip_on_valgrind
+def test_likelihoods(model_test_likelihoods):
+    """Test the custom noise distributions used to define cost functions."""
+    model, solver, edata = _likelihoods_model_and_edata(model_test_likelihoods)
     rdata = model.simulate(solver=solver, edata=[edata])[0]
 
     # check if the values make overall sense
@@ -1288,6 +1414,103 @@ def test_likelihoods(model_test_likelihoods):
             epsilon=1e-5,
             check_least_squares=False,
         )
+
+
+@skip_on_valgrind
+def test_likelihoods_residuals(model_test_likelihoods):
+    """Test that residuals, chi2, and FIM depend on the measured observables.
+
+    They are only computed if all measured observables have
+    (log-/log10-)normal noise.
+    """
+    model, solver, edata = _likelihoods_model_and_edata(model_test_likelihoods)
+
+    # all observables measured
+    assert not model.is_quadratic_llh(edata)
+    rdata = model.simulate(solver=solver, edata=edata)
+    assert rdata.status == AMICI_SUCCESS
+    assert not rdata.quadratic_llh
+    assert rdata.res is None
+    assert rdata.sres is None
+    assert rdata.FIM is None
+    assert np.isnan(rdata.chi2)
+
+    # only measure the (log-/log10-)normal observables o1-o3
+    measurements = np.asarray(edata.get_measurements()).reshape(
+        model.nt(), model.nytrue
+    )
+    measurements[:, 3:] = np.nan
+    edata_normal = ExpData(edata)
+    edata_normal.set_measurements(measurements.flatten())
+    assert model.is_quadratic_llh(edata_normal)
+    rdata = model.simulate(solver=solver, edata=edata_normal)
+    assert rdata.status == AMICI_SUCCESS
+    assert rdata.quadratic_llh
+    m, y, sigma = measurements[:, :3], rdata.y[:, :3], rdata.sigmay[:, :3]
+    expected_res = np.column_stack(
+        [
+            (m[:, 0] - y[:, 0]) / sigma[:, 0],
+            (np.log(m[:, 1]) - np.log(y[:, 1])) / sigma[:, 1],
+            (np.log10(m[:, 2]) - np.log10(y[:, 2])) / sigma[:, 2],
+        ]
+    )
+    res = rdata.res.reshape(model.nt(), model.nytrue)
+    assert np.all(expected_res != 0)
+    assert_allclose(res[:, :3], expected_res, rtol=1e-12, atol=1e-12)
+    assert_array_equal(res[:, 3:], 0)
+    assert np.isclose(rdata.chi2, np.sum(expected_res**2), rtol=1e-10)
+    assert np.any(rdata.sres)
+    assert np.any(rdata.FIM)
+    assert_allclose(
+        rdata.FIM,
+        rdata.sres.T @ rdata.sres,
+        rtol=1e-10,
+        atol=1e-12 * np.abs(rdata.FIM).max(),
+    )
+
+    # residuals mode
+    solver_res = solver.clone()
+    solver_res.set_return_data_reporting_mode(RDataReporting.residuals)
+    rdata_res = model.simulate(solver=solver_res, edata=edata_normal)
+    assert rdata_res.status == AMICI_SUCCESS
+    assert_allclose(
+        rdata_res.res.reshape(model.nt(), model.nytrue)[:, :3],
+        expected_res,
+        rtol=1e-8,
+    )
+    assert np.isclose(rdata_res.chi2, np.sum(expected_res**2), rtol=1e-8)
+
+    # check res and sres against finite differences
+    solver_fwd = model.create_solver()
+    solver_fwd.set_sensitivity_method(SensitivityMethod.forward)
+    solver_fwd.set_sensitivity_order(SensitivityOrder.first)
+    solver_fwd.set_relative_tolerance(1e-12)
+    solver_fwd.set_absolute_tolerance(1e-12)
+    check_derivatives(
+        model,
+        solver=solver_fwd,
+        edata=edata_normal,
+        atol=1e-2,
+        rtol=1e-2,
+        epsilon=1e-5,
+        check_least_squares=True,
+    )
+
+    # a single Laplace measurement disables residuals, chi2, and FIM
+    measurements[0, 3] = 1.0
+    edata_normal.set_measurements(measurements.flatten())
+    assert not model.is_quadratic_llh(edata_normal)
+    rdata = model.simulate(solver=solver, edata=edata_normal)
+    assert rdata.status == AMICI_SUCCESS
+    assert not rdata.quadratic_llh
+    assert rdata.res is None
+    assert np.isnan(rdata.chi2)
+
+    # also in residuals mode
+    rdata = model.simulate(solver=solver_res, edata=edata_normal)
+    assert rdata.status == AMICI_SUCCESS
+    assert rdata.res is None
+    assert np.isnan(rdata.chi2)
 
 
 @skip_on_valgrind

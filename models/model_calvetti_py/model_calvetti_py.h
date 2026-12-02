@@ -1,5 +1,7 @@
 #ifndef _amici_TPL_MODELNAME_h
 #define _amici_TPL_MODELNAME_h
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <gsl/gsl-lite.hpp>
@@ -29,9 +31,12 @@ extern const std::array<std::string_view const, 6> state_ids_solver;
 extern const std::array<std::string_view const, 6> observable_ids;
 extern const std::array<std::string_view const, 16> expression_ids;
 extern std::array<int, 6> state_idxs_solver;
+extern const std::array<int, 0> output_parameter_idxs;
 
 extern void Jy_model_calvetti_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_calvetti_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
+extern void dJydsigmay_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs, int index);
+extern void dJydsigmay_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals, int index);
 extern void dJydy_model_calvetti_py(realtype *dJydy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydy_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs, int index);
 extern void dJydy_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals, int index);
@@ -72,6 +77,8 @@ extern void dydx_model_calvetti_py(realtype *dydx, const realtype t, const realt
 
 
 extern void sigmay_model_calvetti_py(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y);
+
+
 
 
 
@@ -143,6 +150,8 @@ class Model_model_calvetti_py : public amici::Model_DAE {
                   .ndwdw = 18,
                   .ndxdotdw = 7,
                   .ndJydy = std::vector<int>{1, 1, 1, 1, 1, 1},
+                  .ndJydsigmay = std::vector<int>{1, 1, 1, 1, 1, 1},
+                  .ndsigmaydy = 0,
                   .ndxrdatadxsolver = 0,
                   .ndxrdatadtcl = 0,
                   .ndtotal_cldx_rdata = 0,
@@ -153,6 +162,7 @@ class Model_model_calvetti_py : public amici::Model_DAE {
                   .ndxdotdp_explicit = 0,
                   .ndxdotdx_explicit = 5,
                   .w_recursion_depth = 2,
+                  .w_recursion_depth_dynamic = 1,
               },
               amici::SimulationParameters(
                   std::vector<realtype>{0.28999999999999998, 0.73999999999999999, 0.44, 0.080000000000000002, 0.27000000000000002, 0.17999999999999999}, // fixedParameters
@@ -199,6 +209,14 @@ class Model_model_calvetti_py : public amici::Model_DAE {
         dJydsigmay_model_calvetti_py(dJydsigmay, iy, p, k, y, sigmay, my);
     }
 
+    void fdJydsigmay_colptrs(SUNMatrixWrapper &colptrs, int index) override {
+        dJydsigmay_colptrs_model_calvetti_py(colptrs, index);
+    }
+
+    void fdJydsigmay_rowvals(SUNMatrixWrapper &rowvals, int index) override {
+        dJydsigmay_rowvals_model_calvetti_py(rowvals, index);
+    }
+
 
     void fdJzdsigmaz(realtype *dJzdsigmaz, const int iz, const realtype *p, const realtype *k, const realtype *z, const realtype *sigmaz, const realtype *mz) override {}
 
@@ -242,6 +260,10 @@ class Model_model_calvetti_py : public amici::Model_DAE {
 
 
     void fdsigmaydy(realtype *dsigmaydy, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {}
+
+    void fdsigmaydy_colptrs(SUNMatrixWrapper &colptrs) override {}
+
+    void fdsigmaydy_rowvals(SUNMatrixWrapper &rowvals) override {}
 
 
     void fdsigmazdp(realtype *dsigmazdp, const realtype t, const realtype *p, const realtype *k, const int ip) override {}
@@ -570,6 +592,15 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     /**
+     * @brief Whether the model state is independent of a free parameter.
+     * @param ip Index of the free parameter.
+     * @return Whether the parameter only occurs in the observation model.
+     */
+    bool is_output_parameter(int ip) const override {
+        return std::ranges::binary_search(output_parameter_idxs, ip);
+    }
+
+    /**
      * @brief returns the AMICI version that was used to generate the model
      * @return AMICI version string
      */
@@ -582,7 +613,7 @@ class Model_model_calvetti_py : public amici::Model_DAE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "309b25ea7cb82cd853b48b52a4d45e68c8668743";
+        return "975601e3d4097856227167ad6f1acae4edf098f4";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

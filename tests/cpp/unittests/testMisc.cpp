@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -64,6 +65,7 @@ class ModelTest : public ::testing::Test {
             .ndwdw = 0,
             .ndxdotdw = 0,
             .ndJydy = {0, 0},
+            .ndJydsigmay = {0, 0},
             .ndxrdatadxsolver = 0,
             .ndxrdatadtcl = 0,
             .ndtotal_cldx_rdata = 0,
@@ -173,6 +175,26 @@ TEST_F(ModelTest, ReinitializeFixedParameterInitialStates) {
     sundials::Context sunctx;
     AmiVector x(nx, sunctx);
     AmiVectorArray sx(model.np(), nx, sunctx);
+}
+
+TEST_F(ModelTest, CheckFiniteSparseMatrix) {
+    // a Jacobian with one entry, and storage for another one
+    sundials::Context sunctx;
+    SUNMatrixWrapper J(nx, nx, 2, CSC_MAT, sunctx);
+    J.set_indexptr(0, 0);
+    J.set_indexptr(1, 1);
+    J.set_indexval(0, 0);
+    J.set_data(0, 1.0);
+    J.set_data(1, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0), AMICI_SUCCESS
+    );
+
+    J.set_data(0, NAN);
+    EXPECT_EQ(
+        model.check_finite(J.get(), ModelQuantity::J, 0.0),
+        AMICI_RECOVERABLE_ERROR
+    );
 }
 
 TEST(SymbolicFunctionsTest, Sign) {
@@ -290,6 +312,7 @@ class SolverTest : public ::testing::Test {
             .ndwdw = 0,
             .ndxdotdw = 0,
             .ndJydy = {0, 0},
+            .ndJydsigmay = {0, 0},
             .ndxrdatadxsolver = 0,
             .ndxrdatadtcl = 0,
             .ndtotal_cldx_rdata = 0,
@@ -600,6 +623,11 @@ TEST_F(SunMatrixWrapperTest, SparseMultiply) {
     auto c(a); // copy c
     A_sparse.multiply(c, b);
     checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply");
+
+    auto A_csr = SUNMatrixWrapper(A, 0.0, CSR_MAT);
+    c = a;
+    A_csr.multiply(c, b);
+    checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply CSR");
 }
 
 TEST_F(SunMatrixWrapperTest, SparseMultiplyEmpty) {
@@ -620,6 +648,112 @@ TEST_F(SunMatrixWrapperTest, DenseMultiply) {
     auto c(a); // copy c
     A.multiply(c, b);
     checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply");
+}
+
+TEST_F(SunMatrixWrapperTest, TransposeMultiply) {
+    auto A_sparse = SUNMatrixWrapper(A, 0.0, CSC_MAT);
+
+    // c = b + A^T a
+    auto c(b);
+    A_sparse.transpose_multiply(c, a);
+    checkEqualArray({1.7505, 1.2744}, c, TEST_ATOL, TEST_RTOL, "all columns");
+
+    // c = b[::-1] + A[:, {1, 0}]^T a
+    std::vector<double> c_reordered{b[1], b[0]};
+    std::vector<int> const cols{1, 0};
+    A_sparse.transpose_multiply(c_reordered, a, cols);
+    checkEqualArray(
+        {1.2744, 1.7505}, c_reordered, TEST_ATOL, TEST_RTOL, "columns"
+    );
+
+    // rows for which the vector is zero are skipped, even if not finite
+    A_sparse.set_data(2, std::numeric_limits<double>::quiet_NaN());
+    std::vector<double> c_nan{0.0, 0.0};
+    std::vector<double> const a_zero{0.82, 0.91, 0.0};
+    A_sparse.transpose_multiply(c_nan, a_zero);
+    checkEqualArray(
+        {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_nan,
+        TEST_ATOL, TEST_RTOL, "zero rows skipped"
+    );
+
+    // dense matrices are not supported
+    ASSERT_THROW(A.transpose_multiply(c, a), std::domain_error);
+}
+
+/**
+ * @brief Dense column-major representation of a matrix
+ */
+static std::vector<double> to_dense(SUNMatrixWrapper const& A) {
+    auto const nrows = gsl::narrow<std::size_t>(A.rows());
+    auto const ncols = gsl::narrow<std::size_t>(A.columns());
+    std::vector<double> dense(nrows * ncols, 0.0);
+    std::vector<double> unit(ncols, 0.0);
+    for (std::size_t j = 0; j < ncols; ++j) {
+        unit[j] = 1.0;
+        A.multiply(gsl::make_span(dense).subspan(j * nrows, nrows), unit);
+        unit[j] = 0.0;
+    }
+    return dense;
+}
+
+/**
+ * @brief Sparse matrix in the given format from a dense column-major matrix
+ */
+static SUNMatrixWrapper to_sparse(
+    std::vector<double> const& dense, sunindextype nrows, sunindextype ncols,
+    int sparsetype, SUNContext sunctx
+) {
+    SUNMatrixWrapper D(nrows, ncols, sunctx);
+    for (sunindextype j = 0; j < ncols; ++j)
+        for (sunindextype i = 0; i < nrows; ++i)
+            D.set_data(i, j, dense[i + j * nrows]);
+    return SUNMatrixWrapper(D, 0.0, sparsetype);
+}
+
+TEST_F(SunMatrixWrapperTest, SparseMultiplyAndAdd) {
+    auto const n = B.rows();
+    auto const b = to_dense(B);
+    // another pattern: B with its first row and last column removed
+    auto e = b;
+    for (sunindextype j = 0; j < n; ++j) {
+        e[0 + j * n] = 0.0;
+        e[j + (n - 1) * n] = 0.0;
+    }
+    auto dense_product = [n](auto const& x, auto const& y) {
+        std::vector<double> z(n * n, 0.0);
+        for (sunindextype j = 0; j < n; ++j)
+            for (sunindextype k = 0; k < n; ++k)
+                for (sunindextype i = 0; i < n; ++i)
+                    z[i + j * n] += x[i + k * n] * y[k + j * n];
+        return z;
+    };
+    auto const bb = dense_product(b, b);
+    auto const eb = dense_product(e, b);
+    std::vector<double> sum(n * n);
+    for (sunindextype i = 0; i < n * n; ++i)
+        sum[i] = 2.0 * b[i] - eb[i];
+
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto Bs = to_sparse(b, n, n, sparsetype, sunctx);
+        auto Es = to_sparse(e, n, n, sparsetype, sunctx);
+        // outputs without capacity; reused with different patterns
+        SUNMatrixWrapper C(n, n, 0, sparsetype, sunctx);
+        SUNMatrixWrapper D(n, n, 0, sparsetype, sunctx);
+
+        Bs.sparse_multiply(C, Bs);
+        checkEqualArray(bb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " B*B");
+        Es.sparse_multiply(C, Bs);
+        checkEqualArray(eb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " E*B");
+        Bs.sparse_multiply(C, Bs);
+        checkEqualArray(bb, to_dense(C), TEST_ATOL, TEST_RTOL, name + " B*B");
+
+        Es.sparse_multiply(C, Bs);
+        D.sparse_add(Bs, 2.0, C, -1.0);
+        checkEqualArray(sum, to_dense(D), TEST_ATOL, TEST_RTOL, name + " add");
+        D.sparse_add(Bs, 1.0, Es, 0.0);
+        checkEqualArray(b, to_dense(D), TEST_ATOL, TEST_RTOL, name + " add");
+    }
 }
 
 TEST_F(SunMatrixWrapperTest, StdVectorCtor) {
@@ -671,6 +805,96 @@ TEST_F(SunMatrixWrapperTest, TestPrint) {
     EXPECT_EQ(
         ss.str(), "[[0, 3, 1, 0], [3, 0, 0, 2], [0, 7, 0, 0], [1, 0, 0, 9]]"
     );
+}
+
+TEST_F(SunMatrixWrapperTest, SetIndexvalsAfterGrowth) {
+    // The sequence of `Model::fdJydy`: the static sparsity pattern is set in
+    //  every pass, and adding a matrix with other nonzero entries extends it.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 1> const indexvals{1};
+    SUNMatrixWrapper S(1, 2, 1, CSR_MAT, sunctx);
+
+    SUNMatrixWrapper D(1, 2, sunctx);
+    D.set_data(0, 0, 2.0);
+    auto D_sparse = SUNMatrixWrapper(D, 0.0, CSR_MAT);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        S.zero();
+        S.set_indexptrs(gsl::make_span(indexptrs));
+        S.set_indexvals(gsl::make_span(indexvals));
+        ASSERT_EQ(S.num_nonzeros(), 1);
+        EXPECT_EQ(S.get_indexval(0), 1);
+        S.set_data(0, 1.0);
+
+        ASSERT_EQ(SUNMatScaleAdd(1.0, S, D_sparse), SUN_SUCCESS);
+        S.refresh();
+        // there is storage for more entries than the static pattern has
+        ASSERT_GT(S.capacity(), gsl::narrow<sunindextype>(indexvals.size()));
+        ASSERT_EQ(S.num_nonzeros(), 2);
+        EXPECT_EQ(S.get_indexval(0), 0);
+        EXPECT_EQ(S.get_indexval(1), 1);
+        EXPECT_EQ(S.get_data(0), 2.0);
+        EXPECT_EQ(S.get_data(1), 1.0);
+    }
+}
+
+TEST_F(SunMatrixWrapperTest, SetIndexvalsLength) {
+    // Only the index values of the nonzero entries are set, the others are
+    //  ignored, e.g., the padding of index values that are stored in a
+    //  common array for several matrices.
+    std::array<sunindextype, 2> const indexptrs{0, 1};
+    std::array<sunindextype, 3> const indexvals_padded{2, 0, 0};
+    SUNMatrixWrapper S(1, 3, 1, CSR_MAT, sunctx);
+    S.set_indexptrs(gsl::make_span(indexptrs));
+    S.set_indexvals(gsl::make_span(indexvals_padded));
+    EXPECT_EQ(S.get_indexval(0), 2);
+
+    // an index value is required for every nonzero entry
+    std::array<sunindextype, 2> const indexptrs_two{0, 2};
+    SUNMatrixWrapper T(1, 3, 2, CSR_MAT, sunctx);
+    T.set_indexptrs(gsl::make_span(indexptrs_two));
+    EXPECT_THROW(
+        T.set_indexvals(gsl::make_span(indexvals_padded).first(1)),
+        std::invalid_argument
+    );
+}
+
+TEST_F(SunMatrixWrapperTest, SparseAddKeepsCapacity) {
+    // Summands whose patterns partially overlap, also in the last row and
+    //  in the last column.
+    sunindextype const n = 4;
+    std::vector<double> a(n * n, 0.0);
+    std::vector<double> e(n * n, 0.0);
+    a[0 + 0 * n] = 1.0;
+    a[0 + 3 * n] = 2.0;
+    a[1 + 3 * n] = 3.0;
+    a[3 + 0 * n] = 4.0;
+    a[3 + 1 * n] = 5.0;
+    e[1 + 3 * n] = 6.0;
+    e[2 + 3 * n] = 7.0;
+    e[3 + 1 * n] = 8.0;
+    e[3 + 2 * n] = 9.0;
+    std::vector<double> sum(n * n);
+    for (sunindextype i = 0; i < n * n; ++i)
+        sum[i] = a[i] + 2.0 * e[i];
+
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto As = to_sparse(a, n, n, sparsetype, sunctx);
+        auto Es = to_sparse(e, n, n, sparsetype, sunctx);
+        // output without capacity, like the Jacobian of the linear solver
+        SUNMatrixWrapper C(n, n, 0, sparsetype, sunctx);
+        for (int call = 0; call < 3; ++call) {
+            C.sparse_add(As, 1.0, Es, 2.0);
+            checkEqualArray(
+                sum, to_dense(C), TEST_ATOL, TEST_RTOL, name + " add"
+            );
+            EXPECT_EQ(C.num_nonzeros(), 7);
+            // no storage beyond the entries of the sum, which would not be
+            //  initialized
+            EXPECT_EQ(C.capacity(), C.num_nonzeros());
+        }
+    }
 }
 
 TEST(UnravelIndex, UnravelIndex) {
@@ -733,6 +957,20 @@ TEST(UnravelIndex, UnravelIndexSunMatSparse) {
     );
 
     SUNMatDestroy(S);
+
+    // compressed rows: data [3, 1, 2]
+    auto R = SUNSparseFromDenseMatrix(D, 1e-15, CSR_MAT);
+    EXPECT_EQ(
+        unravel_index(0, R), std::make_pair((sunindextype)0, (sunindextype)1)
+    );
+    EXPECT_EQ(
+        unravel_index(1, R), std::make_pair((sunindextype)2, (sunindextype)0)
+    );
+    EXPECT_EQ(
+        unravel_index(2, R), std::make_pair((sunindextype)3, (sunindextype)0)
+    );
+
+    SUNMatDestroy(R);
 }
 
 TEST(UnravelIndex, UnravelIndexSunMatSparseMissingIndices) {

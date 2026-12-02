@@ -304,6 +304,39 @@ def test_flatten_timepoint_specific_output_overrides_special_cases():
     problem.assert_valid()
 
 
+def test_flatten_timepoint_specific_output_overrides_noise_self_reference():
+    """A noise formula that refers to its own observable refers to the
+    replicated observable after flattening."""
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony("species1 = 1")
+    for p in ("scale1", "scale2", "sigma"):
+        problem.add_parameter(p, estimate=False, nominal_value=1)
+    problem.add_observable(
+        "obs1",
+        formula="observableParameter1_obs1 * species1",
+        noise_formula="noiseParameter1_obs1 * sqrt(obs1)",
+        observable_placeholders=["observableParameter1_obs1"],
+        noise_placeholders=["noiseParameter1_obs1"],
+    )
+    for time, scale in ((1.0, "scale1"), (2.0, "scale2")):
+        problem.add_measurement(
+            "obs1",
+            time=time,
+            measurement=0.1,
+            observable_parameters=[scale],
+            noise_parameters=["sigma"],
+        )
+    problem.assert_valid()
+
+    flatten_timepoint_specific_output_overrides(problem)
+
+    assert {str(o.noise_formula) for o in problem.observables} == {
+        f"noiseParameter1_obs1__{scale}__sigma*sqrt(obs1__{scale}__sigma)"
+        for scale in ("scale1", "scale2")
+    }
+    problem.assert_valid()
+
+
 def test_petab_simulator_deepcopy_and_pickle():
     """Test that PetabImporter can be deep-copied"""
     problem = Problem()
@@ -892,6 +925,214 @@ def test_jax_placeholder_absent_from_formula():
     residuals = np.exp(-0.1 * ts) + 3.0 - measurements
     llh_expected = np.sum(-0.5 * np.log(2 * np.pi) - 0.5 * residuals**2)
     np.testing.assert_allclose(float(llh_jax), llh_expected, rtol=1e-5)
+
+
+def _output_parameters_test_problem() -> Problem:
+    """A problem with output parameters that are specific to some of the
+    experiments.
+
+    ``exp_a`` only measures ``obs_a``, ``exp_b`` only ``obs_b``, and
+    ``exp_ab`` both. ``scale_ab`` enters both observables, ``obs_factor``
+    enters ``obs_b`` via a model expression.
+    """
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(
+        "xa = 1; xb = 2; xa' = -k_decay * xa; xb' = -0.3 * xb; "
+        "k_decay = 0.5; obs_factor = 3; xb_scaled := obs_factor * xb;"
+    )
+    for par_id, nominal_value in (
+        ("k_decay", 0.5),
+        ("obs_factor", 3.0),
+        ("scale_ab", 0.7),
+        ("scale_a", 2.0),
+        ("offset_a", 0.1),
+        ("sd_a", 0.5),
+        ("scale_b", 1.5),
+    ):
+        problem.add_parameter(
+            par_id, nominal_value=nominal_value, estimate=True, lb=0.01, ub=10
+        )
+    problem.add_observable(
+        "obs_a",
+        formula="scale_ab * scale_a * xa + offset_a",
+        noise_formula="sd_a",
+    )
+    problem.add_observable(
+        "obs_b",
+        formula="scale_ab * scale_b * xb_scaled",
+        noise_formula="0.7",
+    )
+    problem.add_condition("cond_lo", xa=1.0)
+    problem.add_condition("cond_hi", xa=4.0)
+    problem.add_experiment("exp_a", 0, "cond_lo")
+    problem.add_experiment("exp_b", 0, "cond_hi")
+    problem.add_experiment("exp_ab", 0, "cond_hi")
+    for experiment_id, observable_ids in (
+        ("exp_a", ("obs_a",)),
+        ("exp_b", ("obs_b",)),
+        ("exp_ab", ("obs_a", "obs_b")),
+    ):
+        for observable_id in observable_ids:
+            for t in (0.0, 1.0, 2.0):
+                problem.add_measurement(
+                    observable_id,
+                    experiment_id=experiment_id,
+                    time=t,
+                    measurement=1.9 - 0.1 * t,
+                )
+    problem.assert_valid()
+    return problem
+
+
+def test_output_parameters_only_in_plist_of_affected_experiments():
+    """Sensitivities with respect to output parameters are only computed for
+    the experiments in which an observable that depends on them is measured,
+    and the aggregated sensitivities are correct."""
+    from amici.adapters.fiddy import (
+        simulate_petab_v2_to_function_and_derivative,
+    )
+    from amici.sim.sundials import SensitivityMethod
+    from fiddy import check_gradient
+
+    problem = _output_parameters_test_problem()
+    with TemporaryDirectoryWinSafe(
+        prefix="petab_v2_output_parameters_"
+    ) as output_dir:
+        pi = PetabImporter(
+            problem,
+            module_name="test_petab_v2_output_parameters",
+            output_dir=output_dir,
+            verbose=False,
+        )
+        pi.import_module(force_import=True)
+        ps = pi.create_simulator()
+        ps.solver.set_absolute_tolerance(1e-14)
+        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_sensitivity_order(SensitivityOrder.first)
+
+        result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
+        model_par_ids = ps.model.get_free_parameter_ids()
+        shared = {"k_decay", "scale_ab"}
+        only_a = {"scale_a", "offset_a", "sd_a"}
+        only_b = {"scale_b", "obs_factor"}
+        assert {
+            rdata.id: {model_par_ids[ip] for ip in rdata.plist}
+            & set(problem.x_free_ids)
+            for rdata in result.rdatas
+        } == {
+            "exp_a": shared | only_a,
+            "exp_b": shared | only_b,
+            "exp_ab": shared | only_a | only_b,
+        }
+
+        function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
+        point = 1.1 * np.array(problem.x_nominal_free)
+        for sensitivity_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            ps.solver.set_sensitivity_method(sensitivity_method)
+            expected = derivative(point)
+            assert np.all(expected != 0)
+            check_gradient(function, point, expected).assert_success(
+                always_print=True
+            )
+
+
+def test_estimated_parameters_without_effect():
+    """Estimated parameters that affect no experiment still have an
+    aggregated sensitivity, and an experiment that no estimated parameter
+    affects is not simulated with sensitivities for all parameters.
+
+    ``scale_c`` only enters ``obs_c``, which is never measured, and
+    ``k_unused`` enters no equation. ``exp_x`` only measures ``obs_x``,
+    which does not depend on any estimated parameter.
+    """
+    from amici.adapters.fiddy import (
+        simulate_petab_v2_to_function_and_derivative,
+    )
+    from amici.sim.sundials import SensitivityMethod
+    from fiddy import check_gradient
+
+    problem = Problem()
+    problem.model = SbmlModel.from_antimony(
+        "xa = 1; xb = 2; xa' = -0.5 * xa; xb' = -0.3 * xb; k_unused = 1;"
+    )
+    for par_id, nominal_value in (
+        ("scale_a", 2.0),
+        ("scale_c", 3.0),
+        ("k_unused", 1.0),
+    ):
+        problem.add_parameter(
+            par_id, nominal_value=nominal_value, estimate=True, lb=0.01, ub=10
+        )
+    problem.add_observable(
+        "obs_a", formula="scale_a * xa", noise_formula="0.5"
+    )
+    problem.add_observable(
+        "obs_c", formula="scale_c * xb", noise_formula="0.5"
+    )
+    problem.add_observable("obs_x", formula="xb", noise_formula="0.5")
+    problem.add_condition("cond", xa=1.0)
+    problem.add_experiment("exp_a", 0, "cond")
+    problem.add_experiment("exp_x", 0, "cond")
+    for experiment_id, observable_id in (
+        ("exp_a", "obs_a"),
+        ("exp_x", "obs_x"),
+    ):
+        for t in (0.0, 1.0, 2.0):
+            problem.add_measurement(
+                observable_id,
+                experiment_id=experiment_id,
+                time=t,
+                measurement=1.9 - 0.1 * t,
+            )
+    problem.assert_valid()
+
+    with TemporaryDirectoryWinSafe(
+        prefix="petab_v2_parameters_without_effect_"
+    ) as output_dir:
+        pi = PetabImporter(
+            problem,
+            module_name="test_petab_v2_parameters_without_effect",
+            output_dir=output_dir,
+            verbose=False,
+        )
+        pi.import_module(force_import=True)
+        ps = pi.create_simulator()
+        ps.solver.set_absolute_tolerance(1e-14)
+        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_sensitivity_order(SensitivityOrder.first)
+
+        result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
+        model_par_ids = ps.model.get_free_parameter_ids()
+        plists = {
+            rdata.id: [model_par_ids[ip] for ip in rdata.plist]
+            for rdata in result.rdatas
+        }
+        assert plists["exp_a"] == ["scale_a"]
+        # An empty `ExpData.plist` would select all parameters of the
+        #  model, so a single estimated parameter is kept.
+        assert len(plists["exp_x"]) == 1
+        assert plists["exp_x"][0] in problem.x_free_ids
+        for edata, rdata in zip(result.edatas, result.rdatas, strict=True):
+            assert list(edata.plist) == list(rdata.plist)
+
+        assert result.sllh.keys() == set(problem.x_free_ids)
+        assert result.sllh["scale_a"] != 0
+        assert result.sllh["scale_c"] == 0
+        assert result.sllh["k_unused"] == 0
+
+        function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
+        point = 1.1 * np.array(problem.x_nominal_free)
+        for sensitivity_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            ps.solver.set_sensitivity_method(sensitivity_method)
+            check_gradient(function, point, derivative(point)).assert_success(
+                always_print=True
+            )
 
 
 def _parameter_scales_test_problem() -> Problem:
@@ -1725,25 +1966,25 @@ def test_pysb_observation_model_time():
         model,
         observation_model=[
             MeasurementChannel(
+                # as in `_do_import_pysb`, reference the expressions added
+                #  by `_add_observation_model_pysb`
                 id_=obs.id,
-                formula=obs.formula,
                 noise_distribution=obs.noise_distribution,
                 sigma=obs.noise_formula,
             )
             for obs in problem.observables
         ],
         compute_conservation_laws=False,
-        pysb_model_has_obs_and_noise=True,
     )
     # the output parameter `t` is renamed to avoid the clash with time
     amici_t_par = next(
         p.get_sym() for p in ode.free_parameters() if p.get_name() == "t"
     )
     assert amici_t_par != amici_time_symbol
-    for expr in (
-        ode.observables()[0].get_val(),
-        ode.sigma_ys()[0].get_val(),
-    ):
+    w = {str(x.get_sym()): x.get_val() for x in ode.expressions()}
+    assert str(ode.observables()[0].get_val()) == "obs_t"
+    assert str(ode.sigma_ys()[0].get_val()) == "obs_t_sigma"
+    for expr in (w["obs_t"], w["obs_t_sigma"]):
         assert amici_time_symbol in expr.free_symbols
         assert amici_t_par in expr.free_symbols
 

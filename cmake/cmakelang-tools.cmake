@@ -10,7 +10,9 @@ set(ALL_CMAKE_FILES
     ${CMAKE_MODULE_PATH}/cmakelang-tools.cmake
     ${CMAKE_MODULE_PATH}/clang-tools.cmake
     ${CMAKE_MODULE_PATH}/AmiciFindBLAS.cmake
-    ${CMAKE_MODULE_PATH}/version.cmake)
+    ${CMAKE_MODULE_PATH}/version.cmake
+    python/sdist/amici/exporters/sundials/templates/CMakeLists.template.cmake
+    python/sdist/amici/exporters/sundials/templates/CMakeLists_model.cmake)
 
 list(JOIN ALL_CMAKE_FILES " " ALL_CMAKE_FILES)
 

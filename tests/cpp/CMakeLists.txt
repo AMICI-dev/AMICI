@@ -28,6 +28,17 @@ set(gtest_force_shared_crt
 # targets.
 add_subdirectory(${CMAKE_CURRENT_BINARY_DIR}/googletest-src
                  ${CMAKE_CURRENT_BINARY_DIR}/googletest-build EXCLUDE_FROM_ALL)
+# Same compile options as for the tests. Not via target_link_libraries, which
+# would break googletest's install(EXPORT).
+foreach(_tgt gtest gtest_main)
+  foreach(_prop COMPILE_OPTIONS COMPILE_DEFINITIONS)
+    set_property(
+      TARGET ${_tgt}
+      APPEND
+      PROPERTY ${_prop}
+               $<TARGET_PROPERTY:amici_build_options,INTERFACE_${_prop}>)
+  endforeach()
+endforeach()
 
 # ------------------------------------------------------------------------------
 # AMICI C++ tests
@@ -38,9 +49,10 @@ project(amiciIntegrationTests)
 # Generate test models
 add_custom_target(
   import_test_models
-  COMMAND "${CMAKE_SOURCE_DIR}/venv/bin/python" "-c" "from amici.testing.models import import_test_models; import_test_models()"
-  VERBATIM
-)
+  COMMAND
+    "${CMAKE_SOURCE_DIR}/venv/bin/python" "-c"
+    "from amici.testing.models import import_test_models; import_test_models()"
+  VERBATIM)
 
 # models depend on Upstream::amici
 add_library(Upstream::amici ALIAS amici)
@@ -55,7 +67,10 @@ endif()
 add_subdirectory(unittests)
 
 include(ExternalProject)
-
+# The models are not installed, so INSTALL_DIR is irrelevant
+if(POLICY CMP0225)
+  cmake_policy(SET CMP0225 NEW)
+endif()
 
 # Amici testing library
 add_library(amici-testing-py testfunctions.cpp)
@@ -68,22 +83,22 @@ target_include_directories(amici-testing-py PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(
   amici-testing-py
   PUBLIC Upstream::amici
-  PUBLIC gtest_main)
-
+  PUBLIC gtest_main
+  PUBLIC amici_build_options)
 
 # Names of models for which tests are to be run
 
 set(PY_TEST_MODELS
-  dirac_py
-  events_py
-  calvetti_py
-  neuron_py
-  nested_events_py
-  steadystate_py
-  robertson_py
-  jakstat_adjoint_py
-  # TODO jakstat_adjoint_o2 -- requires 2nd-order sensitivities
-  # TODO neuron_o2 -- requires 2nd-order sensitivities
+    dirac_py
+    events_py
+    calvetti_py
+    neuron_py
+    nested_events_py
+    steadystate_py
+    robertson_py
+    jakstat_adjoint_py
+    # TODO jakstat_adjoint_o2 -- requires 2nd-order sensitivities
+    # TODO neuron_o2 -- requires 2nd-order sensitivities
 )
 foreach(MODEL IN ITEMS ${PY_TEST_MODELS})
   # Build model

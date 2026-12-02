@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <optional>
 #include <regex>
@@ -82,12 +83,32 @@ std::map<ModelQuantity, std::string> const model_quantity_to_str{
 
 };
 
-static void set_nan_to_zero(std::vector<realtype>& vec) {
-    std::ranges::for_each(vec, [](double& val) {
+static void set_nan_to_zero(gsl::span<realtype> values) {
+    std::ranges::for_each(values, [](double& val) {
         if (std::isnan(val)) {
             val = 0.0;
         }
     });
+}
+
+/**
+ * @brief Column of a column-major matrix
+ * @param matrix column-major matrix
+ * @param icol column index
+ * @param nrows number of rows
+ * @return the column
+ */
+template <typename T>
+static gsl::span<T> column(gsl::span<T> matrix, int icol, int nrows) {
+    return matrix.subspan(
+        gsl::narrow<std::size_t>(icol) * gsl::narrow<std::size_t>(nrows),
+        gsl::narrow<std::size_t>(nrows)
+    );
+}
+
+template <typename T>
+static gsl::span<T> column(std::vector<T>& matrix, int icol, int nrows) {
+    return column(gsl::make_span(matrix), icol, nrows);
 }
 
 /**
@@ -250,8 +271,9 @@ bool operator==(ModelDimensions const& a, ModelDimensions const& b) {
            && (a.ne_solver == b.ne_solver) && (a.nspl == b.nspl)
            && (a.nw == b.nw) && (a.ndwdx == b.ndwdx) && (a.ndwdp == b.ndwdp)
            && (a.ndwdw == b.ndwdw) && (a.ndxdotdw == b.ndxdotdw)
-           && (a.ndJydy == b.ndJydy) && (a.nnz == b.nnz) && (a.nJ == b.nJ)
-           && (a.ubw == b.ubw) && (a.lbw == b.lbw);
+           && (a.ndJydy == b.ndJydy) && (a.ndJydsigmay == b.ndJydsigmay)
+           && (a.ndsigmaydy == b.ndsigmaydy) && (a.nnz == b.nnz)
+           && (a.nJ == b.nJ) && (a.ubw == b.ubw) && (a.lbw == b.lbw);
 }
 
 bool Model::has_algebraic_states() const {
@@ -1026,10 +1048,33 @@ NoiseDistribution Model::get_event_noise_distribution(int /*iz*/) const {
     return NoiseDistribution::normal;
 }
 
-bool Model::is_quadratic_llh(ExpData const* /*edata*/) const {
-    for (int iy = 0; iy < nytrue; ++iy) {
-        if (!has_quadratic_residual_llh(get_noise_distribution(iy)))
-            return false;
+bool Model::is_quadratic_llh(ExpData const* edata) const {
+    if (!edata) {
+        for (int iy = 0; iy < nytrue; ++iy) {
+            if (!has_quadratic_residual_llh(get_noise_distribution(iy)))
+                return false;
+        }
+        return true;
+    }
+
+    // Dimensions of edata are not validated here. Out-of-range indices are
+    // ignored, as for mismatching data elsewhere.
+
+    // res, sres, FIM, and chi2 do not include event data
+    for (int ie = 0; ie < std::min(nmaxevent_, edata->nmaxevent()); ++ie) {
+        for (int iz = 0; iz < std::min(nztrue, edata->nztrue()); ++iz) {
+            if (edata->is_set_event_measurement(ie, iz))
+                return false;
+        }
+    }
+
+    for (int iy = 0; iy < std::min(nytrue, edata->nytrue()); ++iy) {
+        if (has_quadratic_residual_llh(get_noise_distribution(iy)))
+            continue;
+        for (int it = 0; it < edata->nt(); ++it) {
+            if (edata->is_set_measurement(it, iy))
+                return false;
+        }
     }
     return true;
 }
@@ -1358,18 +1403,14 @@ void Model::get_observable_sigma_sensitivity(
 
     fdsigmaydy(it, edata);
 
-    // compute ssigmay = 1.0 * dsigmaydp + 1.0 * dsigmaydy * sy
-    // dsigmaydp C[ny,nplist] += dsigmaydy A[ny,ny] * sy B[ny,nplist]
-    //             M  N                      M  K          K  N
-    //             ldc                       lda           ldb
-    set_nan_to_zero(derived_state_.dsigmaydy_);
+    // ssigmay = dsigmaydp + dsigmaydy * sy
     derived_state_.sy_.assign(sy.begin(), sy.end());
     set_nan_to_zero(derived_state_.sy_);
-    amici_dgemm(
-        BLASLayout::colMajor, BLASTranspose::noTrans, BLASTranspose::noTrans,
-        ny, nplist(), ny, 1.0, derived_state_.dsigmaydy_.data(), ny,
-        derived_state_.sy_.data(), ny, 1.0, ssigmay.data(), ny
-    );
+    for (int ip = 0; ip < nplist(); ++ip) {
+        derived_state_.dsigmaydy_.multiply(
+            column(ssigmay, ip, ny), column(derived_state_.sy_, ip, ny)
+        );
+    }
 
     if (always_check_finite_)
         check_finite(ssigmay, ModelQuantity::ssigmay, nplist());
@@ -1501,17 +1542,6 @@ void Model::get_event_sensitivity(
         check_finite(sz, ModelQuantity::sz, nplist());
 }
 
-void Model::get_unobserved_event_sensitivity(
-    gsl::span<realtype> sz, int const ie
-) {
-    check_buffer_size(sz, nz * nplist());
-
-    for (int iz = 0; iz < nz; ++iz)
-        if (z2event_.at(iz) == ie)
-            for (int ip = 0; ip < nplist(); ++ip)
-                sz[ip * nz + iz] = 0.0;
-}
-
 void Model::get_event_regularization(
     gsl::span<realtype> rz, int const ie, realtype const t, AmiVector const& x
 ) {
@@ -1632,15 +1662,17 @@ void Model::add_event_objective_sensitivity(
             derived_state_.dJzdp_[iJ + ip * nJ]
                 -= derived_state_.dJzdt_[iJ] * stau[ip];
 
-    // sJz           nJ x nplist()
+    write_event_objective_sensitivity(sx, sllh, s2llh);
+}
+
+void Model::write_event_objective_sensitivity(
+    AmiVectorArray const& sx, std::vector<realtype>& sllh,
+    std::vector<realtype>& s2llh
+) {
     // dJzdp         nJ x nplist()
     // dJzdx         nJ x nx_solver
     // sx            nx_solver x nplist()
-
-    // Compute dJzdx*sx for current 'ie'
     sx.flatten_to_vector(derived_state_.sx_);
-
-    // C := alpha*op(A)*op(B) + beta*C,
     set_nan_to_zero(derived_state_.dJzdx_);
     set_nan_to_zero(derived_state_.sx_);
     amici_dgemm(
@@ -1649,9 +1681,20 @@ void Model::add_event_objective_sensitivity(
         derived_state_.sx_.data(), nx_solver, 1.0, derived_state_.dJzdp_.data(),
         nJ
     );
-
-    // sJy += multResult + dJydp
     write_llh_sensitivity_slice(derived_state_.dJzdp_, sllh, s2llh);
+}
+
+void Model::add_event_objective_regularization_sensitivity(
+    std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
+    int const nroots, realtype const t, AmiVector const& x,
+    AmiVectorArray const& sx, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    fdJrzdx(ie, nroots, t, x, edata);
+    fdJrzdp(ie, nroots, t, x, edata);
+    write_event_objective_sensitivity(sx, sllh, s2llh);
 }
 
 void Model::get_adjoint_state_event_update(
@@ -1666,6 +1709,20 @@ void Model::get_adjoint_state_event_update(
     write_slice(derived_state_.dJzdt_, dJzdt);
 }
 
+void Model::add_adjoint_state_event_regularization_update(
+    gsl::span<realtype> dJrzdx, int const ie, int const nroots,
+    realtype const t, AmiVector const& x, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    check_buffer_size(dJrzdx, nJ * nx_solver);
+    fdJrzdx(ie, nroots, t, x, edata);
+    project_algebraic_objective_derivatives(t, x, derived_state_.dJzdx_, {});
+    for (int i = 0; i < nJ * nx_solver; ++i)
+        dJrzdx[i] += derived_state_.dJzdx_[i];
+}
+
 void Model::add_partial_event_objective_sensitivity(
     std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
     int const nroots, realtype const t, AmiVector const& x, ExpData const& edata
@@ -1678,6 +1735,26 @@ void Model::add_partial_event_objective_sensitivity(
         // DAEs: event outputs of algebraic states depend on the parameters
         // via the algebraic equations
         fdJzdx(ie, nroots, t, x, edata);
+        project_algebraic_objective_derivatives(
+            t, x, derived_state_.dJzdx_, derived_state_.dJzdp_
+        );
+    }
+
+    write_llh_sensitivity_slice(derived_state_.dJzdp_, sllh, s2llh);
+}
+
+void Model::add_partial_event_objective_regularization_sensitivity(
+    std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int const ie,
+    int const nroots, realtype const t, AmiVector const& x, ExpData const& edata
+) {
+    if (!nz)
+        return;
+
+    fdJrzdp(ie, nroots, t, x, edata);
+    if (has_algebraic_states()) {
+        // DAEs: root function values of algebraic states depend on the
+        // parameters via the algebraic equations
+        fdJrzdx(ie, nroots, t, x, edata);
         project_algebraic_objective_derivatives(
             t, x, derived_state_.dJzdx_, derived_state_.dJzdp_
         );
@@ -2229,6 +2306,11 @@ int Model::check_finite(
     // check flat array, to see if there are any issues
     // (faster, in particular for sparse arrays)
     auto m_flat = gsl::make_span(m);
+    if (SUNMatGetID(m) == SUNMATRIX_SPARSE) {
+        // A sparse matrix may have storage for more entries than it has.
+        //  That storage is not necessarily initialized.
+        m_flat = m_flat.first(SM_INDEXPTRS_S(m)[SM_NP_S(m)]);
+    }
     auto it = std::ranges::find_if(m_flat, [](realtype x) {
         return !std::isfinite(x);
     });
@@ -2631,16 +2713,17 @@ void Model::fdsigmaydp(int const it, ExpData const* edata) {
 }
 
 void Model::fdsigmaydy(int const it, ExpData const* edata) {
-    if (!ny)
+    auto& dsigmaydy = derived_state_.dsigmaydy_;
+    if (!ny || !dsigmaydy.capacity())
         return;
 
-    derived_state_.dsigmaydy_.assign(ny * ny, 0.0);
-
-    // get dsigmaydy slice (ny) for current timepoint
+    // rows: sigmay, columns: y
+    dsigmaydy.zero();
+    fdsigmaydy_colptrs(dsigmaydy);
+    fdsigmaydy_rowvals(dsigmaydy);
     fdsigmaydy(
-        derived_state_.dsigmaydy_.data(), get_timepoint(it),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        derived_state_.y_.data()
+        dsigmaydy.data(), get_timepoint(it), state_.unscaled_parameters.data(),
+        state_.fixed_parameters.data(), derived_state_.y_.data()
     );
 
     // sigmas in edata override model-sigma -> for those sigmas, set dsigmaydy
@@ -2649,15 +2732,19 @@ void Model::fdsigmaydy(int const it, ExpData const* edata) {
         for (int isigmay = 0; isigmay < nytrue; ++isigmay) {
             if (!edata->is_set_noise_scale(it, isigmay))
                 continue;
-            for (int iy = 0; iy < nytrue; ++iy) {
-                derived_state_.dsigmaydy_.at(isigmay * ny + iy) = 0.0;
+            for (auto idx = dsigmaydy.get_indexptr(isigmay);
+                 idx < dsigmaydy.get_indexptr(isigmay + 1); ++idx) {
+                dsigmaydy.set_data(idx, 0.0);
             }
         }
     }
 
     if (always_check_finite_) {
-        check_finite(derived_state_.dsigmaydy_, ModelQuantity::dsigmaydy, ny);
+        check_finite(
+            dsigmaydy.get(), ModelQuantity::dsigmaydy, get_timepoint(it)
+        );
     }
+    set_nan_to_zero(gsl::make_span(dsigmaydy.get()));
 }
 
 void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
@@ -2670,56 +2757,36 @@ void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
     fdJydsigmay(it, x, edata);
     fdsigmaydy(it, &edata);
 
-    set_nan_to_zero(derived_state_.dJydsigmay_);
-    set_nan_to_zero(derived_state_.dsigmaydy_);
     for (int iyt = 0; iyt < nytrue; iyt++) {
-        if (!derived_state_.dJydy_.at(iyt).capacity())
-            continue;
-        derived_state_.dJydy_.at(iyt).zero();
-        fdJydy_colptrs(derived_state_.dJydy_.at(iyt), iyt);
-        fdJydy_rowvals(derived_state_.dJydy_.at(iyt), iyt);
-
-        if (!edata.is_set_measurement(it, iyt))
+        auto& dJydy = derived_state_.dJydy_.at(iyt);
+        if (!edata.is_set_measurement(it, iyt) || !dJydy.capacity())
             continue;
 
-        // get dJydy slice (ny) for current timepoint and observable
+        dJydy.zero();
+        fdJydy_colptrs(dJydy, iyt);
+        fdJydy_rowvals(dJydy, iyt);
         fdJydy(
-            derived_state_.dJydy_.at(iyt).data(), iyt,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            derived_state_.y_.data(), derived_state_.sigmay_.data(),
-            edata.get_measurements_ptr(it)
+            dJydy.data(), iyt, state_.unscaled_parameters.data(),
+            state_.fixed_parameters.data(), derived_state_.y_.data(),
+            derived_state_.sigmay_.data(), edata.get_measurements_ptr(it)
         );
-
-        // dJydy += dJydsigmay * dsigmaydy
-        // C(nJ,ny)  A(nJ,ny)  * B(ny,ny)
-        // sparse    dense       dense
-        derived_state_.dJydy_dense_.zero();
-        amici_dgemm(
-            BLASLayout::colMajor, BLASTranspose::noTrans,
-            BLASTranspose::noTrans, nJ, ny, ny, 1.0,
-            &derived_state_.dJydsigmay_.at(iyt * nJ * ny), nJ,
-            derived_state_.dsigmaydy_.data(), ny, 1.0,
-            derived_state_.dJydy_dense_.data(), nJ
-        );
-
-        auto tmp_sparse
-            = SUNMatrixWrapper(derived_state_.dJydy_dense_, 0.0, CSC_MAT);
-        auto ret
-            = SUNMatScaleAdd(1.0, derived_state_.dJydy_.at(iyt), tmp_sparse);
-        if (ret != SUN_SUCCESS) {
-            throw AmiException(
-                "SUNMatScaleAdd failed with status %d in %s", ret, __func__
-            );
-        }
-        derived_state_.dJydy_.at(iyt).refresh();
-
         if (always_check_finite_) {
             check_finite(
-                gsl::make_span(derived_state_.dJydy_.at(iyt).get()),
-                ModelQuantity::dJydy, ny
+                dJydy.get(), ModelQuantity::dJydy, edata.get_timepoint(it)
             );
         }
     }
+}
+
+SUNMatrixWrapper const& Model::total_dJydy(int const iyt) {
+    // dJydy + dJydsigmay * dsigmaydy
+    auto& sigma_part = derived_state_.dJydy_sigma_part_;
+    derived_state_.dJydsigmay_.at(iyt).sparse_multiply(
+        sigma_part, derived_state_.dsigmaydy_
+    );
+    auto& total = derived_state_.dJydy_total_;
+    total.sparse_add(derived_state_.dJydy_.at(iyt), 1.0, sigma_part, 1.0);
+    return total;
 }
 
 void Model::fdJydsigmay(
@@ -2728,29 +2795,29 @@ void Model::fdJydsigmay(
     if (!ny)
         return;
 
-    derived_state_.dJydsigmay_.assign(nytrue * ny * nJ, 0.0);
-
     fy(edata.get_timepoint(it), x);
     fsigmay(it, &edata);
 
     for (int iyt = 0; iyt < nytrue; iyt++) {
-        if (edata.is_set_measurement(it, iyt)) {
-            // get dJydsigmay slice (ny) for current timepoint and observable
-            fdJydsigmay(
-                &derived_state_.dJydsigmay_.at(iyt * ny * nJ), iyt,
-                state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.y_.data(),
-                derived_state_.sigmay_.data(), edata.get_measurements_ptr(it)
+        auto& dJydsigmay = derived_state_.dJydsigmay_.at(iyt);
+        if (!edata.is_set_measurement(it, iyt) || !dJydsigmay.capacity())
+            continue;
+
+        dJydsigmay.zero();
+        fdJydsigmay_colptrs(dJydsigmay, iyt);
+        fdJydsigmay_rowvals(dJydsigmay, iyt);
+        fdJydsigmay(
+            dJydsigmay.data(), iyt, state_.unscaled_parameters.data(),
+            state_.fixed_parameters.data(), derived_state_.y_.data(),
+            derived_state_.sigmay_.data(), edata.get_measurements_ptr(it)
+        );
+        if (always_check_finite_) {
+            check_finite(
+                dJydsigmay.get(), ModelQuantity::dJydsigmay,
+                edata.get_timepoint(it)
             );
-            if (always_check_finite_) {
-                check_finite(
-                    gsl::span<realtype>(
-                        &derived_state_.dJydsigmay_.at(iyt * ny * nJ), ny * nJ
-                    ),
-                    ModelQuantity::dJydsigmay, ny
-                );
-            }
         }
+        set_nan_to_zero(gsl::make_span(dJydsigmay.get()));
     }
 }
 
@@ -2763,36 +2830,26 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
 
     derived_state_.dJydp_.assign(nJ * nplist(), 0.0);
 
+    // also evaluates dJydsigmay and dsigmaydy
     fdJydy(it, x, edata);
     fdydp(edata.get_timepoint(it), x);
-
-    fdJydsigmay(it, x, edata);
     fdsigmaydp(it, &edata);
-
-    set_nan_to_zero(derived_state_.dJydsigmay_);
     set_nan_to_zero(derived_state_.dsigmaydp_);
+
     for (int iyt = 0; iyt < nytrue; ++iyt) {
         if (!edata.is_set_measurement(it, iyt))
             continue;
 
-        // dJydp = 1.0 * dJydp +  1.0 * dJydy * dydp
+        // dJydp += dJydy * dydp + dJydsigmay * dsigmaydp
+        auto const& dJydy = total_dJydy(iyt);
+        auto const& dJydsigmay = derived_state_.dJydsigmay_.at(iyt);
         for (int iplist = 0; iplist < nplist(); ++iplist) {
-            derived_state_.dJydy_.at(iyt).multiply(
-                gsl::span<realtype>(&derived_state_.dJydp_.at(iplist * nJ), nJ),
-                gsl::span<realtype const>(
-                    &derived_state_.dydp_.at(iplist * ny), ny
-                )
+            auto dJydp = column(derived_state_.dJydp_, iplist, nJ);
+            dJydy.multiply(dJydp, column(derived_state_.dydp_, iplist, ny));
+            dJydsigmay.multiply(
+                dJydp, column(derived_state_.dsigmaydp_, iplist, ny)
             );
         }
-
-        // dJydp = 1.0 * dJydp +  1.0 * dJydsigmay * dsigmaydp
-        amici_dgemm(
-            BLASLayout::colMajor, BLASTranspose::noTrans,
-            BLASTranspose::noTrans, nJ, nplist(), ny, 1.0,
-            &derived_state_.dJydsigmay_.at(iyt * nJ * ny), nJ,
-            derived_state_.dsigmaydp_.data(), ny, 1.0,
-            derived_state_.dJydp_.data(), nJ
-        );
     }
 }
 
@@ -2804,21 +2861,16 @@ void Model::fdJydx(int const it, AmiVector const& x, ExpData const& edata) {
     fdydx(edata.get_timepoint(it), x);
     fdJydy(it, x, edata);
 
-    // dJydy: nJ, ny x nytrue
-    // dydx :     ny x nx_solver
-    // dJydx:     nJ x nx_solver x nt
     for (int iyt = 0; iyt < nytrue; ++iyt) {
         if (!edata.is_set_measurement(it, iyt))
             continue;
-        // dJydy A[nyt,nJ,ny] * dydx B[ny,nx_solver] = dJydx C[it,nJ,nx_solver]
-        //         slice                                       slice
-        //          M  K            K  N                       M  N
-        //           lda             ldb                        ldc
 
+        // dJydx += dJydy * dydx
+        auto const& dJydy = total_dJydy(iyt);
         for (int ix = 0; ix < nx_solver; ++ix) {
-            derived_state_.dJydy_.at(iyt).multiply(
-                gsl::span<realtype>(&derived_state_.dJydx_.at(ix * nJ), nJ),
-                gsl::span<realtype const>(&derived_state_.dydx_.at(ix * ny), ny)
+            dJydy.multiply(
+                column(derived_state_.dJydx_, ix, nJ),
+                column(derived_state_.dydx_, ix, ny)
             );
         }
     }
@@ -3094,7 +3146,7 @@ void Model::fdJzdt(
     AmiVector const& dx, ExpData const& edata
 ) {
     derived_state_.dJzdt_.assign(nJ, 0.0);
-    if (!nz || edata.nt() == 0 || t >= edata.get_timepoint(edata.nt() - 1))
+    if (!nz)
         return;
 
     fdJzdz(ie, nroots, t, x, edata);
@@ -3123,66 +3175,55 @@ void Model::fdJzdp(
     // dJzdz         nJ x nz x nztrue
     // dJzdsigmaz     nJ x nz x nztrue
     // dzdp          nz x nplist()
-    // drzdp         nz x nplist()
     // dJzdp         nJ x nplist()
 
     derived_state_.dJzdp_.assign(nJ * nplist(), 0.0);
 
     fdzdp(ie, t, x);
-    fdrzdp(ie, t, x);
     fdsigmazdp(ie, nroots, t, &edata);
     fdJzdz(ie, nroots, t, x, edata);
-    fdJrzdrz(ie, nroots, t, x, edata);
     fdJzdsigmaz(ie, nroots, t, x, edata);
-    fdJrzdsigmaz(ie, nroots, t, x, edata);
 
     set_nan_to_zero(derived_state_.dzdp_);
-    set_nan_to_zero(derived_state_.drzdp_);
     set_nan_to_zero(derived_state_.dsigmazdp_);
     set_nan_to_zero(derived_state_.dJzdz_);
-    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dJzdsigmaz_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nplist(),
+        {{&derived_state_.dJzdz_, &derived_state_.dzdp_},
+         {&derived_state_.dJzdsigmaz_, &derived_state_.dsigmazdp_}},
+        derived_state_.dJzdp_
+    );
+}
+
+void Model::fdJrzdp(
+    int const ie, int const nroots, realtype t, AmiVector const& x,
+    ExpData const& edata
+) {
+    if (!nz)
+        return;
+    // dJrzdrz       nJ x nz x nztrue
+    // dJrzdsigmaz   nJ x nz x nztrue
+    // drzdp         nz x nplist()
+    // dJzdp         nJ x nplist() (output buffer, shared with fdJzdp)
+
+    derived_state_.dJzdp_.assign(nJ * nplist(), 0.0);
+
+    fdrzdp(ie, t, x);
+    fdsigmazdp(ie, nroots, t, &edata);
+    fdJrzdrz(ie, nroots, t, x, edata);
+    fdJrzdsigmaz(ie, nroots, t, x, edata);
+
+    set_nan_to_zero(derived_state_.drzdp_);
+    set_nan_to_zero(derived_state_.dsigmazdp_);
+    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dJrzdsigmaz_);
-    for (int izt = 0; izt < nztrue; ++izt) {
-        if (z2event_.at(izt) != ie
-            || !edata.is_set_event_measurement(nroots, izt))
-            continue;
-
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
-            // with z
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJzdz_.at(izt * nz * nJ), nJ,
-                derived_state_.dzdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJzdsigmaz_.at(izt * nz * nJ), nJ,
-                derived_state_.dsigmazdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-        } else {
-            // with rz
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJrzdsigmaz_.at(izt * nz * nJ), nJ,
-                derived_state_.dsigmazdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nplist(), nz, 1.0,
-                &derived_state_.dJrzdrz_.at(izt * nz * nJ), nJ,
-                derived_state_.drzdp_.data(), nz, 1.0,
-                derived_state_.dJzdp_.data(), nJ
-            );
-        }
-    }
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nplist(),
+        {{&derived_state_.dJrzdsigmaz_, &derived_state_.dsigmazdp_},
+         {&derived_state_.dJrzdrz_, &derived_state_.drzdp_}},
+        derived_state_.dJzdp_
+    );
 }
 
 void Model::fdJzdx(
@@ -3198,37 +3239,58 @@ void Model::fdJzdx(
     derived_state_.dJzdx_.assign(nJ * nx_solver, 0.0);
 
     fdJzdz(ie, nroots, t, x, edata);
-    fdJrzdrz(ie, nroots, t, x, edata);
     fdzdx(ie, t, x);
-    fdrzdx(ie, t, x);
 
     set_nan_to_zero(derived_state_.dJzdz_);
-    set_nan_to_zero(derived_state_.dJrzdrz_);
     set_nan_to_zero(derived_state_.dzdx_);
-    set_nan_to_zero(derived_state_.drzdx_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nx_solver,
+        {{&derived_state_.dJzdz_, &derived_state_.dzdx_}}, derived_state_.dJzdx_
+    );
+}
 
+void Model::fdJrzdx(
+    int const ie, int const nroots, realtype const t, AmiVector const& x,
+    ExpData const& edata
+) {
+    // dJrzdrz       nJ x nz        x nztrue
+    // drzdx         nz x nx_solver
+    // dJzdx         nJ x nx_solver (output buffer, shared with fdJzdx)
+    if (!nz)
+        return;
+
+    derived_state_.dJzdx_.assign(nJ * nx_solver, 0.0);
+
+    fdJrzdrz(ie, nroots, t, x, edata);
+    fdrzdx(ie, t, x);
+
+    set_nan_to_zero(derived_state_.dJrzdrz_);
+    set_nan_to_zero(derived_state_.drzdx_);
+    add_measured_event_objective_terms(
+        ie, nroots, edata, nx_solver,
+        {{&derived_state_.dJrzdrz_, &derived_state_.drzdx_}},
+        derived_state_.dJzdx_
+    );
+}
+
+void Model::add_measured_event_objective_terms(
+    int const ie, int const nroots, ExpData const& edata, int const ncols,
+    std::initializer_list<
+        std::pair<std::vector<realtype> const*, std::vector<realtype> const*>>
+        terms,
+    std::vector<realtype>& out
+) {
     for (int izt = 0; izt < nztrue; ++izt) {
         if (z2event_.at(izt) != ie
             || !edata.is_set_event_measurement(nroots, izt))
             continue;
 
-        if (t < edata.get_timepoint(edata.nt() - 1)) {
-            // z
+        for (auto const& [dJdo, dodv] : terms) {
             amici_dgemm(
                 BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nx_solver, nz, 1.0,
-                &derived_state_.dJzdz_.at(izt * nz * nJ), nJ,
-                derived_state_.dzdx_.data(), nz, 1.0,
-                derived_state_.dJzdx_.data(), nJ
-            );
-        } else {
-            // rz
-            amici_dgemm(
-                BLASLayout::colMajor, BLASTranspose::noTrans,
-                BLASTranspose::noTrans, nJ, nx_solver, nz, 1.0,
-                &derived_state_.dJrzdrz_.at(izt * nz * nJ), nJ,
-                derived_state_.drzdx_.data(), nz, 1.0,
-                derived_state_.dJzdx_.data(), nJ
+                BLASTranspose::noTrans, nJ, ncols, nz, 1.0,
+                &dJdo->at(izt * nz * nJ), nJ, dodv->data(), nz, 1.0, out.data(),
+                nJ
             );
         }
     }
@@ -3329,12 +3391,13 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
     }
 }
 
-void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
+void Model::fdwdp_partial(
+    realtype const t, realtype const* x, bool const include_static
+) {
     if (!nw)
         return;
 
     fw(t, x, include_static);
-    derived_state_.dwdp_.zero();
     if (!ndwdp)
         return;
     fsspl(t);
@@ -3351,6 +3414,45 @@ void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
         state_.stotal_cl.data(), derived_state_.spl_.data(),
         derived_state_.sspl_.data(), include_static
     );
+}
+
+void Model::add_vector_dwdp_product(
+    gsl::span<realtype> c, gsl::span<realtype> v
+) {
+    if (!nw || !ndwdp)
+        return;
+
+    // dwdp = sum_{k=0}^{w_recursion_depth} dwdw^k * dwdp_partial, hence
+    //  v^T * dwdp = (sum_k (dwdw^T)^k * v)^T * dwdp_partial.
+    //  Accumulate the sum in `v`; `term` holds (dwdw^T)^k * v.
+    // `transpose_multiply` skips the rows for which the vector is zero. As
+    //  with sparse matrix products, derivatives of expressions that `v` does
+    //  not depend on are not used, even if they are not finite.
+    if (w_recursion_depth > 0) {
+        auto& term = derived_state_.w_vector_tmp_;
+        auto& next_term = derived_state_.w_vector_tmp2_;
+        std::ranges::copy(v, term.begin());
+        for (int irecursion = 1; irecursion <= w_recursion_depth;
+             irecursion++) {
+            std::ranges::fill(next_term, 0.0);
+            derived_state_.dwdw_.transpose_multiply(next_term, term);
+            std::ranges::transform(v, next_term, v.begin(), std::plus<>{});
+            std::swap(term, next_term);
+        }
+    }
+    derived_state_.dwdp_hierarchical_.at(0).transpose_multiply(
+        c, v, state_.plist
+    );
+}
+
+void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
+    if (!nw)
+        return;
+
+    fdwdp_partial(t, x, include_static);
+    derived_state_.dwdp_.zero();
+    if (!ndwdp)
+        return;
 
     for (int irecursion = 1; irecursion <= w_recursion_depth; irecursion++) {
         derived_state_.dwdw_.sparse_multiply(
@@ -3392,7 +3494,11 @@ void Model::fdwdx(realtype const t, realtype const* x, bool include_static) {
         derived_state_.spl_.data(), include_static
     );
 
-    for (int irecursion = 1; irecursion <= w_recursion_depth; irecursion++) {
+    // Static expressions don't depend on x, and only depend on other static
+    // expressions. Therefore, only chains through dynamic expressions
+    // contribute.
+    for (int irecursion = 1; irecursion <= dwdx_recursion_depth();
+         irecursion++) {
         derived_state_.dwdw_.sparse_multiply(
             derived_state_.dwdx_hierarchical_.at(irecursion),
             derived_state_.dwdx_hierarchical_.at(irecursion - 1)

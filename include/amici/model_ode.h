@@ -295,9 +295,14 @@ class Model_ODE : public Model {
      * @param ip parameter index
      * @param sx Vector with the state sensitivities
      * @param sxdot Vector with the sensitivity right hand side
+     * @param update_derivatives Whether to evaluate the derivatives of the
+     * right hand side at the given state. They are shared by all parameters,
+     * so this is only required for the first parameter that is processed
+     * for a given state.
      */
     void fsxdot(
-        realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot
+        realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot,
+        bool update_derivatives
     );
 
     std::unique_ptr<Solver> create_solver() override;
@@ -470,6 +475,17 @@ class Model_ODE : public Model {
      * @param x Vector with the states
      */
     void fdxdotdw(realtype t, const_N_Vector x);
+
+    /**
+     * @brief Partial derivative of dx/dt wrt model parameters p, without the
+     * chain rule through w (stored in `dxdotdp_explicit`)
+     *
+     * Requires `w` for the current state.
+     *
+     * @param t timepoint
+     * @param x_pos Vector with the (positified) states
+     */
+    void fdxdotdp_explicit(realtype t, const_N_Vector x_pos);
 
     /**
      * @brief Explicit sensitivity of dx/dt wrt model parameters p

@@ -297,7 +297,7 @@ void EventHandlingSimulator::run(
     // the last output timepoint of the main simulation, not at the end of a
     // presimulation or before post-equilibration.
     if (model_->nz > 0 && at_last_output_timepoint()) {
-        fill_events(model_->n_max_event(), edata);
+        record_filled_event_outputs(model_->nt() - 1);
     }
 
     result.final_state_ = {.sol = ws_->sol, .mod = model_->get_model_state()};
@@ -1021,18 +1021,6 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
 }
 
 void EventHandlingSimulator::store_event(ExpData const* edata) {
-    bool const is_last_timepoint = at_last_output_timepoint();
-
-    if (is_last_timepoint) {
-        // call from fillEvent at last timepoint
-        model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
-        for (int ie = 0; ie < model_->ne; ie++) {
-            ws_->roots_found.at(ie)
-                = (ws_->nroots.at(ie) < model_->n_max_event()) ? 1 : 0;
-        }
-        result.discs.back().root_info = ws_->roots_found;
-    }
-
     if (get_root_counter() < get_event_counter()) {
         // update stored state (sensi)
         result.event_states_.at(get_root_counter()) = get_simulation_state();
@@ -1047,8 +1035,8 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
         if (ws_->nroots.at(ie) >= model_->n_max_event())
             continue;
 
-        // only consider transitions false -> true or event filling
-        if (ws_->roots_found.at(ie) != 1 && !is_last_timepoint) {
+        // only consider transitions false -> true
+        if (ws_->roots_found.at(ie) != 1) {
             continue;
         }
 
@@ -1069,12 +1057,18 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
         }
         ws_->nroots.at(ie)++;
     }
+}
 
-    if (is_last_timepoint) {
-        // call from fillEvent at last timepoint
-        // loop until all events are filled
-        fill_events(model_->n_max_event(), edata);
-    }
+void EventHandlingSimulator::record_filled_event_outputs(int const it) {
+    auto const nmax = model_->n_max_event();
+    if (std::ranges::none_of(ws_->nroots, [nmax](int const nroots) {
+            return nroots < nmax;
+        }))
+        return;
+
+    result.filled_event_outputs = FilledEventOutputs{
+        .it = it, .first_slot = ws_->nroots, .state = get_simulation_state()
+    };
 }
 
 void EventHandlingSimulator::store_state_at_trigger(
@@ -1221,7 +1215,7 @@ int EventHandlingSimulator::detect_secondary_events() {
                        && (root_slope[ie] > 0.0 || root_slope[ie] < 0.0)) {
                 by_slope = true;
                 // The sign of a root function close to zero may be due to
-                // roundoff or, for DAEs, the re-computation of the algebraic
+                // roundoff or, for DAEs, the recomputation of the algebraic
                 // states. The direction in which it moves decides.
                 above = root_slope[ie] > 0.0;
             } else if (!changed) {
@@ -1239,11 +1233,13 @@ int EventHandlingSimulator::detect_secondary_events() {
             && solver_->get_logger()) {
             solver_->get_logger()->log(
                 LogSeverity::warning, "TRIGGER_WITHIN_TOLERANCE",
-                "At t = %.17g, an event assignment moved the trigger of event "
-                "%s below zero by less than its uncertainty while it is "
-                "increasing. The trigger is considered to remain true, so an "
-                "event that is expected to trigger again faster than the "
-                "tolerances can resolve does not trigger again.",
+                "At t = %.17g, the trigger of event %s is below zero by less "
+                "than its uncertainty after the discontinuity, while it is "
+                "increasing. This may be due to event assignments or, for "
+                "DAEs, the recomputation of the algebraic states. The "
+                "trigger is considered to remain true, so an event that is "
+                "expected to trigger again faster than the tolerances can "
+                "resolve does not trigger again.",
                 ws_->sol.t, model_->get_event(ie).get_id().c_str()
             );
         }
@@ -1567,6 +1563,20 @@ ForwardProblem::get_adjoint_updates(Model& model, ExpData const& edata) {
                 edata
             );
         }
+
+        // The filled-in event outputs enter at the same output timepoint
+        if (auto const& filled = get_filled_event_outputs()) {
+            model.set_model_state(filled->state.mod);
+            auto const dJydx_it
+                = slice(dJydx, filled->it, model.nx_solver * model.nJ);
+            for (auto const [ie, iroot] :
+                 filled_event_slots(filled->first_slot, model.n_max_event())) {
+                model.add_adjoint_state_event_regularization_update(
+                    dJydx_it, ie, iroot, filled->state.sol.t,
+                    filled->state.sol.x, edata
+                );
+            }
+        }
     }
 
     if (posteq_problem_.has_value()) {
@@ -1601,6 +1611,18 @@ compute_nroots(std::vector<Discontinuity> const& discs, int ne) {
         }
     }
     return nroots;
+}
+
+std::vector<std::pair<int, int>>
+filled_event_slots(std::vector<int> const& first_slot, int const n_max_event) {
+    std::vector<std::pair<int, int>> slots;
+    for (int level = 0; level < n_max_event; ++level) {
+        for (int ie = 0; ie < gsl::narrow<int>(first_slot.size()); ++ie) {
+            if (first_slot[ie] + level < n_max_event)
+                slots.emplace_back(ie, first_slot[ie] + level);
+        }
+    }
+    return slots;
 }
 
 /**

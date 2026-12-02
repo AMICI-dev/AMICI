@@ -1,7 +1,60 @@
+#include "amici/sundials_matrix_wrapper.h"
+#include "sundials/sundials_types.h"
+
+#include <array>
+#include <algorithm>
+
+namespace amici {
+namespace model_model_calvetti_py {
+
+static constexpr std::array<std::array<sunindextype, 2>, 6> dJydsigmay_colptrs_model_calvetti_py_ = {{
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
+}};
+
+void dJydsigmay_colptrs_model_calvetti_py(SUNMatrixWrapper &dJydsigmay, int index){
+    dJydsigmay.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_calvetti_py_[index]));
+}
+} // namespace model_model_calvetti_py
+} // namespace amici
+
+#include "amici/sundials_matrix_wrapper.h"
+#include "sundials/sundials_types.h"
+
+#include <array>
+#include <algorithm>
+
+namespace amici {
+namespace model_model_calvetti_py {
+
+static constexpr std::array<std::array<sunindextype, 1>, 6> dJydsigmay_rowvals_model_calvetti_py_ = {{
+    {0}, 
+    {1}, 
+    {2}, 
+    {3}, 
+    {4}, 
+    {5}, 
+}};
+
+void dJydsigmay_rowvals_model_calvetti_py(SUNMatrixWrapper &dJydsigmay, int index){
+    dJydsigmay.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_calvetti_py_[index]));
+}
+} // namespace model_model_calvetti_py
+} // namespace amici
+
+
+
+
 #include "amici/symbolic_functions.h"
 #include "amici/defines.h"
 
 #include <algorithm>
+#include <sundials/sundials_types.h>
+#include <gsl/gsl-lite.hpp>
 
 namespace amici {
 namespace model_model_calvetti_py {
@@ -31,19 +84,19 @@ void dJydsigmay_model_calvetti_py(realtype *dJydsigmay, const int iy, const real
             dJydsigmay[0] = 1.0/sigma_obs_V1_ - 1.0*std::pow(-mobs_V1_ + obs_V1_, 2)/std::pow(sigma_obs_V1_, 3);
             break;
         case 1:
-            dJydsigmay[1] = 1.0/sigma_obs_V2_ - 1.0*std::pow(-mobs_V2_ + obs_V2_, 2)/std::pow(sigma_obs_V2_, 3);
+            dJydsigmay[0] = 1.0/sigma_obs_V2_ - 1.0*std::pow(-mobs_V2_ + obs_V2_, 2)/std::pow(sigma_obs_V2_, 3);
             break;
         case 2:
-            dJydsigmay[2] = 1.0/sigma_obs_V3_ - 1.0*std::pow(-mobs_V3_ + obs_V3_, 2)/std::pow(sigma_obs_V3_, 3);
+            dJydsigmay[0] = 1.0/sigma_obs_V3_ - 1.0*std::pow(-mobs_V3_ + obs_V3_, 2)/std::pow(sigma_obs_V3_, 3);
             break;
         case 3:
-            dJydsigmay[3] = 1.0/sigma_obs_f0_ - 1.0*std::pow(-mobs_f0_ + obs_f0_, 2)/std::pow(sigma_obs_f0_, 3);
+            dJydsigmay[0] = 1.0/sigma_obs_f0_ - 1.0*std::pow(-mobs_f0_ + obs_f0_, 2)/std::pow(sigma_obs_f0_, 3);
             break;
         case 4:
-            dJydsigmay[4] = 1.0/sigma_obs_f1_ - 1.0*std::pow(-mobs_f1_ + obs_f1_, 2)/std::pow(sigma_obs_f1_, 3);
+            dJydsigmay[0] = 1.0/sigma_obs_f1_ - 1.0*std::pow(-mobs_f1_ + obs_f1_, 2)/std::pow(sigma_obs_f1_, 3);
             break;
         case 5:
-            dJydsigmay[5] = 1.0/sigma_obs_f2_ - 1.0*std::pow(-mobs_f2_ + obs_f2_, 2)/std::pow(sigma_obs_f2_, 3);
+            dJydsigmay[0] = 1.0/sigma_obs_f2_ - 1.0*std::pow(-mobs_f2_ + obs_f2_, 2)/std::pow(sigma_obs_f2_, 3);
             break;
     }
 }

@@ -252,8 +252,7 @@ void EventHandlingBwdSimulator::handle_event_b(
     Expects(disc.secondary_event || xB_at_trigger_earlier_.empty());
 
     // Event outputs were evaluated at the state at which the discontinuity
-    // was reached, also for events without state updates and for the events
-    // filled in at the last timepoint.
+    // was reached, also for events without state updates.
     // Their dependence on the event time (`-dJzdt * stau`, see
     // `Model::add_event_objective_sensitivity`):
     for (int iJ = 0; iJ < gsl::narrow<int>(disc.dJzdt.size()); ++iJ)

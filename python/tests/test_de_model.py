@@ -538,3 +538,144 @@ def test_noise_distribution_ids_match_enum():
             "NoiseDistribution::"
         )
         assert NoiseDistribution[name].name.replace("_", "-") == id_
+
+
+@skip_on_valgrind
+def test_event_sensitivities_are_split_into_shared_and_explicit_parts():
+    """The event time sensitivity and the state sensitivity update of an
+    event depend on the parameter via its state sensitivities, and via the
+    explicit parameter dependence of the trigger and the assignments. The
+    former is the same expression for all parameters and is stored once per
+    event, the latter only has entries for the parameters that occur."""
+    n_output_parameters = 5
+    ant_str = (
+        """
+    model event_sensitivities
+        A = 1; B = 0;
+        k1 = 1; k2 = 0.5; threshold = 0.3; bolus = 2; t_bolus = 1;
+        A' = -k1*A
+        B' = k1*A - k2*B
+        E1: at B > threshold: A = A + bolus;
+        E2: at time > t_bolus: B = 2*B;
+    """
+        + "".join(f"    scale{i} = 1;\n" for i in range(n_output_parameters))
+        + "    end\n"
+    )
+    model = SbmlImporter(
+        antimony2sbml(ant_str), from_file=False
+    )._build_ode_model(
+        observation_model=[
+            MeasurementChannel(id_=f"obs{i}", formula=f"scale{i} * A")
+            for i in range(n_output_parameters)
+        ],
+    )
+    par_ids = [str(p) for p in model.sym("p")]
+    assert len(par_ids) == 5 + n_output_parameters
+    assert model.num_events() == 2
+
+    def explicit_parameters(matrix: sp.Matrix) -> set[str]:
+        return {par_ids[ip] for (_, ip) in matrix.todok()}
+
+    e1, e2 = (
+        next(
+            ie
+            for ie, root in enumerate(model.eq("root"))
+            if root.has(sp.Symbol(par_id, real=True))
+        )
+        for par_id in ("threshold", "t_bolus")
+    )
+
+    for ie in (e1, e2):
+        assert model.eq("stau")[ie].shape == (1, 1)
+        assert model.eq("stau_explicit")[ie].shape == (1, len(par_ids))
+        assert model.eq("deltasx")[ie].shape == (model.num_states_solver(), 1)
+        assert not model.eq("deltasx")[ie].has(*model.sym("p"))
+
+    sx = set(model.sym("sx"))
+    # the trigger of E1 depends on the state, that of E2 does not
+    assert model.eq("stau")[e1].free_symbols & sx
+    assert model.eq("stau")[e2].is_zero_matrix
+    assert explicit_parameters(model.eq("stau_explicit")[e1]) == {"threshold"}
+    assert explicit_parameters(model.eq("stau_explicit")[e2]) == {"t_bolus"}
+    assert explicit_parameters(model.eq("ddeltaxdp")[e1]) == {"bolus"}
+    assert explicit_parameters(model.eq("ddeltaxdp")[e2]) == set()
+
+
+@skip_on_valgrind
+def test_event_time_sensitivities_without_states():
+    """The event time sensitivity of a model without states only consists of
+    the explicit parameter dependence of the trigger."""
+    ant_str = """
+    model event_time_sensitivities_without_states
+        p1 = 1; t_switch = 2;
+        x := piecewise(p1, time < t_switch, 2 * p1)
+    end
+    """
+    model = SbmlImporter(
+        antimony2sbml(ant_str), from_file=False
+    )._build_ode_model(
+        observation_model=[MeasurementChannel(id_="obs_x", formula="x")],
+    )
+    assert model.num_states_solver() == 0
+    assert model.num_events() > 0
+    par_ids = [str(p) for p in model.sym("p")]
+
+    explicit_parameters = set()
+    for stau, stau_explicit in zip(
+        model.eq("stau"), model.eq("stau_explicit"), strict=True
+    ):
+        assert stau.shape == (1, 1)
+        assert stau.is_zero_matrix
+        explicit_parameters |= {
+            par_ids[ip] for (_, ip) in stau_explicit.todok()
+        }
+    assert explicit_parameters == {"t_switch"}
+
+
+@skip_on_valgrind
+def test_output_parameter_observables():
+    """Output parameters are the free parameters that the model state does
+    not depend on. They are mapped to the observables that depend on them
+    directly, via expressions, or via the noise model."""
+    ant_str = """
+    model output_parameters
+        scale = 2; offset = 0.1; obs_factor = 3; sd = 0.5; sd_rel = 0.1;
+        k1 = 0.8; k2 = 0.5; k_expr = 0.2; a0 = 1; threshold = 0.3;
+        bolus = 0.7; t_bolus = 2;
+        A = a0; B = 0;
+        flux := k_expr * B
+        A' = -k1 * A + flux
+        B' = k1 * A - k2 * B - flux
+        obs_expr := obs_factor * B
+        E1: at B > threshold: A = A + bolus;
+        E2: at time > t_bolus: B = 2 * B;
+    end
+    """
+    model = SbmlImporter(
+        antimony2sbml(ant_str), from_file=False
+    )._build_ode_model(
+        observation_model=[
+            MeasurementChannel(
+                id_="obs_a", formula="scale * A + offset", sigma="sd"
+            ),
+            MeasurementChannel(
+                id_="obs_b", formula="obs_expr", sigma="sd_rel * obs_b"
+            ),
+            MeasurementChannel(id_="obs_c", formula="scale * B", sigma=1.0),
+        ],
+    )
+    par_ids = [str(p) for p in model.sym("p")]
+    obs_ids = [str(y) for y in model.sym("y")]
+    assert {
+        par_ids[ip]: {obs_ids[iy] for iy in iys}
+        for ip, iys in model.output_parameter_observables().items()
+    } == {
+        "scale": {"obs_a", "obs_c"},
+        "offset": {"obs_a"},
+        "sd": {"obs_a"},
+        "obs_factor": {"obs_b"},
+        "sd_rel": {"obs_b"},
+    }
+    # the remaining parameters enter via the dynamics, the initial
+    #  conditions, or the event triggers and assignments
+    assert len(par_ids) == 12

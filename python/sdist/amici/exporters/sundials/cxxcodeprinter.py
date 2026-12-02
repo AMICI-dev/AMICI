@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 
 import sympy as sp
 from sympy.codegen.rewriting import Optimization, optimize
+from sympy.matrices.sparse import SparseRepMatrix
 from sympy.printing.cxx import CXX11CodePrinter
 from sympy.utilities.iterables import numbered_symbols
 from toposort import toposort
@@ -154,6 +155,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         variable: str,
         indent_level: int,
         indices: Sequence[int] | None = None,
+        accumulate: bool = False,
     ) -> list[str]:
         """
         Generate C++ code for assigning symbolic terms in symbols to C++ array
@@ -168,12 +170,16 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         :param indices:
             List of custom indices corresponding to entries in `equations`.
             If `None`, the indices will be 0..(N-1).
+        :param accumulate:
+            Whether to add the terms to the entries of `variable` instead of
+            assigning them.
 
         :return:
             C++ code as list of lines
         """
         if indices is None:
             indices = range(len(equations))
+        operator = "+=" if accumulate else "="
 
         if self.extract_cse:
             # placeholder names only, never seen by users -- must still be
@@ -193,6 +199,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                 variable=variable,
                 indent_level=indent_level,
                 indices=indices,
+                accumulate=accumulate,
             )
             # make compound statement so that extracted subexpressions are
             #  scoped locally and can be used in switch-cases
@@ -204,7 +211,8 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
             ]
 
         return [
-            " " * indent_level + f"{variable}[{index}] = {self.doprint(math)};"
+            " " * indent_level
+            + f"{variable}[{index}] {operator} {self.doprint(math)};"
             for index, math in zip(indices, equations, strict=True)
             if math not in [0, 0.0]
         ]
@@ -253,6 +261,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         variable: str,
         indent_level: int,
         indices: Sequence[int] | None = None,
+        accumulate: bool = False,
     ) -> list[str]:
         """
         Generate C++ code assigning each entry's expression through the
@@ -274,10 +283,15 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
         :param indices:
             Optional custom indices corresponding to entries in `symbols`.
 
+        :param accumulate:
+            Whether to add the expressions to the entries of `variable`
+            instead of assigning them.
+
         :return:
             C++ code as list of lines
         """
         assert len(symbols) == len(equations)
+        operator = "+=" if accumulate else "="
         if indices is None:
             indices = range(len(symbols))
         else:
@@ -332,7 +346,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                     math_str = self.doprint(math).replace("\n", "\n" + indent)
                     idx = symbol_to_idx[symbol]
                     return (
-                        f"{indent}{self.doprint(symbol)} = {math_str};"
+                        f"{indent}{self.doprint(symbol)} {operator} {math_str};"
                         f"  // {variable}[{idx}]"
                     )
 
@@ -349,7 +363,7 @@ class AmiciCxxCodePrinter(CXX11CodePrinter):
                 continue
             math_str = self.doprint(math).replace("\n", "\n" + indent)
             lines.append(
-                f"{indent}{self.doprint(sym)} = {math_str};"
+                f"{indent}{self.doprint(sym)} {operator} {math_str};"
                 f"  // {variable}[{index}]"
             )
         return lines
@@ -432,6 +446,7 @@ def csc_matrix(
     identifier: int | None = 0,
     pattern_only: bool | None = False,
     taken_names: set[str] | None = None,
+    sparse_output: bool = False,
 ) -> tuple[list[int], list[int], sp.Matrix, list[sp.Symbol], sp.Matrix]:
     """
     Generates the sparse symbolic identifiers, symbolic identifiers,
@@ -464,6 +479,10 @@ def csc_matrix(
         so a placeholder can never alias an unrelated model entity that
         happens to have the same id (see #3246). Mutated in place.
 
+    :param sparse_output:
+        whether to return the symbolic matrix as a sparse matrix, e.g., for
+        matrices that are too large to be represented densely
+
     :return:
         symbol_col_ptrs, symbol_row_vals, sparse_list, symbol_list,
         sparse_matrix
@@ -472,15 +491,34 @@ def csc_matrix(
     nrows, ncols = matrix.shape
 
     if not pattern_only:
-        sparse_matrix = sp.zeros(nrows, ncols)
+        sparse_matrix = (
+            sp.MutableSparseMatrix(nrows, ncols, {})
+            if sparse_output
+            else sp.zeros(nrows, ncols)
+        )
     symbol_list = []
     sparse_list = []
     symbol_col_ptrs = []
     symbol_row_vals = []
 
+    # nonzero entries in column-major order. For sparse matrices, only the
+    #  stored entries are visited, which keeps this linear in the number of
+    #  nonzeros rather than in the size of the matrix.
+    if isinstance(matrix, SparseRepMatrix):
+        entries_by_col: dict[int, list[int]] = {}
+        for row, col in sorted(matrix.todok(), key=lambda rc: (rc[1], rc[0])):
+            entries_by_col.setdefault(col, []).append(row)
+    else:
+        entries_by_col = None
+
     for col in range(ncols):
         symbol_col_ptrs.append(idx)
-        for row in range(nrows):
+        rows = (
+            range(nrows)
+            if entries_by_col is None
+            else entries_by_col.get(col, ())
+        )
+        for row in rows:
             if matrix[row, col].is_zero:
                 continue
 
