@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
@@ -295,6 +296,8 @@ def set_model_settings(
 #: Solver settings handled by :func:`get_solver_settings` and
 #: :func:`set_solver_settings`. Each entry ``name`` has a getter
 #: ``Solver.get_{name}`` and a setter ``Solver.set_{name}``.
+#: If ``Solver._get_{name}_raw`` exists, it is used instead of the getter
+#: (NaN if not set).
 solver_instance_settings = [
     "sensitivity_order",
     "sensitivity_method",
@@ -347,20 +350,26 @@ def get_solver_settings(solver: AmiciSolver) -> dict[str, Any]:
     AMICI installation, e.g., for pickling solvers for multiprocessing. Don't
     use it for storing settings long-term.
 
-    Tolerances that default to other settings when not set explicitly (e.g.,
-    :meth:`Solver.get_absolute_tolerance_fsa`) are stored with their current
-    values. After :func:`set_solver_settings`, they are set explicitly.
+    Tolerances that are derived from other settings unless set explicitly
+    (e.g., :meth:`Solver.get_absolute_tolerance_fsa`) are stored as ``None``
+    if they are not set, so that they remain derived after
+    :func:`set_solver_settings`.
 
     :param solver: The AMICI solver instance.
 
     :returns:
         Dictionary mapping setting names to values. For a setting ``name``,
-        the value is the return value of ``solver.get_{name}()``.
+        the value is the return value of ``solver.get_{name}()``. For
+        tolerances that are derived unless set explicitly, the value is
+        ``None`` if not set.
     """
-    settings = {
-        name: getattr(solver, f"get_{name}")()
-        for name in solver_instance_settings
-    }
+    settings = {}
+    for name in solver_instance_settings:
+        if raw_getter := getattr(solver, f"_get_{name}_raw", None):
+            value = raw_getter()
+            settings[name] = None if math.isnan(value) else value
+        else:
+            settings[name] = getattr(solver, f"get_{name}")()
     settings["constraints"] = tuple(settings["constraints"])
     return settings
 
@@ -375,14 +384,18 @@ def set_solver_settings(solver: AmiciSolver, settings: dict[str, Any]) -> None:
     :param settings:
         Dictionary mapping setting names to values, as returned by
         :func:`get_solver_settings`. For each setting ``name``,
-        ``solver.set_{name}(value)`` is called. A subset of the settings may
-        be passed.
+        ``solver.set_{name}(value)`` is called. For tolerances that are
+        derived unless set explicitly, ``None`` means not set. A subset of
+        the settings may be passed.
     """
     if unknown := set(settings) - set(solver_instance_settings):
         raise ValueError(f"Unknown solver settings: {sorted(unknown)}")
     for name in solver_instance_settings:
         if name in settings:
-            getattr(solver, f"set_{name}")(settings[name])
+            value = settings[name]
+            if value is None and hasattr(solver, f"_get_{name}_raw"):
+                value = math.nan
+            getattr(solver, f"set_{name}")(value)
 
 
 def _log_simulation(rdata: amici_swig.ReturnData):

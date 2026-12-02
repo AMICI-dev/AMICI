@@ -330,7 +330,7 @@ class Solver {
      * Same tolerance is used for the backward problem if not specified
      * differently via \ref Solver::set_relative_tolerance_b.
      *
-     * @param rtol relative tolerance (non-negative number)
+     * @param rtol relative tolerance (finite non-negative number)
      */
     void set_relative_tolerance(double rtol);
 
@@ -350,7 +350,7 @@ class Solver {
      * Same tolerance is used for the backward problem if not specified
      * differently via \ref Solver::set_absolute_tolerance_b.
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (finite non-negative number)
      */
     void set_absolute_tolerance(double atol);
 
@@ -358,14 +358,23 @@ class Solver {
      * @brief Returns the relative tolerances for the forward sensitivity
      * problem
      *
-     * @return relative tolerances
+     * @return relative tolerances. If not set, the forward relative tolerance.
      */
     double get_relative_tolerance_fsa() const;
 
     /**
+     * @brief Same as \ref Solver::get_relative_tolerance_fsa, but returns NaN
+     * if the tolerance is not set.
+     *
+     * @return relative tolerance, or NaN if not set
+     */
+    double get_relative_tolerance_fsa_raw() const;
+
+    /**
      * @brief Sets the relative tolerances for the forward sensitivity problem
      *
-     * @param rtol relative tolerance (non-negative number)
+     * @param rtol relative tolerance (finite non-negative number), or NaN to
+     * use the forward relative tolerance
      */
     void set_relative_tolerance_fsa(double rtol);
 
@@ -373,14 +382,23 @@ class Solver {
      * @brief Returns the absolute tolerances for the forward sensitivity
      * problem
      *
-     * @return absolute tolerances
+     * @return absolute tolerances. If not set, the forward absolute tolerance.
      */
     double get_absolute_tolerance_fsa() const;
 
     /**
+     * @brief Same as \ref Solver::get_absolute_tolerance_fsa, but returns NaN
+     * if the tolerance is not set.
+     *
+     * @return absolute tolerance, or NaN if not set
+     */
+    double get_absolute_tolerance_fsa_raw() const;
+
+    /**
      * @brief Sets the absolute tolerances for the forward sensitivity problem
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (finite non-negative number), or NaN to
+     * use the forward absolute tolerance
      */
     void set_absolute_tolerance_fsa(double atol);
 
@@ -388,14 +406,23 @@ class Solver {
      * @brief Returns the relative tolerances for the adjoint sensitivity
      * problem
      *
-     * @return relative tolerances
+     * @return relative tolerances. If not set, the forward relative tolerance.
      */
     double get_relative_tolerance_b() const;
 
     /**
+     * @brief Same as \ref Solver::get_relative_tolerance_b, but returns NaN if
+     * the tolerance is not set.
+     *
+     * @return relative tolerance, or NaN if not set
+     */
+    double get_relative_tolerance_b_raw() const;
+
+    /**
      * @brief Sets the relative tolerances for the adjoint sensitivity problem
      *
-     * @param rtol relative tolerance (non-negative number)
+     * @param rtol relative tolerance (finite non-negative number), or NaN to
+     * use the forward relative tolerance
      */
     void set_relative_tolerance_b(double rtol);
 
@@ -403,15 +430,24 @@ class Solver {
      * @brief Returns the absolute tolerances for the backward problem for
      * adjoint sensitivity analysis
      *
-     * @return absolute tolerances
+     * @return absolute tolerances. If not set, the forward absolute tolerance.
      */
     double get_absolute_tolerance_b() const;
+
+    /**
+     * @brief Same as \ref Solver::get_absolute_tolerance_b, but returns NaN if
+     * the tolerance is not set.
+     *
+     * @return absolute tolerance, or NaN if not set
+     */
+    double get_absolute_tolerance_b_raw() const;
 
     /**
      * @brief Sets the absolute tolerances for the backward problem for
      * adjoint sensitivity analysis
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (finite non-negative number), or NaN to
+     * use the forward absolute tolerance
      */
     void set_absolute_tolerance_b(double atol);
 
@@ -425,7 +461,8 @@ class Solver {
     /**
      * @brief sets the relative tolerance for the quadrature problem
      *
-     * @param rtol relative tolerance (non-negative number)
+     * @param rtol relative tolerance (non-negative number). Infinity disables
+     * error control for the quadratures.
      */
     void set_relative_tolerance_quadratures(double rtol);
 
@@ -439,7 +476,8 @@ class Solver {
     /**
      * @brief sets the absolute tolerance for the quadrature problem
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (non-negative number). Infinity disables
+     * error control for the quadratures.
      */
     void set_absolute_tolerance_quadratures(double atol);
 
@@ -463,35 +501,57 @@ class Solver {
      * `set_relative_tolerance_steady_state()` /
      * `set_absolute_tolerance_steady_state()`.
      *
-     * @param factor tolerance factor (non-negative number)
+     * @param factor tolerance factor (finite non-negative number)
      */
     void set_steady_state_tolerance_factor(double factor);
 
     /**
      * @brief returns the relative tolerance for the steady state problem
      *
-     * @return relative tolerance
+     * @return relative tolerance. If not set, the forward relative tolerance
+     * times the steady-state tolerance factor.
      */
     double get_relative_tolerance_steady_state() const;
 
     /**
+     * @brief Same as \ref Solver::get_relative_tolerance_steady_state, but
+     * returns NaN if the tolerance is not set.
+     *
+     * @return relative tolerance, or NaN if not set
+     */
+    double get_relative_tolerance_steady_state_raw() const;
+
+    /**
      * @brief sets the relative tolerance for the steady state problem
      *
-     * @param rtol relative tolerance (non-negative number)
+     * @param rtol relative tolerance (finite non-negative number), or NaN to
+     * use the forward relative tolerance times the steady-state tolerance
+     * factor
      */
     void set_relative_tolerance_steady_state(double rtol);
 
     /**
      * @brief returns the absolute tolerance for the steady state problem
      *
-     * @return absolute tolerance
+     * @return absolute tolerance. If not set, the forward absolute tolerance
+     * times the steady-state tolerance factor.
      */
     double get_absolute_tolerance_steady_state() const;
 
     /**
+     * @brief Same as \ref Solver::get_absolute_tolerance_steady_state, but
+     * returns NaN if the tolerance is not set.
+     *
+     * @return absolute tolerance, or NaN if not set
+     */
+    double get_absolute_tolerance_steady_state_raw() const;
+
+    /**
      * @brief sets the absolute tolerance for the steady state problem
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (finite non-negative number), or NaN to
+     * use the forward absolute tolerance times the steady-state tolerance
+     * factor
      */
     void set_absolute_tolerance_steady_state(double atol);
 
@@ -499,7 +559,7 @@ class Solver {
      * @brief returns the steady state sensitivity simulation tolerance factor.
      *
      * Steady state sensitivity simulation tolerances are the product of the
-     * sensitivity simulation tolerances and this factor, unless manually set
+     * simulation tolerances and this factor, unless manually set
      * with `set_{absolute,relative}_tolerance_steady_state_sensi()`.
      *
      * @return steady state simulation tolerance factor
@@ -510,10 +570,10 @@ class Solver {
      * @brief set the steady state sensitivity simulation tolerance factor.
      *
      * Steady state sensitivity simulation tolerances are the product of the
-     * sensitivity simulation tolerances and this factor, unless manually set
+     * simulation tolerances and this factor, unless manually set
      * with `set_{absolute,relative}_tolerance_steady_state_sensi()`.
      *
-     * @param factor tolerance factor (non-negative number)
+     * @param factor tolerance factor (finite non-negative number)
      */
     void set_steady_state_sensi_tolerance_factor(double factor);
 
@@ -521,14 +581,26 @@ class Solver {
      * @brief returns the relative tolerance for the sensitivities of the
      * steady state problem
      *
-     * @return relative tolerance
+     * @return relative tolerance. If not set, the forward relative tolerance
+     * times the steady-state sensitivity tolerance factor.
      */
     double get_relative_tolerance_steady_state_sensi() const;
 
     /**
+     * @brief Same as \ref Solver::get_relative_tolerance_steady_state_sensi,
+     * but returns NaN if the tolerance is not set.
+     *
+     * @return relative tolerance, or NaN if not set
+     */
+    double get_relative_tolerance_steady_state_sensi_raw() const;
+
+    /**
      * @brief sets the relative tolerance for the sensitivities of the
      * steady state problem
-     * @param rtol relative tolerance (non-negative number)
+     *
+     * @param rtol relative tolerance (finite non-negative number), or NaN to
+     * use the forward relative tolerance times the steady-state sensitivity
+     * tolerance factor
      */
     void set_relative_tolerance_steady_state_sensi(double rtol);
 
@@ -536,15 +608,26 @@ class Solver {
      * @brief returns the absolute tolerance for the sensitivities of the
      * steady state problem
      *
-     * @return absolute tolerance
+     * @return absolute tolerance. If not set, the forward absolute tolerance
+     * times the steady-state sensitivity tolerance factor.
      */
     double get_absolute_tolerance_steady_state_sensi() const;
+
+    /**
+     * @brief Same as \ref Solver::get_absolute_tolerance_steady_state_sensi,
+     * but returns NaN if the tolerance is not set.
+     *
+     * @return absolute tolerance, or NaN if not set
+     */
+    double get_absolute_tolerance_steady_state_sensi_raw() const;
 
     /**
      * @brief sets the absolute tolerance for the sensitivities of the
      * steady state problem
      *
-     * @param atol absolute tolerance (non-negative number)
+     * @param atol absolute tolerance (finite non-negative number), or NaN to
+     * use the forward absolute tolerance times the steady-state sensitivity
+     * tolerance factor
      */
     void set_absolute_tolerance_steady_state_sensi(double atol);
 

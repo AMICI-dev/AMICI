@@ -7,6 +7,7 @@
 #include "amici/solver.h"
 #include "amici/steadystateproblem.h"
 
+#include <cmath>
 #include <ranges>
 
 namespace amici {
@@ -607,11 +608,16 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
 
     int& sim_steps = num_steps_b_;
 
-    // WRMS computer for xQB
+    // WRMS computer for xQB.
+    // Infinite quadrature tolerances disable quadrature error control;
+    // use the forward tolerances for the convergence check instead.
+    auto const atol_quad = solver.get_absolute_tolerance_quadratures();
+    auto const rtol_quad = solver.get_relative_tolerance_quadratures();
     WRMSComputer wrms_computer_xQB_(
         model_->nplist(), solver.get_sun_context(),
-        solver.get_absolute_tolerance_quadratures(),
-        solver.get_relative_tolerance_quadratures(), AmiVector()
+        std::isinf(atol_quad) ? solver.get_absolute_tolerance() : atol_quad,
+        std::isinf(rtol_quad) ? solver.get_relative_tolerance() : rtol_quad,
+        AmiVector()
     );
 
     // time-derivative of quadrature state vector
