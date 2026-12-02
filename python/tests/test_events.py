@@ -1162,6 +1162,40 @@ def test_event_outputs_at_last_timepoint(tempdir):
         ref_sllh.append(ref.sllh)
     assert_allclose(*ref_sllh, rtol=1e-6)
 
+    # E2 is located within the root-finding tolerance before an earlier
+    # output timepoint. Depending on the step sizes, the solver may report the
+    # root at that timepoint only after its output was recorded. The output
+    # includes the event updates nevertheless.
+    # Reference: E2 clearly before 2, i.e., located before recording the
+    # output at 2. Outputs and sensitivities are continuous in thr there.
+    model.set_free_parameter_by_id("t1", 6.0)
+    model.set_free_parameter_by_id("thr", 2.0 - 1e-6)
+    solver.set_sensitivity_method(SensitivityMethod.forward)
+    ref = run_simulation(model, solver, edata)
+    assert ref.status == AMICI_SUCCESS
+    assert np.sum(np.abs(ref.sllh) > 0.1) >= 3
+    for j in (4, 8, 40):
+        thr = 2.0 - j * np.spacing(2.0)
+        model.set_free_parameter_by_id("thr", thr)
+        for sensi_meth in all_sensi_meths:
+            solver.set_sensitivity_method(sensi_meth)
+            rdata = run_simulation(model, solver, edata)
+            msg = f"thr=2-{j}ulp, {sensi_meth.name}"
+            assert rdata.status == AMICI_SUCCESS, msg
+            # E2 resets x to q at thr
+            assert_allclose(
+                rdata.by_id("x"),
+                [k, q, q + k * T - thr],
+                rtol=1e-8,
+                err_msg=msg,
+            )
+            assert_allclose(rdata.by_id("y"), [k, 2 * k, k * T], err_msg=msg)
+            assert_allclose(rdata.llh, ref.llh, rtol=1e-5, err_msg=msg)
+            if sensi_meth != SensitivityMethod.none:
+                assert_allclose(
+                    rdata.sllh, ref.sllh, rtol=1e-5, atol=1e-5, err_msg=msg
+                )
+
 
 @skip_on_valgrind
 def test_event_priorities(tempdir):

@@ -218,6 +218,21 @@ void EventHandlingSimulator::run(
     // store initial state and sensitivity
     result.initial_state_ = get_simulation_state();
 
+    // An event may be located at (or, if the output was recorded within
+    // roundoff before it, before) an output timepoint only after its output
+    // was recorded, e.g., a root reported after the solver returned at that
+    // timepoint, or an event triggered by such a root. As for events located
+    // before recording it, the output includes the event updates. This is
+    // also the order assumed by the backward problem.
+    auto const update_recorded_outputs = [&]() {
+        for (auto j = it_ - 1; j >= 0 && timepoints[j] >= ws_->sol.t; --j) {
+            if (auto const tp = result.timepoint_states_.find(timepoints[j]);
+                tp != result.timepoint_states_.end()) {
+                tp->second = get_simulation_state();
+            }
+        }
+    };
+
     // loop over timepoints
     for (it_ = 0; it_ < gsl::narrow<int>(timepoints.size()); it_++) {
         // next output time-point
@@ -233,7 +248,8 @@ void EventHandlingSimulator::run(
             // Before recording a datapoint, so that, as for events
             // triggering exactly at an output timepoint, the output includes
             // the updates of events triggering within roundoff of it.
-            handle_close_trigger_timepoints(t_end, edata);
+            if (handle_close_trigger_timepoints(t_end, edata))
+                update_recorded_outputs();
 
             if (ws_->sol.t >= next_t_out
                 || is_next_t_too_close(ws_->sol.t, next_t_out)) {
@@ -260,8 +276,10 @@ void EventHandlingSimulator::run(
                 status == AMICI_ROOT_RETURN || ws_->sol.t == next_t_event
             ) {
                 // solver-tracked or time-triggered event
-                if (collect_roots(next_t_event))
+                if (collect_roots(next_t_event)) {
                     handle_events(false, edata);
+                    update_recorded_outputs();
+                }
             }
         }
         handle_datapoint(next_t_out);
@@ -1489,9 +1507,10 @@ void EventHandlingSimulator::set_explicit_roots_found(
     }
 }
 
-void EventHandlingSimulator::handle_close_trigger_timepoints(
+bool EventHandlingSimulator::handle_close_trigger_timepoints(
     realtype const t_end, ExpData const* edata
 ) {
+    bool handled = false;
     for (auto t_trigger = get_next_trigger_timepoint();
          t_trigger <= t_end && is_next_t_too_close(ws_->sol.t, t_trigger);
          t_trigger = get_next_trigger_timepoint()) {
@@ -1499,7 +1518,9 @@ void EventHandlingSimulator::handle_close_trigger_timepoints(
         std::ranges::fill(ws_->roots_found, 0);
         set_explicit_roots_found(t_trigger);
         handle_events(false, edata);
+        handled = true;
     }
+    return handled;
 }
 
 realtype EventHandlingSimulator::get_next_trigger_timepoint() const {

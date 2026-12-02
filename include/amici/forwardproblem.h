@@ -601,8 +601,9 @@ class EventHandlingSimulator {
      *
      * @param t_end Trigger timepoints after this time are not handled.
      * @param edata experimental data
+     * @return Whether any events were handled.
      */
-    void handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
+    bool handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
 
     /**
      * @brief Collect the roots found at the current time in
