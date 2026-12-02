@@ -241,6 +241,25 @@ def test_event_invariant_symbols():
     }
 
 
+def test_generated_event_ids_are_unique():
+    """IDs generated for events without ID don't clash with other IDs."""
+    ant_model = """
+    event_0 = 0
+    x = 0
+    A: at time > 1: x = 1
+    B: at time > 2: x = 2
+    event_1: at time > 3: x = 3
+    """
+    sbml_doc = libsbml.readSBMLFromString(antimony2sbml(ant_model))
+    for event_id in ("A", "B"):
+        sbml_doc.getModel().getEvent(event_id).unsetId()
+    importer = SbmlImporter(sbml_doc.getModel(), from_file=False)
+    importer._process_sbml(hardcode_symbols=[])
+
+    event_ids = [str(e) for e in importer._symbols[SymbolId.EVENT]]
+    assert event_ids == ["event_0_2", "event_1_2", "event_1"]
+
+
 def test_ite_event_trigger_condition_change():
     """Test ITE root functions when only the condition changes."""
     from amici.importers.sbml import _parse_event_trigger

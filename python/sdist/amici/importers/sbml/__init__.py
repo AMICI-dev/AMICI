@@ -2129,11 +2129,31 @@ class SbmlImporter:
             self._event_invariant_symbols() if events else set()
         )
 
+        # IDs that the generated ID of an event without ID must not clash with
+        taken_ids = set()
+        if any(not event.isSetId() for event in events):
+            taken_ids = (
+                {
+                    element.getId()
+                    for element in self.sbml_model.getListOfAllElements()
+                    if element.isSetId()
+                    and not isinstance(element, libsbml.UnitDefinition)
+                }
+                | {
+                    s.name
+                    for symbols in self._symbols.values()
+                    for s in symbols
+                }
+                | self._claimed_derived_names
+            )
+
         for ievent, event in enumerate(events):
             # get the event id (which is optional unfortunately)
-            event_id = event.getId()
-            if event_id is None or event_id == "":
-                event_id = f"event_{ievent}"
+            if event.isSetId():
+                event_id = event.getId()
+            else:
+                event_id = make_name_unique(f"event_{ievent}", taken_ids)
+                self._claimed_derived_names.add(event_id)
             event_sym = sp.Symbol(event_id)
 
             # get and parse the trigger function
