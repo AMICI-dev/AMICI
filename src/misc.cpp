@@ -199,8 +199,9 @@ bool is_next_t_too_close(realtype const cur_t, realtype const t_next) {
     if (tdiff == 0.0)
         return true;
 
+    // IDAS' criterion, which is wider than CVODES' (2 * eps * max(|t|))
     auto const tround = std::numeric_limits<realtype>::epsilon()
-                        * std::max(std::fabs(cur_t), std::fabs(t_next));
+                        * (std::fabs(cur_t) + std::fabs(t_next));
     return std::fabs(tdiff) < 2.0 * tround;
 }
 

@@ -245,7 +245,8 @@ auto unravel_index(size_t flat_idx, size_t num_cols)
  * @brief Check if the next stop time is too close to the current time to
  * integrate to it.
  *
- * Based on CVODES' `cvHin`. Within this distance, the state at `cur_t` is
+ * Uses the criterion of IDAS (`IDASolve`, `IDACalcIC`), which covers the
+ * one of CVODES (`cvHin`). Within this distance, the state at `cur_t` is
  * used for `t_next`.
  *
  * @param cur_t Current time.
