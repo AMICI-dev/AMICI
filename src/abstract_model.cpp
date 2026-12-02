@@ -26,6 +26,10 @@ bool AbstractModel::is_fixed_parameter_state_reinitialization_allowed() const {
     return false;
 }
 
+bool AbstractModel::is_output_parameter(int const /*ip*/) const {
+    return false;
+}
+
 void AbstractModel::fx0_fixedParameters(
     realtype* /*x0*/, realtype const /*t*/, realtype const* /*p*/,
     realtype const* /*k*/, gsl::span<int const> /*reinitialization_state_idxs*/
@@ -469,6 +473,42 @@ void AbstractModel::fdJydsigmay(
     realtype const* /*k*/, realtype const* /*y*/, realtype const* /*sigmay*/,
     realtype const* /*my*/
 ) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdJydsigmay_colptrs(
+    SUNMatrixWrapper& /*indexptrs*/, int /*index*/
+) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdJydsigmay_rowvals(
+    SUNMatrixWrapper& /*indexptrs*/, int /*index*/
+) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdsigmaydy_colptrs(SUNMatrixWrapper& /*indexptrs*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdsigmaydy_rowvals(SUNMatrixWrapper& /*indexptrs*/) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
         "not implemented for this model!",

@@ -2,7 +2,10 @@ import re
 
 import pytest
 import sympy as sp
-from amici.exporters.sundials.cxxcodeprinter import AmiciCxxCodePrinter
+from amici.exporters.sundials.cxxcodeprinter import (
+    AmiciCxxCodePrinter,
+    csc_matrix,
+)
 from amici.testing import skip_on_valgrind
 from sympy.codegen.rewriting import optims_c99
 
@@ -266,6 +269,24 @@ def test_print_large_integers():
     assert cp.doprint(10**20 * x) == "100000000000000000000.0*x_"
     assert cp.doprint(-(10**20) * x) == "-100000000000000000000.0*x_"
     assert cp.doprint(x ** (10**20)) == "std::pow(x_, 100000000000000000000.0)"
+
+
+def test_csc_matrix_sparse_input():
+    """Sparse and dense input give the same sparse representation."""
+    a, b, c = sp.symbols("a b c")
+    dense = sp.Matrix([[0, a, 0], [b, 0, 0], [0, c * a, 0], [0, 0, 0]])
+    rownames = list(sp.symbols("r0:4"))
+    colnames = list(sp.symbols("c0:3"))
+
+    expected = csc_matrix(dense, rownames, colnames)
+    actual = csc_matrix(sp.SparseMatrix(dense), rownames, colnames)
+
+    assert actual[0] == expected[0] == [0, 1, 3, 3]
+    assert actual[1] == expected[1] == [1, 0, 2]
+    for expected_item, actual_item in zip(
+        expected[2:], actual[2:], strict=True
+    ):
+        assert expected_item == actual_item
 
 
 @skip_on_valgrind

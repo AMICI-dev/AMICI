@@ -146,7 +146,11 @@ struct ModelStateDerived {
         , dwdp_hierarchical_(other.dwdp_hierarchical_)
         , dwdw_(other.dwdw_)
         , dwdx_hierarchical_(other.dwdx_hierarchical_)
-        , dJydy_dense_(other.dJydy_dense_) {
+        , dJydy_sigma_part_(other.dJydy_sigma_part_)
+        , dJydy_total_(other.dJydy_total_)
+        , w_vector_(other.w_vector_)
+        , w_vector_tmp_(other.w_vector_tmp_)
+        , w_vector_tmp2_(other.w_vector_tmp2_) {
         // Update the SUNContext of all SUNDIALS objects
         J_.set_ctx(sunctx_);
         JB_.set_ctx(sunctx_);
@@ -176,7 +180,12 @@ struct ModelStateDerived {
         sspl_.set_ctx(sunctx_);
         x_pos_tmp_.set_ctx(sunctx_);
         dwdw_.set_ctx(sunctx_);
-        dJydy_dense_.set_ctx(sunctx_);
+        for (auto& dJydsigmay : dJydsigmay_) {
+            dJydsigmay.set_ctx(sunctx_);
+        }
+        dsigmaydy_.set_ctx(sunctx_);
+        dJydy_sigma_part_.set_ctx(sunctx_);
+        dJydy_total_.set_ctx(sunctx_);
     }
 
     /**
@@ -279,14 +288,14 @@ struct ModelStateDerived {
 
     /**
      * Sparse observable derivative of data likelihood
-     * (dimension `nytrue`, `nJ` x `ny`, row-major)
+     * (dimension `nytrue`, `nJ` x `ny`, nnz: `ndJydy`, type: `CSR_MAT`)
      */
     std::vector<SUNMatrixWrapper> dJydy_;
 
     /** Observable sigma derivative of data likelihood
-     * (dimension nJ x ny x nytrue, row-major)
+     * (dimension `nytrue`, `nJ` x `ny`, nnz: `ndJydsigmay`, type: `CSR_MAT`)
      */
-    std::vector<realtype> dJydsigmay_;
+    std::vector<SUNMatrixWrapper> dJydsigmay_;
 
     /** State derivative of data likelihood
      * (dimension `nJ` x `nx_solver`, row-major)
@@ -398,10 +407,10 @@ struct ModelStateDerived {
      */
     std::vector<realtype> dsigmaydp_;
 
-    /** temporary storage for observable derivative of data standard deviation,
-     * (dimension: ny x ny, row-major)
+    /** temporary storage for observable derivative of data standard deviation
+     * (dimension: `ny` x `ny`, nnz: `ndsigmaydy`, type: `CSR_MAT`)
      */
-    std::vector<realtype> dsigmaydy_;
+    SUNMatrixWrapper dsigmaydy_;
 
     /** temporary storage for event-resolved observable (dimension: nz) */
     std::vector<realtype> z_;
@@ -455,8 +464,29 @@ struct ModelStateDerived {
     /** Sparse dwdx implicit temporary storage (shape `ndwdx`) */
     std::vector<SUNMatrixWrapper> dwdx_hierarchical_;
 
-    /** Temporary storage for dense dJydy (dimension: `nJ` x `ny`) */
-    SUNMatrixWrapper dJydy_dense_;
+    /**
+     * Temporary storage of `dJydsigmay * dsigmaydy` for one observable
+     * (dimension: `nJ` x `ny`, type: `CSR_MAT`)
+     */
+    SUNMatrixWrapper dJydy_sigma_part_;
+
+    /**
+     * Temporary storage of the total observable derivative of the data
+     * likelihood `dJydy + dJydsigmay * dsigmaydy` for one observable
+     * (dimension: `nJ` x `ny`, type: `CSR_MAT`)
+     */
+    SUNMatrixWrapper dJydy_total_;
+
+    /** Temporary storage of a vector-`dxdotdw` product (dimension: `nw`) */
+    std::vector<realtype> w_vector_;
+
+    /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
+     */
+    std::vector<realtype> w_vector_tmp_;
+
+    /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
+     */
+    std::vector<realtype> w_vector_tmp2_;
 };
 
 /**

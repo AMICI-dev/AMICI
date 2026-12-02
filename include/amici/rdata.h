@@ -54,8 +54,8 @@ class ReturnData : public ModelDimensions {
      * @param sensi_ see amici::Solver::sensi
      * @param sensi_meth_ see amici::Solver::sensi_meth
      * @param rdrm_ see amici::Solver::rdata_reporting
-     * @param quadratic_llh_ whether model defines a quadratic nllh and
-     * computing res, sres and FIM makes sense
+     * @param quadratic_llh_ whether to compute res, sres, chi2, and FIM
+     * (see Model::is_quadratic_llh)
      * @param sigma_res_ indicates whether additional residuals are to be added
      * for each sigma
      * @param sigma_offset_ offset to ensure real-valuedness of sigma residuals
@@ -99,8 +99,12 @@ class ReturnData : public ModelDimensions {
      *
      * @param solver solver instance
      * @param model model instance
+     * @param edata experimental data, or `nullptr`. Determines whether
+     * residuals, chi2, and FIM are computed (see Model::is_quadratic_llh).
      */
-    ReturnData(Solver const& solver, Model const& model);
+    ReturnData(
+        Solver const& solver, Model const& model, ExpData const* edata = nullptr
+    );
 
     ~ReturnData() = default;
 
@@ -260,15 +264,30 @@ class ReturnData : public ModelDimensions {
      */
     std::vector<realtype> ssigmay;
 
-    /** Residuals (shape `nt*ny`, row-major) */
+    /**
+     * Residuals (shape `nt*nytrue`, or `2*nt*nytrue` with sigma residuals).
+     *
+     * Only computed if `quadratic_llh`, and in `RDataReporting::full` or
+     * `RDataReporting::residuals` mode. Entries without measurements are 0.
+     * Event data is not included.
+     */
     std::vector<realtype> res;
 
     /**
-     * Parameter derivative of residual (shape `nt*ny` x `nplist`, row-major)
+     * Parameter derivative of residual (shape of `res` x `nplist`, row-major).
+     *
+     * Only computed if `quadratic_llh`, for forward sensitivities, and in
+     * `RDataReporting::full` or `RDataReporting::residuals` mode.
      */
     std::vector<realtype> sres;
 
-    /** Fisher information matrix (shape `nplist` x `nplist`, row-major) */
+    /**
+     * Gauss-Newton approximation of the Fisher information matrix
+     * (shape `nplist` x `nplist`, row-major).
+     *
+     * Only computed if `quadratic_llh` and for forward sensitivities.
+     * Event data is not included.
+     */
     std::vector<realtype> FIM;
 
     /**
@@ -485,7 +504,13 @@ class ReturnData : public ModelDimensions {
     /** Log-likelihood value */
     realtype llh = 0.0;
 
-    /** \f$\chi^2\f$ value */
+    /**
+     * \f$\chi^2\f$ value.
+     *
+     * Only computed if `quadratic_llh`, data is provided, and in
+     * `RDataReporting::full` or `RDataReporting::residuals` mode,
+     * otherwise NaN.
+     */
     realtype chi2 = 0.0;
 
     /** Parameter derivative of log-likelihood (shape `nplist`) */
@@ -537,6 +562,14 @@ class ReturnData : public ModelDimensions {
 
     /** Reporting mode. */
     RDataReporting rdata_reporting{RDataReporting::full};
+
+    /**
+     * @brief Whether the residuals cover the full negative log-likelihood.
+     *
+     * Only then, `res`, `sres`, `chi2`, and `FIM` are computed, depending on
+     * the reporting mode. See Model::is_quadratic_llh.
+     */
+    bool quadratic_llh{true};
 
     /**
      * @brief Serialize ReturnData (see boost::serialization::serialize)
@@ -617,16 +650,16 @@ class ReturnData : public ModelDimensions {
     /**
      * @brief initializes storage for likelihood reporting mode
      *
-     * @param quadratic_llh whether model defines a quadratic nllh and computing
-     * res, sres and FIM makes sense.
+     * @param quadratic_llh whether res, sres, FIM, and chi2 are to be
+     * computed
      */
     void initialize_likelihood_reporting(bool quadratic_llh);
 
     /**
      * @brief initializes storage for observables + likelihood reporting mode
      *
-     * @param quadratic_llh whether model defines a quadratic nllh and computing
-     * res, sres and FIM makes sense.
+     * @param quadratic_llh whether res, sres, FIM, and chi2 are to be
+     * computed
      */
     void initialize_observables_likelihood_reporting(bool quadratic_llh);
 
@@ -859,6 +892,22 @@ class ReturnData : public ModelDimensions {
     void get_event_output(
         std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
         std::vector<realtype> const& stau, ExpData const* edata
+    );
+
+    /**
+     * @brief Extracts the filled-in outputs for an event occurrence that did
+     * not happen (see `FilledEventOutputs`), expects that the model state was
+     * set appropriately.
+     *
+     * @param ie Event index
+     * @param iroot Occurrence index
+     * @param model model that was used in forward solve
+     * @param sol Solution state at which the outputs are filled in
+     * @param edata ExpData instance carrying experimental data
+     */
+    void get_filled_event_output(
+        int ie, int iroot, Model& model, SolutionState const& sol,
+        ExpData const* edata
     );
 
     /**

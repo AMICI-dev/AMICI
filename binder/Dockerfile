@@ -3,6 +3,7 @@ FROM ubuntu:24.04
 # install dependencies
 
 RUN apt-get update && apt-get install -y \
+    curl \
     g++ \
     git \
     libboost-serialization-dev \
@@ -11,8 +12,7 @@ RUN apt-get update && apt-get install -y \
     python3 \
     python3-dev \
     python3-pip \
-    python3-venv \
-    wget
+    python3-venv
 
 # BEGIN BINDER
 ARG NB_USER=jovyan

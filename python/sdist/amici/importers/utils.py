@@ -1345,11 +1345,15 @@ def _names_to_symbols(
     """Turn names that are not called as functions into symbols.
 
     A :mod:`sympy.parsing.sympy_parser` transformation. Names in
-    ``local_dict``, keywords, keyword argument names, and attribute names
-    are left unchanged.
+    ``local_dict``, keywords, and keyword argument names are left
+    unchanged. Attribute access and string literals are rejected.
     """
     result = []
     for i, (tok_num, tok_val) in enumerate(tokens):
+        if tok_num == tokenize.STRING or (
+            tok_num == tokenize.OP and tok_val == "."
+        ):
+            raise SyntaxError(f"unsupported token {tok_val!r}")
         prev_val = tokens[i - 1][1] if i > 0 else None
         next_val = tokens[i + 1][1] if i + 1 < len(tokens) else None
         if (
@@ -1371,6 +1375,35 @@ def _names_to_symbols(
             result.append((tok_num, tok_val))
     return result
 
+
+def _is_math_function(obj: Any) -> bool:
+    """Check whether ``obj`` is a mathematical function in sympy.
+
+    I.e., a class of sympy expressions (e.g., ``exp``, ``Max``, ``Eq``), or
+    a function from :mod:`sympy.functions` (e.g., ``sqrt``), as opposed to,
+    e.g., ``diff``, ``simplify``, or ``rem``, which operate on expressions.
+    """
+    if isinstance(obj, type):
+        return issubclass(obj, sp.Basic)
+    module = getattr(obj, "__module__", None) or ""
+    return callable(obj) and module.startswith("sympy.functions.")
+
+
+# The names available to `sympify_str`. Other called names become undefined
+#  functions. No Python built-ins, except for those mapped to sympy.
+_SYMPIFY_STR_GLOBALS = {
+    name: obj
+    for name, obj in vars(sp).items()
+    if not name.startswith("_") and _is_math_function(obj)
+} | {
+    "abs": sp.Abs,
+    "pow": sp.Pow,
+    "min": sp.Min,
+    "max": sp.Max,
+    # emitted by `auto_number` for imaginary literals
+    "I": sp.I,
+    "__builtins__": {},
+}
 
 _i_auto_symbol = standard_transformations.index(auto_symbol)
 _SYMPIFY_STR_TRANSFORMATIONS = (
@@ -1395,16 +1428,23 @@ def sympify_str(
     sympy function names), except that every name that is not followed by
     ``(`` is a plain symbol. In particular, there are no constants:
     ``pi``, ``E``, ``I``, ``oo``, ``zoo``, ``nan``, ``true``, ``false``, ...
-    are symbols. Called names refer to sympy's functions; unknown functions
-    become undefined sympy functions. Free symbols are created with AMICI's
-    canonical assumptions (see :func:`symbol_with_assumptions`).
+    are symbols. Called names refer to sympy's mathematical functions, i.e.,
+    classes of sympy expressions (e.g., ``exp``, ``Max``, ``Piecewise``,
+    ``Eq``) and functions from :mod:`sympy.functions` (e.g., ``sqrt``).
+    ``abs``, ``pow``, ``min``, and ``max`` are ``Abs``, ``Pow``, ``Min``,
+    and ``Max``. Other called names, including sympy functions that operate
+    on expressions (e.g., ``diff``, ``simplify``, ``rem``), become undefined
+    sympy functions. Attribute access and string literals are not
+    supported, and Python keywords (e.g., ``None``, ``lambda``) can't be
+    used as names. Free symbols are created with AMICI's canonical
+    assumptions (see :func:`symbol_with_assumptions`).
 
     >>> sympify_str("pi").is_Symbol
     True
     >>> sympify_str("exp(1) + acos(-1)")
     E + pi
-    >>> sympify_str("gamma * gamma(x) + f(x)")
-    gamma*gamma(x) + f(x)
+    >>> sympify_str("gamma * gamma(x) + f(x) + rem(x, 2)")
+    gamma*gamma(x) + f(x) + rem(x, 2)
     >>> sympify_str("x") == symbol_with_assumptions("x")
     True
 
@@ -1447,10 +1487,13 @@ def sympify_str(
         expr = parse_expr(
             expr_str,
             local_dict={_SYMBOL_CONSTRUCTOR_NAME: sp.Symbol, **locals_},
+            global_dict=_SYMPIFY_STR_GLOBALS,
             transformations=_SYMPIFY_STR_TRANSFORMATIONS,
         )
+        expr = sp.sympify(expr, strict=True)
     except (
         AttributeError,
+        NameError,
         SyntaxError,
         TypeError,
         ZeroDivisionError,
@@ -1461,8 +1504,11 @@ def sympify_str(
             f"Could not parse expression string {expr_str!r}: {err}"
         ) from err
 
-    if not isinstance(expr, sp.Basic):
-        return expr
+    if not isinstance(expr, sp.Expr | Boolean):
+        raise ValueError(
+            f"Expression string {expr_str!r} is not a mathematical "
+            f"expression, but {type(expr).__name__} `{expr}`."
+        )
 
     keep = set().union(
         *(v.free_symbols for v in locals_.values() if isinstance(v, sp.Basic))

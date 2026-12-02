@@ -24,36 +24,45 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # try_compile() per flag, on every single model configure) and just gate
 # on the compiler family.
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-  string(APPEND CMAKE_CXX_FLAGS " -Wall -Wno-unused-function -Wno-unused-variable")
+  string(APPEND CMAKE_CXX_FLAGS
+         " -Wall -Wno-unused-function -Wno-unused-variable")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     string(APPEND CMAKE_CXX_FLAGS " -Wno-unused-but-set-variable")
   endif()
 endif()
 
+# Options for all targets built in this project (model library, Python
+# extension, executable). Not exported.
+add_library(amici_model_build_options INTERFACE)
+
 if(DEFINED ENV{AMICI_CXXFLAGS})
   message(STATUS "Appending flags from AMICI_CXXFLAGS: $ENV{AMICI_CXXFLAGS}")
-  add_compile_options("$ENV{AMICI_CXXFLAGS}")
+  target_compile_options(amici_model_build_options
+                         INTERFACE "$ENV{AMICI_CXXFLAGS}")
 endif()
 if(DEFINED ENV{AMICI_LDFLAGS})
   message(STATUS "Appending flags from AMICI_LDFLAGS: $ENV{AMICI_LDFLAGS}")
-  link_libraries("$ENV{AMICI_LDFLAGS}")
+  # Not target_link_options: library flags (`-l...`) must follow the objects
+  target_link_libraries(amici_model_build_options
+                        INTERFACE "$ENV{AMICI_LDFLAGS}")
 endif()
 
 find_package(Amici 1.2.0 REQUIRED HINTS
              ${CMAKE_CURRENT_LIST_DIR}/../../build)
 message(STATUS "Found AMICI ${Amici_DIR}")
-set_target_properties(Upstream::amici PROPERTIES
-    MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
-    MAP_IMPORTED_CONFIG_RELEASE Release
-    MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
+set_target_properties(
+  Upstream::amici
+  PROPERTIES MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
+             MAP_IMPORTED_CONFIG_RELEASE Release
+             MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
 
 # Debug build?
 if("$ENV{ENABLE_AMICI_DEBUGGING}" OR "$ENV{ENABLE_GCOV_COVERAGE}")
-  add_compile_options(-UNDEBUG)
+  target_compile_options(amici_model_build_options INTERFACE -UNDEBUG)
   if(MSVC)
-    add_compile_options(-DEBUG)
+    target_compile_options(amici_model_build_options INTERFACE -DEBUG)
   else()
-    add_compile_options(-O0 -g)
+    target_compile_options(amici_model_build_options INTERFACE -O0 -g)
   endif()
 endif()
 
@@ -63,7 +72,8 @@ if($ENV{ENABLE_GCOV_COVERAGE})
   # The model sources are not instrumented: their coverage is not collected,
   # and instrumentation would prevent compiler cache (ccache) hits across
   # build directories.
-  add_link_options($<$<CONFIG:Debug>:--coverage>)
+  target_link_options(amici_model_build_options INTERFACE
+                      $<$<CONFIG:Debug>:--coverage>)
 endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
@@ -97,7 +107,7 @@ add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 
 # ${PROJECT_NAME} might already be "model"
 if(NOT TARGET model)
-    add_library(model ALIAS ${PROJECT_NAME})
+  add_library(model ALIAS ${PROJECT_NAME})
 endif()
 
 # Some special functions require boost
@@ -113,11 +123,29 @@ target_link_libraries(
   ${PROJECT_NAME}
   PUBLIC Upstream::amici
   PRIVATE $<$<BOOL:${Boost_FOUND}>:Boost::boost>)
+# Not via target_link_libraries, which would require exporting
+# amici_model_build_options
+foreach(_prop COMPILE_OPTIONS COMPILE_DEFINITIONS LINK_OPTIONS)
+  set_property(
+    TARGET ${PROJECT_NAME}
+    APPEND
+    PROPERTY ${_prop}
+             $<TARGET_PROPERTY:amici_model_build_options,INTERFACE_${_prop}>)
+endforeach()
+
+if("${AMICI_PYTHON_BUILD_EXT_ONLY}")
+  # same as for the amici library
+  target_compile_definitions(
+    amici_model_build_options
+    INTERFACE gsl_CONFIG_CONTRACT_VIOLATION_THROWS
+              gsl_CONFIG_NARROW_THROWS_ON_TRUNCATION=1)
+endif()
 
 if(NOT "${AMICI_PYTHON_BUILD_EXT_ONLY}")
   set(SRC_LIST_EXE main.cpp)
   add_executable(simulate_${PROJECT_NAME} ${SRC_LIST_EXE})
-  target_link_libraries(simulate_${PROJECT_NAME} ${PROJECT_NAME})
+  target_link_libraries(simulate_${PROJECT_NAME} ${PROJECT_NAME}
+                        amici_model_build_options)
 endif()
 
 # SWIG

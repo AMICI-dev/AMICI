@@ -107,7 +107,8 @@ functions = {
     "dJydsigmay": _FunctionInfo(
         "realtype *dJydsigmay, const int iy, const realtype *p, "
         "const realtype *k, const realtype *y, const realtype *sigmay, "
-        "const realtype *my"
+        "const realtype *my",
+        sparse=True,
     ),
     "dJydy": _FunctionInfo(
         "realtype *dJydy, const int iy, const realtype *p, "
@@ -274,7 +275,8 @@ functions = {
     ),
     "dsigmaydy": _FunctionInfo(
         "realtype *dsigmaydy, const realtype t, const realtype *p, "
-        "const realtype *k, const realtype *y"
+        "const realtype *k, const realtype *y",
+        sparse=True,
     ),
     "dsigmaydp": _FunctionInfo(
         "realtype *dsigmaydp, const realtype t, const realtype *p, "

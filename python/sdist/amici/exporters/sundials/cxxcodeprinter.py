@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 
 import sympy as sp
 from sympy.codegen.rewriting import Optimization, optimize
+from sympy.matrices.sparse import SparseRepMatrix
 from sympy.printing.cxx import CXX11CodePrinter
 from sympy.utilities.iterables import numbered_symbols
 from toposort import toposort
@@ -445,6 +446,7 @@ def csc_matrix(
     identifier: int | None = 0,
     pattern_only: bool | None = False,
     taken_names: set[str] | None = None,
+    sparse_output: bool = False,
 ) -> tuple[list[int], list[int], sp.Matrix, list[sp.Symbol], sp.Matrix]:
     """
     Generates the sparse symbolic identifiers, symbolic identifiers,
@@ -477,6 +479,10 @@ def csc_matrix(
         so a placeholder can never alias an unrelated model entity that
         happens to have the same id (see #3246). Mutated in place.
 
+    :param sparse_output:
+        whether to return the symbolic matrix as a sparse matrix, e.g., for
+        matrices that are too large to be represented densely
+
     :return:
         symbol_col_ptrs, symbol_row_vals, sparse_list, symbol_list,
         sparse_matrix
@@ -485,15 +491,34 @@ def csc_matrix(
     nrows, ncols = matrix.shape
 
     if not pattern_only:
-        sparse_matrix = sp.zeros(nrows, ncols)
+        sparse_matrix = (
+            sp.MutableSparseMatrix(nrows, ncols, {})
+            if sparse_output
+            else sp.zeros(nrows, ncols)
+        )
     symbol_list = []
     sparse_list = []
     symbol_col_ptrs = []
     symbol_row_vals = []
 
+    # nonzero entries in column-major order. For sparse matrices, only the
+    #  stored entries are visited, which keeps this linear in the number of
+    #  nonzeros rather than in the size of the matrix.
+    if isinstance(matrix, SparseRepMatrix):
+        entries_by_col: dict[int, list[int]] = {}
+        for row, col in sorted(matrix.todok(), key=lambda rc: (rc[1], rc[0])):
+            entries_by_col.setdefault(col, []).append(row)
+    else:
+        entries_by_col = None
+
     for col in range(ncols):
         symbol_col_ptrs.append(idx)
-        for row in range(nrows):
+        rows = (
+            range(nrows)
+            if entries_by_col is None
+            else entries_by_col.get(col, ())
+        )
+        for row in rows:
             if matrix[row, col].is_zero:
                 continue
 

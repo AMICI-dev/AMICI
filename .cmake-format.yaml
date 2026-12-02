@@ -1,0 +1,4 @@
+# cmake-format configuration, see https://cmake-format.readthedocs.io/
+markup:
+  # Don't reflow comments
+  enable_markup: false

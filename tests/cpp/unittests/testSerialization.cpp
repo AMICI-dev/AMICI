@@ -32,6 +32,7 @@ void checkReturnDataEqual(
     ASSERT_EQ(static_cast<int>(r.o2mode), static_cast<int>(s.o2mode));
     ASSERT_EQ(static_cast<int>(r.sensi), static_cast<int>(s.sensi));
     ASSERT_EQ(static_cast<int>(r.sensi_meth), static_cast<int>(s.sensi_meth));
+    ASSERT_EQ(r.quadratic_llh, s.quadratic_llh);
 
     using amici::checkEqualArray;
     checkEqualArray(r.ts, s.ts, 1e-16, 1e-16, "ts");
@@ -166,6 +167,7 @@ TEST(ModelSerializationTest, ToFile) {
             .ndwdw = 2,
             .ndxdotdw = 13,
             .ndJydy = {0, 0, 0, 0},
+            .ndJydsigmay = {0, 0, 0, 0},
             .ndxrdatadxsolver = 9,
             .ndxrdatadtcl = 0,
             .ndtotal_cldx_rdata = 0,
@@ -240,6 +242,7 @@ TEST(ReturnDataSerializationTest, ToString) {
             .ndwdw = 12,
             .ndxdotdw = 13,
             .ndJydy = {0, 0, 0, 0},
+            .ndJydsigmay = {0, 0, 0, 0},
             .ndxrdatadxsolver = 9,
             .ndxrdatadtcl = 0,
             .ndtotal_cldx_rdata = 0,

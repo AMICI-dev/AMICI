@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <ostream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include <cassert>
@@ -304,14 +306,24 @@ class SUNMatrixWrapper {
     /**
      * @brief Set the index values of a sparse matrix
      *
+     * Sets the index values of the num_nonzeros() entries that the index
+     * pointers account for, so set_indexptrs() must be called first. Any
+     * further entries of `vals`, e.g., padding, are ignored.
+     *
      * @param vals rows (CSC) or columns (CSR) for data entries
      */
     void set_indexvals(gsl::span<sunindextype const> const vals) {
         assert(matrix_);
         assert(matrix_id() == SUNMATRIX_SPARSE);
-        assert(gsl::narrow<sunindextype>(vals.size()) == capacity());
         assert(indexvals_ == SM_INDEXVALS_S(matrix_));
-        std::copy_n(vals.begin(), capacity(), indexvals_);
+        assert(num_nonzeros() <= capacity());
+        if (gsl::narrow<sunindextype>(vals.size()) < num_nonzeros())
+            throw std::invalid_argument(
+                "Expected an index value for each of the "
+                + std::to_string(num_nonzeros()) + " nonzero entries, got "
+                + std::to_string(vals.size()) + "."
+            );
+        std::copy_n(vals.begin(), num_nonzeros(), indexvals_);
     }
 
     /**
@@ -400,12 +412,32 @@ class SUNMatrixWrapper {
     /**
      * @brief Perform matrix vector multiplication c += alpha * A*b
      *
+     * For dense matrices and sparse matrices in CSC or CSR format.
+     *
      * @param c output vector, may already contain values
      * @param b multiplication vector
      * @param alpha scalar coefficient
      */
     void multiply(
         gsl::span<realtype> c, gsl::span<realtype const> b, realtype alpha = 1.0
+    ) const;
+
+    /**
+     * @brief Perform transposed matrix vector multiplication c += A^T*b, or
+     * c += A[:,cols]^T*b
+     *
+     * Only implemented for sparse matrices in CSC format. Entries of A in rows
+     * for which `b` is zero are skipped, as for structural zeros of A. Thus,
+     * non-finite values in those rows do not propagate to `c`.
+     *
+     * @param c output vector (length: number of columns, or of `cols` if
+     * given), may already contain values
+     * @param b multiplication vector (length: number of rows)
+     * @param cols columns of A to multiply with (all columns if empty)
+     */
+    void transpose_multiply(
+        gsl::span<realtype> c, gsl::span<realtype const> b,
+        gsl::span<int const> cols = {}
     ) const;
 
     /**
@@ -436,22 +468,30 @@ class SUNMatrixWrapper {
     /**
      * @brief Perform matrix matrix multiplication C = A * B for sparse A, B, C
      *
+     * A, B and C must all be in CSC or all be in CSR format. The time is
+     * proportional to the number of index pointers of C plus the number of
+     * multiplications, not to the size of the matrices.
+     *
      * @param C output matrix,
      * @param B multiplication matrix
      * @note will overwrite existing data, indexptrs, indexvals for C, but will
-     * use preallocated space for these vars
+     * use preallocated space for these vars, and C's workspace
      */
     void sparse_multiply(SUNMatrixWrapper& C, SUNMatrixWrapper const& B) const;
 
     /**
      * @brief Perform sparse matrix matrix addition C = alpha * A +  beta * B
      *
+     * A, B and C must all be in CSC or all be in CSR format. The time is
+     * proportional to the number of index pointers plus the number of nonzero
+     * entries of A and B, not to the size of the matrices.
+     *
      * @param A addition matrix
      * @param alpha scalar A
      * @param B addition matrix
      * @param beta scalar B
      * @note will overwrite existing data, indexptrs, indexvals for C, but will
-     * use preallocated space for these vars
+     * use preallocated space for these vars, and C's workspace
      */
     void sparse_add(
         SUNMatrixWrapper const& A, realtype alpha, SUNMatrixWrapper const& B,
@@ -563,6 +603,44 @@ class SUNMatrixWrapper {
     }
 
   private:
+    /**
+     * @brief Prepare the workspace of sparse_multiply and sparse_add, which
+     * accumulate one compressed vector (column for CSC, row for CSR) of this
+     * matrix at a time
+     *
+     * The workspace persists across calls. Instead of clearing the marks for
+     * every call, each call uses new marks.
+     *
+     * @param num_marks number of marks needed (one per compressed vector)
+     * @return first mark to use
+     */
+    sunindextype prepare_workspace(sunindextype num_marks);
+
+    /**
+     * @brief Number of entries of a compressed vector (rows for CSC, columns
+     * for CSR)
+     * @return number of entries
+     */
+    [[nodiscard]] sunindextype num_minor() const;
+
+    /**
+     * @brief Index workspace of sparse_multiply and sparse_add:
+     * work_marks_[i] equals the mark of the current compressed vector if
+     * entry i is nonzero in it (dimension: num_minor())
+     */
+    std::vector<sunindextype> work_marks_;
+
+    /**
+     * @brief Value workspace of sparse_multiply and sparse_add
+     * (dimension: num_minor())
+     */
+    std::vector<realtype> work_values_;
+
+    /**
+     * @brief Last mark used in work_marks_
+     */
+    sunindextype work_mark_{0};
+
     /**
      * @brief SUNMatrix to which all methods are applied
      */

@@ -64,6 +64,9 @@ jobs:
             python3-venv \
             valgrind
 
+    - name: Set up BioNetGen
+      uses: ./.github/actions/setup-bionetgen
+
     - name: Build AMICI
       run: scripts/buildAll.sh
 
@@ -109,6 +112,9 @@ jobs:
             cmake \
             python3-venv \
             valgrind
+
+    - name: Set up BioNetGen
+      uses: ./.github/actions/setup-bionetgen
 
     - name: Build AMICI
       run: scripts/buildAll.sh
