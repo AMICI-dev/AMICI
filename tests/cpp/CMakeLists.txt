@@ -49,9 +49,10 @@ project(amiciIntegrationTests)
 # Generate test models
 add_custom_target(
   import_test_models
-  COMMAND "${CMAKE_SOURCE_DIR}/venv/bin/python" "-c" "from amici.testing.models import import_test_models; import_test_models()"
-  VERBATIM
-)
+  COMMAND
+    "${CMAKE_SOURCE_DIR}/venv/bin/python" "-c"
+    "from amici.testing.models import import_test_models; import_test_models()"
+  VERBATIM)
 
 # models depend on Upstream::amici
 add_library(Upstream::amici ALIAS amici)
@@ -85,20 +86,19 @@ target_link_libraries(
   PUBLIC gtest_main
   PUBLIC amici_build_options)
 
-
 # Names of models for which tests are to be run
 
 set(PY_TEST_MODELS
-  dirac_py
-  events_py
-  calvetti_py
-  neuron_py
-  nested_events_py
-  steadystate_py
-  robertson_py
-  jakstat_adjoint_py
-  # TODO jakstat_adjoint_o2 -- requires 2nd-order sensitivities
-  # TODO neuron_o2 -- requires 2nd-order sensitivities
+    dirac_py
+    events_py
+    calvetti_py
+    neuron_py
+    nested_events_py
+    steadystate_py
+    robertson_py
+    jakstat_adjoint_py
+    # TODO jakstat_adjoint_o2 -- requires 2nd-order sensitivities
+    # TODO neuron_o2 -- requires 2nd-order sensitivities
 )
 foreach(MODEL IN ITEMS ${PY_TEST_MODELS})
   # Build model
