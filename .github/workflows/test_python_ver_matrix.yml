@@ -30,7 +30,6 @@ jobs:
     - uses: dweindl/gha-runner-diagnostics@v1
 
     - run: echo "AMICI_DIR=$(pwd)" >> $GITHUB_ENV
-    - run: echo "BNGPATH=${AMICI_DIR}/ThirdParty/BioNetGen-2.9.2" >> $GITHUB_ENV
 
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
@@ -45,8 +44,8 @@ jobs:
     - name: Install apt dependencies
       uses: ./.github/actions/install-apt-dependencies
 
-    - name: Build BNGL
-      run: scripts/buildBNGL.sh
+    - name: Set up BioNetGen
+      uses: ./.github/actions/setup-bionetgen
 
     - name: Install python package
       run: scripts/installAmiciSource.sh

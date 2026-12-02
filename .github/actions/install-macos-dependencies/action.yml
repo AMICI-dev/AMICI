@@ -12,10 +12,6 @@ runs:
     - run: echo "AMICI_DIR=$(pwd)" >> $GITHUB_ENV
       shell: bash
 
-    # BioNetGen path
-    - run: echo "BNGPATH=${AMICI_DIR}/ThirdParty/BioNetGen-2.9.2" >> $GITHUB_ENV
-      shell: bash
-
     # CMake hints
     # Ensure CMake is using the python version that we will use for the python tests later on
     - run: echo "PYTHON_EXECUTABLE=${Python3_ROOT_DIR}/bin/python3" >> $GITHUB_ENV

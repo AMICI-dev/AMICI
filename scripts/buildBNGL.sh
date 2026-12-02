@@ -22,8 +22,11 @@ if [ ! -d "BioNetGen-${BNG_VERSION}" ]; then
             echo "Unsupported OSTYPE for BioNetGen download: ${OSTYPE}" >&2
             exit 1
         fi
-        wget -q -O bionetgen.tar.gz \
-            "https://github.com/RuleWorld/bionetgen/releases/download/BioNetGen-${BNG_VERSION}/BioNetGen-${BNG_VERSION}-${os}.tar.gz"
+        # Retry, since this download occasionally fails on CI
+        curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            -o bionetgen.tar.gz \
+            "https://github.com/RuleWorld/bionetgen/releases/download/BioNetGen-${BNG_VERSION}/BioNetGen-${BNG_VERSION}-${os}.tar.gz" \
+            || { rm -f bionetgen.tar.gz; exit 1; }
     fi
     tar -xf bionetgen.tar.gz
 
