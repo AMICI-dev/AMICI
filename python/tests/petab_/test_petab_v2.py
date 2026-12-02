@@ -527,9 +527,7 @@ def test_simulate_experiment_subsets(residual_test_importer):
         results.append(result)
     np.testing.assert_allclose(sum(r.llh for r in results), expected.llh)
     for par_id, sllh in expected.sllh.items():
-        np.testing.assert_allclose(
-            sum(r.sllh.get(par_id, 0.0) for r in results), sllh
-        )
+        np.testing.assert_allclose(sum(r.sllh[par_id] for r in results), sllh)
 
     ps.experiment_ids = None
     assert ps.experiment_ids == experiment_ids
