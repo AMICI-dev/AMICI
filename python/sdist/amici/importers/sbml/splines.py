@@ -383,6 +383,7 @@ class AbstractSpline(ABC):
         self._extrapolate = extrapolate
         self._logarithmic_parametrization = logarithmic_parametrization
         self._formula_cache = {}
+        self._antiderivative_cache = {}
 
     def _normalize_bc_and_extrapolate(self, bc: BClike, extrapolate: BClike):
         bc = AbstractSpline._normalize_bc(bc)
@@ -929,12 +930,10 @@ class AbstractSpline(ABC):
         if x0 == x1:
             return sp.sympify(0)
 
-        x = sp.Dummy("x")
-
-        if self.extrapolate != ("periodic", "periodic"):
-            return self._formula(x=x, cache=False).integrate((x, x0, x1))
-
-        formula = self._formula(x=x, cache=False, extrapolate=None)
+        # NB: consistent with `_formula`, one-sided periodic extrapolation
+        #  makes the spline periodic everywhere
+        if "periodic" not in self.extrapolate:
+            return self._integrate_pieces(x0, x1, periodic=False)
 
         xA, xB = self.nodes[0], self.nodes[-1]
         k0, z0 = self._to_base_interval(x0, with_interval_number=True)
@@ -943,18 +942,111 @@ class AbstractSpline(ABC):
         assert k0 <= k1
 
         if k0 == k1:
-            return formula.integrate((x, z0, z1))
+            return self._integrate_pieces(z0, z1, periodic=True)
 
         if k0 + 1 == k1:
-            return formula.integrate((x, z0, xB)) + formula.integrate(
-                (x, xA, z1)
-            )
+            return self._integrate_pieces(
+                z0, xB, periodic=True
+            ) + self._integrate_pieces(xA, z1, periodic=True)
 
         return (
-            formula.integrate((x, z0, xB))
-            + (k1 - k0 - 1) * formula.integrate((x, xA, xB))
-            + formula.integrate((x, xA, z1))
+            self._integrate_pieces(z0, xB, periodic=True)
+            + (k1 - k0 - 1) * self._integrate_pieces(xA, xB, periodic=True)
+            + self._integrate_pieces(xA, z1, periodic=True)
         )
+
+    def _integrate_pieces(
+        self, x0: sp.Basic, x1: sp.Basic, *, periodic: bool
+    ) -> sp.Basic:
+        """Integrate the spline formula between `x0` and `x1`.
+
+        For periodic splines, `x0` and `x1` must lie within the base period.
+        """
+        antiderivatives = self._antiderivatives(periodic)
+        if antiderivatives is None or not all(
+            bound.is_number and bound.is_real and bound.is_finite
+            for bound in (x0, x1)
+        ):
+            # fall back to general symbolic integration
+            kwargs = {"extrapolate": None} if periodic else {}
+            x = sp.Dummy("x")
+            return self._formula(x=x, cache=False, **kwargs).integrate(
+                (x, x0, x1)
+            )
+
+        x, t, pieces = antiderivatives
+        result = sp.sympify(0)
+        for lower, upper, t_of_x, dtdx, antiderivative in pieces:
+            a = max(x0, lower)
+            b = min(x1, upper)
+            if a >= b:
+                continue
+            ta = t_of_x.subs(x, a)
+            tb = t_of_x.subs(x, b)
+            result += (
+                antiderivative.subs(t, tb) - antiderivative.subs(t, ta)
+            ) / dtdx
+        return result
+
+    def _antiderivatives(self, periodic: bool) -> tuple | None:
+        """Antiderivatives of the pieces of the spline formula.
+
+        Returns ``(x, t, pieces)``, where ``pieces`` is a list of
+        ``(lower, upper, t(x), dt/dx, F(t))`` tuples, one for each piece of
+        the spline formula on ``[lower, upper]``.
+        ``t(x)`` is an affine piece-local variable and ``F`` is an
+        antiderivative of the piece with respect to ``t``.
+        Integrating in ``t`` avoids cancellation errors of polynomials
+        expanded in ``x``.
+        Returns `None` if the antiderivatives cannot be computed this way.
+        """
+        if periodic not in self._antiderivative_cache:
+            result = None
+            if not self.logarithmic_parametrization and all(
+                node.is_Number for node in self.nodes
+            ):
+                result = self._compute_antiderivatives(periodic)
+            self._antiderivative_cache[periodic] = result
+        return self._antiderivative_cache[periodic]
+
+    def _compute_antiderivatives(self, periodic: bool) -> tuple | None:
+        """Compute the result of `_antiderivatives`."""
+        x = sp.Dummy("x")
+        t = sp.Dummy("t")
+        nodes = self.nodes
+
+        if periodic:
+            extr_left, extr_right = None, None
+        else:
+            extr_left, extr_right = self._extrapolation_formulas(x)
+
+        # boundaries consistent with the conditions in `_formula`
+        bounds = list(nodes)
+        if extr_left is None:
+            bounds[0] = -sp.oo
+        if extr_right is None:
+            bounds[-1] = sp.oo
+
+        pieces = []
+        if extr_left is not None:
+            antiderivative = sp.integrate(extr_left.subs(x, t + nodes[0]), t)
+            pieces.append((-sp.oo, nodes[0], x - nodes[0], 1, antiderivative))
+
+        for i in range(len(nodes) - 1):
+            t_of_x = self._poly_variable(x, i).doit()
+            dtdx = sp.diff(t_of_x, x)
+            if not dtdx.is_Number:
+                return None
+            antiderivative = sp.integrate(self._poly(t, i), t)
+            pieces.append(
+                (bounds[i], bounds[i + 1], t_of_x, dtdx, antiderivative)
+            )
+
+        if extr_right is not None:
+            antiderivative = sp.integrate(extr_right.subs(x, t + nodes[-1]), t)
+            pieces.append((nodes[-1], sp.oo, x - nodes[-1], 1, antiderivative))
+
+        return x, t, pieces
 
     @property
     def amici_annotation(self) -> str:
@@ -1194,6 +1286,8 @@ class AbstractSpline(ABC):
         self._values_at_nodes = [
             y.subs(old, new) for y in self.values_at_nodes
         ]
+        self._formula_cache = {}
+        self._antiderivative_cache = {}
 
     @staticmethod
     def is_spline(rule: libsbml.AssignmentRule) -> bool:
