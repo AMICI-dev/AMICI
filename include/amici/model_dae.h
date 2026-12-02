@@ -348,10 +348,15 @@ class Model_DAE : public Model {
      * @param sx Vector with the state sensitivities
      * @param sdx Vector with the derivative state sensitivities
      * @param sxdot Vector with the sensitivity right hand side
+     * @param update_derivatives Whether to evaluate the derivatives of the
+     * right hand side at the given state. They are shared by all parameters,
+     * so this is only required for the first parameter that is processed
+     * for a given state.
      */
     void fsxdot(
         realtype t, const_N_Vector x, const_N_Vector dx, int ip,
-        const_N_Vector sx, const_N_Vector sdx, N_Vector sxdot
+        const_N_Vector sx, const_N_Vector sdx, N_Vector sxdot,
+        bool update_derivatives
     );
 
     /**
@@ -547,6 +552,18 @@ class Model_DAE : public Model {
      * @param dx Vector with the derivative states
      */
     void fdxdotdw(realtype t, const_N_Vector x, const_N_Vector dx);
+
+    /**
+     * @brief Partial derivative of dx/dt wrt model parameters p, without the
+     * chain rule through w (stored in `dxdotdp_explicit`)
+     *
+     * Requires `w` for the current state.
+     *
+     * @param t timepoint
+     * @param x_pos Vector with the (positified) states
+     * @param dx Vector with the derivative states
+     */
+    void fdxdotdp_explicit(realtype t, const_N_Vector x_pos, const_N_Vector dx);
 
     /**
      * @brief Model specific implementation of fM

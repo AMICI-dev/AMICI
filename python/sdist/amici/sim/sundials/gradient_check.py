@@ -217,6 +217,8 @@ def check_derivatives(
     leastsquares_applicable = (
         solver.get_sensitivity_method() == SensitivityMethod.forward
         and edata is not None
+        and rdata["res"] is not None
+        and rdata["sres"] is not None
     )
 
     if (

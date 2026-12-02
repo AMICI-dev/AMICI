@@ -551,10 +551,10 @@ class DEExporter:
         if len(values):
             static_array_name = f"{function}_{indextype}_{self.model_name}_"
             if function in multiobs_functions:
-                # list of index vectors
+                # list of index vectors, zero-padded to the same length
                 lines.append(
                     "static constexpr std::array<std::array<sunindextype, "
-                    f"{len(values[0])}>, {len(values)}> "
+                    f"{max(map(len, values))}>, {len(values)}> "
                     f"{static_array_name} = {{{{"
                 )
                 lines.extend(
@@ -769,7 +769,7 @@ class DEExporter:
             }
             lines.extend(get_switch_statement("ip", cases, 1))
         elif function in multiobs_functions:
-            if function == "dJydy":
+            if function in sparse_functions:
                 cases = {
                     iobs: self._code_printer._get_sym_lines_array(
                         equations[iobs], function, 0
@@ -1010,6 +1010,8 @@ class DEExporter:
                 return f"\n{' ' * 18}{lst}\n{' ' * 14}"
             return ""
 
+        output_parameter_idxs = self.model.output_parameter_indices()
+
         tpl_data = {
             "MODEL_TYPE_LOWER": model_type.lower(),
             "MODEL_TYPE_UPPER": model_type,
@@ -1045,6 +1047,11 @@ class DEExporter:
             "NDXDOTDX_EXPLICIT": len(self.model.sparsesym("dxdotdx_explicit")),
             "NDJYDY": "std::vector<int>"
             + get_initializer_list(map(len, self.model.sparsesym("dJydy"))),
+            "NDJYDSIGMAY": "std::vector<int>"
+            + get_initializer_list(
+                map(len, self.model.sparsesym("dJydsigmay"))
+            ),
+            "NDSIGMAYDY": len(self.model.sparsesym("dsigmaydy")),
             "NDXRDATADXSOLVER": len(self.model.sparsesym("dx_rdatadx_solver")),
             "NDXRDATADTCL": len(self.model.sparsesym("dx_rdatadtcl")),
             "NDTOTALCLDXRDATA": len(self.model.sparsesym("dtotal_cldx_rdata")),
@@ -1115,6 +1122,10 @@ class DEExporter:
             ),
             "REINIT_FIXPAR_INITCOND": AmiciCxxCodePrinter.print_bool(
                 self.allow_reinit_fixpar_initcond
+            ),
+            "N_OUTPUT_PARAMETERS": len(output_parameter_idxs),
+            "OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST": ", ".join(
+                map(str, output_parameter_idxs)
             ),
             "AMICI_VERSION_STRING": __version__,
             "AMICI_COMMIT_STRING": __commit__,
@@ -1345,7 +1356,12 @@ class DEExporter:
         apply_template(
             TEMPLATE_DIR / "__init__.template.py",
             Path(self.model_path, self.model_name, "__init__.py"),
-            template_data,
+            template_data
+            | {
+                "OUTPUT_PARAMETER_OBSERVABLES": repr(
+                    self.model.output_parameter_observables()
+                ),
+            },
         )
 
     def set_paths(self, output_dir: str | Path | None = None) -> None:

@@ -176,6 +176,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdJrzdrz;
     using AbstractModel::fdJrzdsigmaz;
     using AbstractModel::fdJydsigmay;
+    using AbstractModel::fdJydsigmay_colptrs;
+    using AbstractModel::fdJydsigmay_rowvals;
     using AbstractModel::fdJydy;
     using AbstractModel::fdJydy_colptrs;
     using AbstractModel::fdJydy_rowvals;
@@ -187,6 +189,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdrzdx;
     using AbstractModel::fdsigmaydp;
     using AbstractModel::fdsigmaydy;
+    using AbstractModel::fdsigmaydy_colptrs;
+    using AbstractModel::fdsigmaydy_rowvals;
     using AbstractModel::fdsigmazdp;
     using AbstractModel::fdtaudp;
     using AbstractModel::fdtaudx;
@@ -857,13 +861,18 @@ class Model : public AbstractModel, public ModelDimensions {
     get_event_noise_distribution(int iz) const;
 
     /**
-     * @brief Check whether all time-resolved observables have
-     * (log-/log10-)normal noise.
+     * @brief Check whether the residuals cover the full negative
+     * log-likelihood for the given data.
      *
+     * This is the case if all measured time-resolved observables have
+     * (log-/log10-)normal noise, i.e., a negative log-likelihood that is
+     * quadratic in the residuals, and there are no event measurements
+     * (residuals don't include event data).
+     * Without data, all time-resolved observables are checked.
      * Only then, residuals, chi2 values, and the Gauss-Newton approximation of
      * the Fisher information matrix are computed.
      *
-     * @param edata Experimental data. Currently unused.
+     * @param edata Experimental data, or `nullptr`.
      * @return boolean flag
      */
     [[nodiscard]] bool is_quadratic_llh(ExpData const* edata) const;
@@ -1409,17 +1418,17 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Get sensitivity of `z` at final timepoint.
-     *
-     * Ignores sensitivity of timepoint. Total derivative.
-     *
-     * @param sz Output buffer (shape `nz x nplist`, row-major)
-     * @param ie Event index
-     */
-    void get_unobserved_event_sensitivity(gsl::span<realtype> sz, int ie);
-
-    /**
      * @brief Get regularization for event-resolved observables.
+     *
+     * For the measured occurrences of an event that did not happen until the
+     * last output timepoint, the root function value `rz` at that timepoint
+     * enters the likelihood instead of the event observable, compared to 0
+     * with the noise model and `sigmaz` of the event observable (`Jrz`).
+     * This term is smallest if the root function is zero at that timepoint,
+     * i.e., it favors parameters for which the event occurs by then. The
+     * objective remains discontinuous where the number of occurrences
+     * changes. The `*_regularization*` functions compute this term and its
+     * derivatives.
      *
      * @param rz Output buffer (shape `nz`)
      * @param ie Event index
@@ -1510,8 +1519,8 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Add sensitivity of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$.
+     * @brief Add sensitivity of event-resolved measurement negative
+     * log-likelihood \f$ Jz \f$.
      *
      * Total derivative (to be used with forward sensitivities).
      *
@@ -1535,8 +1544,30 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Add sensitivity of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$.
+     * @brief Add sensitivity of the negative log-likelihood \f$ Jrz \f$ of
+     * the root function value of an event that did not occur.
+     *
+     * Total derivative (to be used with forward sensitivities).
+     *
+     * @param sllh First order buffer (shape `nplist`)
+     * @param s2llh Second order buffer
+     * (shape `nJ-1` x `nplist`, row-major)
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param t Timepoint
+     * @param x State variables
+     * @param sx State sensitivities
+     * @param edata Experimental data
+     */
+    void add_event_objective_regularization_sensitivity(
+        std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int ie,
+        int nroots, realtype t, AmiVector const& x, AmiVectorArray const& sx,
+        ExpData const& edata
+    );
+
+    /**
+     * @brief Add sensitivity of event-resolved measurement negative
+     * log-likelihood \f$ Jz \f$.
      *
      * Partial derivative (to be used with adjoint sensitivities).
      *
@@ -1550,6 +1581,26 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param edata Experimental data
      */
     void add_partial_event_objective_sensitivity(
+        std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int ie,
+        int nroots, realtype t, AmiVector const& x, ExpData const& edata
+    );
+
+    /**
+     * @brief Add sensitivity of the negative log-likelihood \f$ Jrz \f$ of
+     * the root function value of an event that did not occur.
+     *
+     * Partial derivative (to be used with adjoint sensitivities).
+     *
+     * @param sllh First order buffer (shape `nplist`)
+     * @param s2llh Second order buffer
+     * (shape `(nJ-1)` x `nplist`, row-major)
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param t Timepoint
+     * @param x State variables
+     * @param edata Experimental data
+     */
+    void add_partial_event_objective_regularization_sensitivity(
         std::vector<realtype>& sllh, std::vector<realtype>& s2llh, int ie,
         int nroots, realtype t, AmiVector const& x, ExpData const& edata
     );
@@ -1575,6 +1626,25 @@ class Model : public AbstractModel, public ModelDimensions {
         gsl::span<realtype> dJzdx, gsl::span<realtype> dJzdt, int ie,
         int nroots, realtype t, AmiVector const& x, AmiVector const& dx,
         ExpData const& edata
+    );
+
+    /**
+     * @brief Add the state sensitivity of the negative log-likelihood
+     * \f$ Jrz \f$ of the root function value of an event that did not occur.
+     *
+     * Partial derivative (to be used with adjoint sensitivities).
+     *
+     * @param dJrzdx Buffer to add to (shape `nJ` x `nx_solver`,
+     * column-major)
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param t Timepoint
+     * @param x State variables
+     * @param edata Experimental data
+     */
+    void add_adjoint_state_event_regularization_update(
+        gsl::span<realtype> dJrzdx, int ie, int nroots, realtype t,
+        AmiVector const& x, ExpData const& edata
     );
 
     /**
@@ -2217,6 +2287,18 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdJydy(int it, AmiVector const& x, ExpData const& edata);
 
     /**
+     * @brief Total observable derivative of the time-resolved measurement
+     * negative log-likelihood of one observable, `dJydy + dJydsigmay *
+     * dsigmaydy`
+     *
+     * Requires fdJydy for the current output time point.
+     *
+     * @param iyt observable index
+     * @return the derivative (`nJ` x `ny`), valid until the next call
+     */
+    SUNMatrixWrapper const& total_dJydy(int iyt);
+
+    /**
      * @brief Sensitivity of time-resolved measurement negative log-likelihood
      * Jy w.r.t. standard deviation sigmay.
      *
@@ -2386,6 +2468,20 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
+     * @brief Compute sensitivity of the negative log-likelihood Jrz of the
+     * root function value of an event that did not occur w.r.t. parameters.
+     *
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param t Current timepoint
+     * @param x State variables
+     * @param edata Experimental data
+     */
+    void fdJrzdp(
+        int ie, int nroots, realtype t, AmiVector const& x, ExpData const& edata
+    );
+
+    /**
      * @brief Compute sensitivity of event-resolved measurement negative
      * log-likelihood Jz w.r.t. state variables.
      *
@@ -2400,11 +2496,65 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
+     * @brief Compute sensitivity of the negative log-likelihood Jrz of the
+     * root function value of an event that did not occur w.r.t. state
+     * variables.
+     *
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param t Current timepoint
+     * @param x State variables
+     * @param edata Experimental data
+     */
+    void fdJrzdx(
+        int ie, int nroots, realtype t, AmiVector const& x, ExpData const& edata
+    );
+
+    /**
+     * @brief Add the chain-rule terms of the measured event observables of an
+     * event occurrence.
+     *
+     * For each measured event observable `izt` of event `ie`, and for each
+     * pair `(dJdo, dodv)` in `terms` in the given order, adds
+     * `dJdo[izt] * dodv` to `out`.
+     *
+     * @param ie Event index
+     * @param nroots Event occurrence
+     * @param edata Experimental data
+     * @param ncols Number of columns of `dodv` and `out`
+     * @param terms Pairs of the derivative of the objective w.r.t. an output
+     * (`nJ x nz x nztrue`, column-major) and the derivative of that output
+     * (`nz x ncols`, column-major)
+     * @param out Output buffer (`nJ x ncols`, column-major)
+     */
+    void add_measured_event_objective_terms(
+        int ie, int nroots, ExpData const& edata, int ncols,
+        std::initializer_list<std::pair<
+            std::vector<realtype> const*, std::vector<realtype> const*>>
+            terms,
+        std::vector<realtype>& out
+    );
+
+    /**
+     * @brief Add the state dependence to the event objective sensitivities
+     * and add them to `sllh` and `s2llh`.
+     *
+     * Adds `dJzdx * sx` to `dJzdp` (both in `derived_state_`, overwrites
+     * `derived_state_.sx_`), and adds the negated result to `sllh` and
+     * `s2llh`.
+     *
+     * @param sx State sensitivities
+     * @param sllh First order buffer (shape `nplist`)
+     * @param s2llh Second order buffer (shape `nJ-1` x `nplist`, row-major)
+     */
+    void write_event_objective_sensitivity(
+        AmiVectorArray const& sx, std::vector<realtype>& sllh,
+        std::vector<realtype>& s2llh
+    );
+
+    /**
      * @brief Compute the total time derivative of the event-resolved
      * measurement negative log-likelihood Jz along the trajectory.
-     *
-     * Only the measurements of events that occurred are taken into account,
-     * not the root function values of those that did not (see `fdJzdx`).
      *
      * @param ie Event index
      * @param nroots Event occurrence
@@ -2483,6 +2633,33 @@ class Model : public AbstractModel, public ModelDimensions {
      * static expressions are those that don't.
      */
     void fdwdp(realtype t, realtype const* x, bool include_static = true);
+
+    /**
+     * @brief Compute `w`, `dwdw`, and the parameter derivative of `w` without
+     * the chain rule through `dwdw` (stored in `dwdp_hierarchical_[0]`).
+     *
+     * @param t Timepoint
+     * @param x Array with the states
+     * @param include_static Whether to (re-)evaluate only dynamic expressions
+     * (false) or also static expressions (true).
+     */
+    void fdwdp_partial(realtype t, realtype const* x, bool include_static);
+
+    /**
+     * @brief Add the product of a vector and the parameter derivative of `w`
+     * for the parameters in the parameter list: `c += (v^T * dwdp)[plist]`.
+     *
+     * `dwdp` is the total derivative as computed by fdwdp. It is not formed:
+     * the chain rule through `dwdw` is applied to `v` instead, which avoids
+     * the sparse matrix-matrix products of fdwdp. Derivatives of expressions
+     * that do not contribute (zero entries of `v` and of the chain applied to
+     * it) are not used. Requires the values of fdwdp_partial for the current
+     * state.
+     *
+     * @param c Output vector (dimension: `nplist`), values are added
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void add_vector_dwdp_product(gsl::span<realtype> c, gsl::span<realtype> v);
 
     /**
      * @brief Compute state derivative for recurring terms in xdot.

@@ -225,6 +225,7 @@ void serialize(
     ar & r.o2mode;
     ar & r.sensi;
     ar & r.sensi_meth;
+    ar & r.quadratic_llh;
 
     ar & r.ts;
     ar & r.xdot;
@@ -304,6 +305,8 @@ void serialize(
     ar & m.ndwdw;
     ar & m.ndxdotdw;
     ar & m.ndJydy;
+    ar & m.ndJydsigmay;
+    ar & m.ndsigmaydy;
     ar & m.nnz;
     ar & m.nJ;
     ar & m.ubw;

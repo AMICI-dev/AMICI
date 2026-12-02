@@ -332,7 +332,6 @@ def import_model_pysb(
             model_name=model_name,
             verbose=True,
             observation_model=observation_model,
-            pysb_model_has_obs_and_noise=True,
             **kwargs,
         )
         return
@@ -346,6 +345,5 @@ def import_model_pysb(
             verbose=True,
             fixed_parameters=fixed_parameters,
             observation_model=observation_model,
-            pysb_model_has_obs_and_noise=True,
             **kwargs,
         )

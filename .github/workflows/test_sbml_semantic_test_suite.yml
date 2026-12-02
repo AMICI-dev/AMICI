@@ -55,7 +55,8 @@ jobs:
     - name: Install test dependencies
       run: python3 -m pip install --upgrade --group python/sdist/pyproject.toml:fiddy
 
-    - run: AMICI_PARALLEL_COMPILE="" ./scripts/run-SBMLTestsuite.sh ${{ matrix.cases }}
+    # parallelized via pytest-xdist, one compile job per worker
+    - run: AMICI_PARALLEL_COMPILE=1 ./scripts/run-SBMLTestsuite.sh ${{ matrix.cases }}
     - run: mv tests/sbml/amici-semantic-results/results.json tests/sbml/amici-semantic-results/results_${{ matrix.cases }}.json
 
     - name: "Upload artifact: SBML semantic test suite results"

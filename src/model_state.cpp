@@ -21,7 +21,10 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     , w_(dim.nw)
     , x_rdata_(dim.nx_rdata, 0.0)
     , sx_rdata_(dim.nx_rdata, 0.0)
-    , x_pos_tmp_(dim.nx_solver, sunctx_) {
+    , x_pos_tmp_(dim.nx_solver, sunctx_)
+    , w_vector_(dim.nw)
+    , w_vector_tmp_(dim.nw)
+    , w_vector_tmp2_(dim.nw) {
     dwdw_ = SUNMatrixWrapper(dim.nw, dim.nw, dim.ndwdw, CSC_MAT, sunctx_);
     // size dynamically adapted for dwdx_ and dwdp_
     dwdx_ = SUNMatrixWrapper(dim.nw, dim.nx_solver, 0, CSC_MAT, sunctx_);
@@ -66,12 +69,21 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
     // dynamically allocate on first call
     dxdotdp_full = SUNMatrixWrapper(dim.nx_solver, dim.np, 0, CSC_MAT, sunctx_);
 
+    // compressed rows: the index arrays are proportional to the number of
+    //  nonzeros, compressed columns would need `ny + 1` column pointers
     for (int iytrue = 0; iytrue < dim.nytrue; ++iytrue)
         dJydy_.emplace_back(
-            dim.nJ, dim.ny, dim.ndJydy.at(iytrue), CSC_MAT, sunctx_
+            dim.nJ, dim.ny, dim.ndJydy.at(iytrue), CSR_MAT, sunctx_
         );
 
-    dJydy_dense_ = SUNMatrixWrapper(dim.nJ, dim.ny, sunctx_);
+    for (int iytrue = 0; iytrue < dim.nytrue; ++iytrue)
+        dJydsigmay_.emplace_back(
+            dim.nJ, dim.ny, dim.ndJydsigmay.at(iytrue), CSR_MAT, sunctx_
+        );
+    dsigmaydy_
+        = SUNMatrixWrapper(dim.ny, dim.ny, dim.ndsigmaydy, CSR_MAT, sunctx_);
+    dJydy_sigma_part_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
+    dJydy_total_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
 }
 
 } // namespace amici

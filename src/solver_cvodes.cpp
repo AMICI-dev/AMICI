@@ -173,18 +173,19 @@ void CVodeSolver::sens_init_1(
     int status = CV_SUCCESS;
     sx_ = sx0;
     if (get_sensitivity_method() == SensitivityMethod::forward
-        && nplist() > 0) {
+        && !integrated_sens_idxs_.empty()) {
+        auto sx_integrated = get_integrated_sensitivities(sx_);
         if (get_sens_init_done()) {
             status = CVodeSensReInit(
                 solver_memory_.get(),
                 static_cast<int>(get_internal_sensitivity_method()),
-                sx_.get_nvector_array()
+                sx_integrated.data()
             );
         } else {
             status = CVodeSensInit1(
-                solver_memory_.get(), nplist(),
+                solver_memory_.get(), gsl::narrow<int>(sx_integrated.size()),
                 static_cast<int>(get_internal_sensitivity_method()), fsxdot,
-                sx_.get_nvector_array()
+                sx_integrated.data()
             );
             set_sens_init_done();
         }
@@ -774,19 +775,24 @@ void CVodeSolver::reinit(
 void CVodeSolver::sens_reinit(
     AmiVectorArray const& yyS0, AmiVectorArray const& /*ypS0*/
 ) const {
+    if (computing_fsa())
+        check_non_integrated_sensitivities(yyS0);
+
     if (!sens_initialized_) {
         return;
     }
 
     auto cv_mem = static_cast<CVodeMem>(solver_memory_.get());
+    auto const nsens = gsl::narrow<int>(integrated_sens_idxs_.size());
     /* Initialize znS[0] in the history array */
-    for (int is = 0; is < nplist(); is++)
+    for (int is = 0; is < nsens; is++)
         cv_mem->cv_cvals[is] = ONE;
     if (solver_was_called_F_)
         force_reinit_postprocess_F_ = true;
     sx_.copy(yyS0);
+    auto sx_integrated = get_integrated_sensitivities(sx_);
     int status = N_VScaleVectorArray(
-        nplist(), cv_mem->cv_cvals, sx_.get_nvector_array(), cv_mem->cv_znS[0]
+        nsens, cv_mem->cv_cvals, sx_integrated.data(), cv_mem->cv_znS[0]
     );
     if (status != CV_SUCCESS)
         throw CvodeException(CV_VECTOROP_ERR, "CVodeSensReInit");
@@ -844,15 +850,17 @@ void CVodeSolver::get_dky(realtype t, int k) const {
 
 void CVodeSolver::get_sens() const {
     realtype tDummy = 0;
-    int status
-        = CVodeGetSens(solver_memory_.get(), &tDummy, sx_.get_nvector_array());
+    int status = CVodeGetSens(
+        solver_memory_.get(), &tDummy, get_integrated_sensitivities(sx_).data()
+    );
     if (status != CV_SUCCESS)
         throw CvodeException(status, "CVodeGetSens");
 }
 
 void CVodeSolver::get_sens_dky(realtype const t, int const k) const {
-    int status
-        = CVodeGetSensDky(solver_memory_.get(), t, k, sx_.get_nvector_array());
+    int status = CVodeGetSensDky(
+        solver_memory_.get(), t, k, get_integrated_sensitivities(sx_).data()
+    );
     if (status != CV_SUCCESS)
         throw CvodeException(status, "CVodeGetSensDky");
 }
@@ -1496,7 +1504,7 @@ static int fJSparseB_ss(
  * @param t timepoint
  * @param x Vector with the states
  * @param xdot Vector with the right hand side
- * @param ip parameter index
+ * @param ip index of the sensitivity among the integrated sensitivities
  * @param sx Vector with the state sensitivities
  * @param sxdot Vector with the sensitivity right hand side
  * @param user_data object with user input
@@ -1513,8 +1521,14 @@ static int fsxdot(
     Expects(typed_udata);
     auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
+    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
+    Expects(solver);
 
-    model->fsxdot(t, x, ip, sx, sxdot);
+    // the integrated sensitivities are processed in ascending order
+    model->fsxdot(
+        t, x, solver->get_integrated_sensitivity_indices().at(ip), sx, sxdot,
+        ip == 0
+    );
     return model->check_finite(gsl::make_span(sxdot), ModelQuantity::sxdot, t);
 }
 

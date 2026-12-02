@@ -175,14 +175,10 @@ void Model_DAE::fdxdotdw(
     }
 }
 
-void Model_DAE::fdxdotdp(
-    realtype const t, const_N_Vector const x, const_N_Vector const dx
+void Model_DAE::fdxdotdp_explicit(
+    realtype const t, const_N_Vector const x_pos, const_N_Vector const dx
 ) {
-    auto const x_pos = compute_x_pos(x);
-    fdwdp(t, N_VGetArrayPointerConst(x_pos));
-
     derived_state_.dxdotdp_explicit.zero();
-    derived_state_.dxdotdp_implicit.zero();
     if (derived_state_.dxdotdp_explicit.capacity()) {
         fdxdotdp_explicit_colptrs(derived_state_.dxdotdp_explicit);
         fdxdotdp_explicit_rowvals(derived_state_.dxdotdp_explicit);
@@ -193,6 +189,16 @@ void Model_DAE::fdxdotdp(
             N_VGetArrayPointerConst(dx), derived_state_.w_.data()
         );
     }
+}
+
+void Model_DAE::fdxdotdp(
+    realtype const t, const_N_Vector const x, const_N_Vector const dx
+) {
+    auto const x_pos = compute_x_pos(x);
+    fdwdp(t, N_VGetArrayPointerConst(x_pos));
+
+    fdxdotdp_explicit(t, x_pos, dx);
+    derived_state_.dxdotdp_implicit.zero();
 
     fdxdotdw(t, x_pos, dx);
     /* Sparse matrix multiplication
@@ -704,9 +710,28 @@ void Model_DAE::fqBdot(
     realtype const t, const_N_Vector x, const_N_Vector dx, const_N_Vector xB,
     const_N_Vector /*dxB*/, N_Vector qBdot
 ) {
+    // qBdot = -xB^T * dxdotdp[:, plist] with
+    //  dxdotdp = dxdotdp_explicit + dxdotdw * dwdp.
+    // Evaluated as vector-matrix products, without forming dxdotdp or dwdp.
     N_VConst(0.0, qBdot);
-    fdxdotdp(t, x, dx);
-    derived_state_.dxdotdp_full.multiply(qBdot, xB, state_.plist, true);
+    auto const x_pos = compute_x_pos(x);
+    fdwdp_partial(t, N_VGetArrayPointerConst(x_pos), true);
+
+    fdxdotdp_explicit(t, x_pos, dx);
+    derived_state_.dxdotdp_explicit.multiply(qBdot, xB, state_.plist, true);
+
+    if (nw > 0 && ndwdp > 0) {
+        fdxdotdw(t, x_pos, dx);
+        auto& xB_dxdotdw = derived_state_.w_vector_;
+        std::ranges::fill(xB_dxdotdw, 0.0);
+        derived_state_.dxdotdw_.transpose_multiply(
+            xB_dxdotdw,
+            gsl::span<realtype const>(
+                N_VGetArrayPointerConst(xB), gsl::narrow<std::size_t>(nx_solver)
+            )
+        );
+        add_vector_dwdp_product(gsl::make_span(qBdot), xB_dxdotdw);
+    }
     N_VScale(-1.0, qBdot, qBdot);
 }
 
@@ -760,19 +785,18 @@ void Model_DAE::fsxdot(
     realtype const t, AmiVector const& x, AmiVector const& dx, int const ip,
     AmiVector const& sx, AmiVector const& sdx, AmiVector& sxdot
 ) {
+    // parameters are processed in ascending order
     fsxdot(
         t, x.get_nvector(), dx.get_nvector(), ip, sx.get_nvector(),
-        sdx.get_nvector(), sxdot.get_nvector()
+        sdx.get_nvector(), sxdot.get_nvector(), ip == 0
     );
 }
 
 void Model_DAE::fsxdot(
     realtype t, const_N_Vector x, const_N_Vector dx, int ip, const_N_Vector sx,
-    const_N_Vector sdx, N_Vector sxdot
+    const_N_Vector sdx, N_Vector sxdot, bool const update_derivatives
 ) {
-    if (ip == 0) {
-        // we only need to call this for the first parameter index will be
-        // the same for all remaining
+    if (update_derivatives) {
         fM(t, x);
         fdxdotdp(t, x, dx);
         fJSparse(t, 0.0, x, dx, derived_state_.J_);

@@ -176,6 +176,10 @@ class Model_Test : public Model {
         return getVariableNames("x", nx_rdata);
     }
 
+    std::span<std::string_view const> get_state_ids_solver() const override {
+        return getVariableNames("x", nx_solver);
+    }
+
     std::span<std::string_view const> get_fixed_parameter_ids() const override {
         return getVariableNames("k", nk());
     }

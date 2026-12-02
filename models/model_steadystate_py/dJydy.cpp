@@ -7,10 +7,10 @@
 namespace amici {
 namespace model_model_steadystate_py {
 
-static constexpr std::array<std::array<sunindextype, 4>, 3> dJydy_colptrs_model_steadystate_py_ = {{
-    {0, 1, 1, 1}, 
-    {0, 0, 1, 1}, 
-    {0, 0, 0, 1}, 
+static constexpr std::array<std::array<sunindextype, 2>, 3> dJydy_colptrs_model_steadystate_py_ = {{
+    {0, 1}, 
+    {0, 1}, 
+    {0, 1}, 
 }};
 
 void dJydy_colptrs_model_steadystate_py(SUNMatrixWrapper &dJydy, int index){
@@ -30,8 +30,8 @@ namespace model_model_steadystate_py {
 
 static constexpr std::array<std::array<sunindextype, 1>, 3> dJydy_rowvals_model_steadystate_py_ = {{
     {0}, 
-    {0}, 
-    {0}, 
+    {1}, 
+    {2}, 
 }};
 
 void dJydy_rowvals_model_steadystate_py(SUNMatrixWrapper &dJydy, int index){

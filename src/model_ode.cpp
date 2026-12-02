@@ -2,6 +2,8 @@
 #include "amici/solver_cvodes.h"
 #include <amici/sundials_matrix_wrapper.h>
 
+#include <algorithm>
+
 namespace amici {
 
 void Model_ODE::fJ(
@@ -140,13 +142,8 @@ void Model_ODE::fdxdotdw(realtype const t, const_N_Vector x) {
     }
 }
 
-void Model_ODE::fdxdotdp(realtype const t, const_N_Vector x) {
-    auto const x_pos = compute_x_pos(x);
-    fdwdp(t, N_VGetArrayPointerConst(x_pos), false);
-
-    // python generated
+void Model_ODE::fdxdotdp_explicit(realtype const t, const_N_Vector x_pos) {
     derived_state_.dxdotdp_explicit.zero();
-    derived_state_.dxdotdp_implicit.zero();
     if (derived_state_.dxdotdp_explicit.capacity()) {
         fdxdotdp_explicit_colptrs(derived_state_.dxdotdp_explicit);
         fdxdotdp_explicit_rowvals(derived_state_.dxdotdp_explicit);
@@ -157,6 +154,15 @@ void Model_ODE::fdxdotdp(realtype const t, const_N_Vector x) {
             derived_state_.w_.data()
         );
     }
+}
+
+void Model_ODE::fdxdotdp(realtype const t, const_N_Vector x) {
+    auto const x_pos = compute_x_pos(x);
+    fdwdp(t, N_VGetArrayPointerConst(x_pos), false);
+
+    // python generated
+    fdxdotdp_explicit(t, x_pos);
+    derived_state_.dxdotdp_implicit.zero();
 
     fdxdotdw(t, x_pos);
     /* Sparse matrix multiplication
@@ -366,12 +372,28 @@ void Model_ODE::fxBdot(realtype t, N_Vector x, N_Vector xB, N_Vector xBdot) {
 void Model_ODE::fqBdot(
     realtype t, const_N_Vector x, const_N_Vector xB, N_Vector qBdot
 ) {
-    /* initialize with zeros */
+    // qBdot = -xB^T * dxdotdp[:, plist] with
+    //  dxdotdp = dxdotdp_explicit + dxdotdw * dwdp.
+    // Evaluated as vector-matrix products, without forming dxdotdp or dwdp.
     N_VConst(0.0, qBdot);
-    fdxdotdp(t, x);
+    auto const x_pos = compute_x_pos(x);
+    fdwdp_partial(t, N_VGetArrayPointerConst(x_pos), false);
 
-    /* call multiplication */
-    derived_state_.dxdotdp_full.multiply(qBdot, xB, state_.plist, true);
+    fdxdotdp_explicit(t, x_pos);
+    derived_state_.dxdotdp_explicit.multiply(qBdot, xB, state_.plist, true);
+
+    if (nw > 0 && ndwdp > 0) {
+        fdxdotdw(t, x_pos);
+        auto& xB_dxdotdw = derived_state_.w_vector_;
+        std::ranges::fill(xB_dxdotdw, 0.0);
+        derived_state_.dxdotdw_.transpose_multiply(
+            xB_dxdotdw,
+            gsl::span<realtype const>(
+                N_VGetArrayPointerConst(xB), gsl::narrow<std::size_t>(nx_solver)
+            )
+        );
+        add_vector_dwdp_product(gsl::make_span(qBdot), xB_dxdotdw);
+    }
     N_VScale(-1.0, qBdot, qBdot);
 }
 
@@ -422,18 +444,20 @@ void Model_ODE::fsxdot(
     realtype const t, AmiVector const& x, AmiVector const& /*dx*/, int const ip,
     AmiVector const& sx, AmiVector const& /*sdx*/, AmiVector& sxdot
 ) {
-    fsxdot(t, x.get_nvector(), ip, sx.get_nvector(), sxdot.get_nvector());
+    // parameters are processed in ascending order
+    fsxdot(
+        t, x.get_nvector(), ip, sx.get_nvector(), sxdot.get_nvector(), ip == 0
+    );
 }
 
 void Model_ODE::fsxdot(
-    realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot
+    realtype t, const_N_Vector x, int ip, const_N_Vector sx, N_Vector sxdot,
+    bool const update_derivatives
 ) {
 
     /* sxdot is just the total derivative d(xdot)dp,
      so we just call dxdotdp and copy the stuff over */
-    if (ip == 0) {
-        // we only need to call this for the first parameter index will be
-        // the same for all remaining
+    if (update_derivatives) {
         fdxdotdp(t, x);
         fJSparse(t, x, derived_state_.J_);
         derived_state_.J_.refresh();

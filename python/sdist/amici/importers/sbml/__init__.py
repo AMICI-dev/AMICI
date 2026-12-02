@@ -44,7 +44,7 @@ from amici._symbolic.de_model_components import (
     DifferentialState,
     Event,
     Expression,
-    symbol_to_type,
+    components_from_symbols,
 )
 from amici._symbolic.sympy_utils import (
     _monkeypatch_sympy,
@@ -282,6 +282,8 @@ class SbmlImporter:
         # model; used to disambiguate further derived names against, see
         # `_make_derived_name_unique`
         self._claimed_derived_names: set[str] = set()
+        # all names taken while `_frozen_symbol_names` is active
+        self._taken_names_snapshot: set[str] | None = None
 
     def sbml2amici(
         self,
@@ -787,46 +789,8 @@ class SbmlImporter:
                 )
 
         # create all basic components of the DE model and add them.
-        for symbol_name in self._symbols:
-            # transform dict of lists into a list of dicts
-            args = ["name", "symbol"]
-
-            if symbol_name == SymbolId.SPECIES:
-                args += ["dt", "init"]
-            elif symbol_name == SymbolId.ALGEBRAIC_STATE:
-                args += ["init"]
-            else:
-                args += ["value"]
-
-            if symbol_name == SymbolId.EVENT:
-                args += [
-                    "assignments",
-                    "initial_value",
-                    "priority",
-                    "use_values_from_trigger_time",
-                ]
-            elif symbol_name == SymbolId.OBSERVABLE:
-                args += ["noise_distribution", "measurement_symbol"]
-            elif symbol_name == SymbolId.EVENT_OBSERVABLE:
-                args += [
-                    "event",
-                    "measurement_symbol",
-                    "regularization_symbol",
-                    "noise_distribution",
-                ]
-
-            comp_kwargs = [
-                {
-                    "symbol": var_id,
-                    **{k: v for k, v in var.items() if k in args},
-                }
-                for var_id, var in self._symbols[symbol_name].items()
-            ]
-
-            for comp_kwarg in comp_kwargs:
-                ode_model.add_component(
-                    symbol_to_type[symbol_name](**comp_kwarg)
-                )
+        for component in components_from_symbols(self._symbols):
+            ode_model.add_component(component)
 
         # add fluxes as expressions, this needs to happen after base
         # expressions from symbols have been parsed
@@ -2165,11 +2129,31 @@ class SbmlImporter:
             self._event_invariant_symbols() if events else set()
         )
 
+        # IDs that the generated ID of an event without ID must not clash with
+        taken_ids = set()
+        if any(not event.isSetId() for event in events):
+            taken_ids = (
+                {
+                    element.getId()
+                    for element in self.sbml_model.getListOfAllElements()
+                    if element.isSetId()
+                    and not isinstance(element, libsbml.UnitDefinition)
+                }
+                | {
+                    s.name
+                    for symbols in self._symbols.values()
+                    for s in symbols
+                }
+                | self._claimed_derived_names
+            )
+
         for ievent, event in enumerate(events):
             # get the event id (which is optional unfortunately)
-            event_id = event.getId()
-            if event_id is None or event_id == "":
-                event_id = f"event_{ievent}"
+            if event.isSetId():
+                event_id = event.getId()
+            else:
+                event_id = make_name_unique(f"event_{ievent}", taken_ids)
+                self._claimed_derived_names.add(event_id)
             event_sym = sp.Symbol(event_id)
 
             # get and parse the trigger function
@@ -2341,12 +2325,15 @@ class SbmlImporter:
         elif observation_model is None:
             self._generate_default_observables()
 
-        add_log_likelihoods(
-            self._symbols,
-            observation_model,
-            sympify=self._sympify,
-            make_derived_name_unique=self._make_derived_name_unique,
-        )
+        # the log-likelihood processing only adds symbols named by
+        #  `_make_derived_name_unique`, a few per observable
+        with self._frozen_symbol_names():
+            add_log_likelihoods(
+                self._symbols,
+                observation_model,
+                sympify=self._sympify,
+                make_derived_name_unique=self._make_derived_name_unique,
+            )
 
         if observation_model:
             self._check_undeclared_observation_model_symbols(observation_model)
@@ -3139,12 +3126,32 @@ class SbmlImporter:
 
         See :func:`amici.importers.utils.make_name_unique`.
         """
-        taken = {
-            s.name for symbols in self._symbols.values() for s in symbols
-        } | self._claimed_derived_names
+        if self._taken_names_snapshot is not None:
+            # `make_name_unique` adds the new name to the snapshot
+            taken = self._taken_names_snapshot
+        else:
+            taken = {
+                s.name for symbols in self._symbols.values() for s in symbols
+            } | self._claimed_derived_names
         unique_name = make_name_unique(name, taken)
         self._claimed_derived_names.add(unique_name)
         return unique_name
+
+    @contextlib.contextmanager
+    def _frozen_symbol_names(self):
+        """Collect the names taken in the model once for a block of
+        :meth:`_make_derived_name_unique` calls, instead of once per call.
+
+        Only valid if the block adds no symbols other than those named by
+        :meth:`_make_derived_name_unique`, and renames none.
+        """
+        self._taken_names_snapshot = {
+            s.name for symbols in self._symbols.values() for s in symbols
+        } | self._claimed_derived_names
+        try:
+            yield
+        finally:
+            self._taken_names_snapshot = None
 
     def _sympify(
         self,

@@ -57,6 +57,7 @@ from .de_model_components import (
 )
 from .sympy_utils import (
     _parallel_applyfunc,
+    free_symbols_recursive,
     smart_is_zero_matrix,
     smart_jacobian,
     smart_multiply,
@@ -244,8 +245,8 @@ class DEModel:
         self._splines: list[AbstractSpline] = []
         # internal symbol name -> original user-facing id, for symbols an
         # importer had to rename to avoid colliding with an amici-internal
-        # symbol; consulted wherever an id is reported outward so the
-        # rename stays invisible to users
+        # symbol or another model entity; consulted wherever an id is
+        # reported outward so the rename stays invisible to users
         self.reserved_symbol_original_ids: dict[str, str] = {}
         self._symboldim_funs: dict[str, Callable[[], int]] = {
             "sx": self.num_states_solver,
@@ -1149,6 +1150,112 @@ class DEModel:
         """
         return self.static_symbols | self.constant_state_symbols
 
+    #: Names of the equations that determine the model state.
+    _STATE_EQUATION_NAMES = (
+        "xdot",
+        "x0",
+        "root",
+        "deltax",
+        "total_cl",
+        "x_rdata",
+    )
+
+    def _free_symbols_via_expressions(
+        self, names: Sequence[str]
+    ) -> set[sp.Symbol]:
+        """
+        Return the symbols that the given model entities depend on, directly
+        or via expressions.
+
+        :param names:
+            Names of the model entities.
+        :return:
+            The free symbols of the equations of the given entities, and
+            those of all expressions they depend on.
+        """
+
+        def equations(name: str) -> list[sp.Matrix]:
+            # equations defined per event are lists of matrices
+            eqs = self._eq_raw(name)
+            return eqs if isinstance(eqs, list) else [eqs]
+
+        return free_symbols_recursive(
+            chain.from_iterable(map(equations, names)),
+            dict(zip(self.sym("w"), self._eq_raw("w"), strict=True)),
+        )
+
+    def output_parameter_indices(self) -> list[int]:
+        """
+        Return the indices of the free parameters that the model state does
+        not depend on.
+
+        These parameters occur neither in the differential or algebraic
+        equations, the initial conditions, the event triggers, the event
+        assignments, nor the conservation laws, be it directly or via
+        expressions. The state sensitivities with respect to these
+        parameters are zero, unless non-zero initial state sensitivities are
+        provided by the user.
+
+        :return:
+            Indices of the parameters in the list of free parameters.
+        """
+        state_dependencies = self._free_symbols_via_expressions(
+            self._STATE_EQUATION_NAMES
+        )
+        return [
+            ip
+            for ip, parameter in enumerate(self.sym("p"))
+            if parameter not in state_dependencies
+        ]
+
+    def output_parameter_observables(self) -> dict[int, tuple[int, ...]]:
+        """
+        Return the free parameters that the model state does not depend on,
+        with the observables that depend on them.
+
+        These *output parameters* only occur in the observation model, i.e.,
+        in the observables and their noise models. They occur neither in the
+        differential or algebraic equations, the initial conditions, the
+        event triggers, the event assignments, nor the conservation laws, be
+        it directly or via expressions. The simulation of an experiment only
+        depends on an output parameter if one of its observables is measured.
+
+        Parameters that event observables or their noise models depend on
+        are not included.
+
+        :return:
+            Indices of the output parameters, mapped to the indices of the
+            observables whose value or noise model depends on them.
+        """
+        # symbols the model state or the event observables depend on
+        excluded = self._free_symbols_via_expressions(
+            (*self._STATE_EQUATION_NAMES, "z", "rz", "sigmaz")
+        )
+        output_parameters = {
+            parameter: ip
+            for ip, parameter in enumerate(self.sym("p"))
+            if parameter not in excluded
+        }
+        # expressions and observables, which noise models may depend on
+        definitions = dict(
+            zip(
+                (*self.sym("w"), *self.sym("y")),
+                (*self._eq_raw("w"), *self._eq_raw("y")),
+                strict=True,
+            )
+        )
+        observables: dict[int, list[int]] = {
+            ip: [] for ip in output_parameters.values()
+        }
+        for iy, y_and_sigmay in enumerate(
+            zip(self._eq_raw("y"), self._eq_raw("sigmay"), strict=True)
+        ):
+            for symbol in free_symbols_recursive(y_and_sigmay, definitions):
+                if (ip := output_parameters.get(symbol)) is not None:
+                    observables[ip].append(iy)
+
+        return {ip: tuple(iys) for ip, iys in observables.items()}
+
     @property
     def w_recursion_depth_dynamic(self) -> int:
         """
@@ -1503,13 +1610,23 @@ class DEModel:
             for c in self._components
         }
 
-        if name == "dJydy":
-            # One entry per y-slice
+        if name in ("dJydy", "dJydsigmay"):
+            # One sparse matrix per observable: its row of dJydy (dJydsigmay),
+            #  i.e., the derivative of its objective function w.r.t. all
+            #  observables (sigmas).
+            #  It is stored with compressed rows, i.e., as the transposed
+            #  row in compressed sparse column format, so that its index
+            #  arrays are proportional to its number of nonzeros rather than
+            #  to the number of observables.
             self._colptrs[name] = []
             self._rowvals[name] = []
             self._sparseeqs[name] = []
             self._sparsesyms[name] = []
             self._syms[name] = []
+
+            rows: dict[int, dict[tuple[int, int], sp.Expr]] = {}
+            for (iy, iy_dy), value in matrix.todok().items():
+                rows.setdefault(iy, {})[(iy_dy, 0)] = value
 
             for iy in range(self.num_obs()):
                 (
@@ -1519,17 +1636,43 @@ class DEModel:
                     symbol_list,
                     sparse_matrix,
                 ) = csc_matrix(
-                    matrix[iy, :],
-                    rownames=rownames,
-                    colnames=colnames,
+                    sp.MutableSparseMatrix(
+                        matrix.shape[1], 1, rows.get(iy, {})
+                    ),
+                    rownames=colnames,
+                    colnames=[rownames[iy]],
                     identifier=iy,
                     taken_names=taken_names,
+                    sparse_output=True,
                 )
                 self._colptrs[name].append(symbol_col_ptrs)
                 self._rowvals[name].append(symbol_row_vals)
                 self._sparseeqs[name].append(sparse_list)
                 self._sparsesyms[name].append(symbol_list)
                 self._syms[name].append(sparse_matrix)
+        elif name == "dsigmaydy":
+            # Stored with compressed rows, i.e., as the transposed matrix in
+            #  compressed sparse column format, for direct access to the
+            #  derivatives of each sigma. The matrix is (`ny` x `ny`), so it
+            #  is never represented densely.
+            (
+                symbol_col_ptrs,
+                symbol_row_vals,
+                sparse_list,
+                symbol_list,
+                sparse_matrix,
+            ) = csc_matrix(
+                matrix.T,
+                rownames=colnames,
+                colnames=rownames,
+                taken_names=taken_names,
+                sparse_output=True,
+            )
+            self._colptrs[name] = symbol_col_ptrs
+            self._rowvals[name] = symbol_row_vals
+            self._sparseeqs[name] = sparse_list
+            self._sparsesyms[name] = symbol_list
+            self._syms[name] = sparse_matrix
         else:
             (
                 symbol_col_ptrs,
@@ -1582,9 +1725,11 @@ class DEModel:
         w_to_expr = dict(zip(self.sym("w"), self.eq("w"), strict=True))
 
         def substitute_w(expr: sp.Expr) -> sp.Expr:
-            # expressions are acyclic, so this terminates
+            # expressions are acyclic, so this terminates.
+            # `xreplace` replaces symbols in a single traversal of the
+            #  expression; `subs` traverses it once per replacement.
             while syms_w := expr.free_symbols & w_to_expr.keys():
-                expr = expr.subs({w: w_to_expr[w] for w in syms_w})
+                expr = expr.xreplace({w: w_to_expr[w] for w in syms_w})
             return expr
 
         return substitute_w
@@ -2233,9 +2378,12 @@ class DEModel:
                 if (syms := eq_sigma_yz.free_symbols & syms_unavailable)
             }
             if unavailable_in_sigma:
+                original_ids = self.reserved_symbol_original_ids
                 msg = "; ".join(
-                    f"the sigma of {yz} depends on "
-                    f"{', '.join(sorted(map(str, syms)))}"
+                    f"the sigma of {original_ids.get(str(yz), yz)} depends on "
+                    + ", ".join(
+                        sorted(original_ids.get(str(s), str(s)) for s in syms)
+                    )
                     for yz, syms in unavailable_in_sigma.items()
                 )
                 if name == "sigmay":
@@ -3298,7 +3446,8 @@ class DEModel:
         topo_expr_syms = tuple(w_toposorted)
         new_order = [old_syms.index(s) for s in topo_expr_syms]
         self._expressions = [self._expressions[i] for i in new_order]
-        self._syms["w"] = sp.Matrix(topo_expr_syms)
-        self._eqs["w"] = sp.Matrix(list(w_toposorted.values()))
+        # regenerated on demand, from the expressions' values at that time
+        self._syms.pop("w", None)
+        self._eqs.pop("w", None)
 
         return w_toposorted

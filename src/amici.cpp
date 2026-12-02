@@ -92,7 +92,7 @@ std::unique_ptr<ReturnData> run_simulation(
     // ReturnData below.)
     ConditionContext cc1(&model, edata, FixedParameterContext::simulation);
 
-    auto rdata = std::make_unique<ReturnData>(solver, model);
+    auto rdata = std::make_unique<ReturnData>(solver, model, edata);
     if (edata) {
         rdata->id = edata->id;
     }
@@ -236,17 +236,26 @@ std::vector<std::unique_ptr<ReturnData>> run_simulations(
     // Index of the next condition to simulate. Shared across threads.
     std::atomic<std::size_t> next_index = 0;
 
-    auto simulate_condition = [&](std::size_t const i) {
+    // `my_model` is the calling worker's model copy. Cloning a large model is
+    // expensive (it allocates the derived workspace), so each worker reuses
+    // its copy for all its conditions; `run_simulation` restores the
+    // condition-specific settings it applies. After an exception the copy is
+    // discarded, as it may have been left in an inconsistent state.
+    auto simulate_condition = [&](std::size_t const i,
+                                  std::unique_ptr<Model>& my_model) {
         // must catch exceptions here, as they must not escape a thread
         try {
             auto my_solver = std::unique_ptr<Solver>(solver.clone());
-            auto my_model = std::unique_ptr<Model>(model.clone());
+            if (!my_model)
+                my_model = std::unique_ptr<Model>(model.clone());
 
             // If we fail, we need to write invalid (NaN-filled) ReturnDatas
             // for the Python interface
             if (skip_through) {
                 ConditionContext condition_context(my_model.get(), edatas[i]);
-                results[i] = std::make_unique<ReturnData>(solver, *my_model);
+                results[i] = std::make_unique<ReturnData>(
+                    solver, *my_model, edatas[i]
+                );
                 results[i]->invalidate(0);
                 if (edatas[i])
                     results[i]->id = edatas[i]->id;
@@ -254,8 +263,9 @@ std::vector<std::unique_ptr<ReturnData>> run_simulations(
                 results[i] = run_simulation(*my_solver, edatas[i], *my_model);
             }
         } catch (std::exception const& ex) {
+            my_model.reset();
             // the condition may be invalid, so we don't apply it here
-            results[i] = std::make_unique<ReturnData>(solver, model);
+            results[i] = std::make_unique<ReturnData>(solver, model, edatas[i]);
             results[i]->invalidate(0);
             if (edatas[i])
                 results[i]->id = edatas[i]->id;
@@ -271,8 +281,9 @@ std::vector<std::unique_ptr<ReturnData>> run_simulations(
 
     // Each worker picks the next unprocessed condition until none is left.
     auto worker = [&]() {
+        std::unique_ptr<Model> my_model;
         for (auto i = next_index++; i < edatas.size(); i = next_index++)
-            simulate_condition(i);
+            simulate_condition(i, my_model);
     };
 
     auto const num_workers = std::min(

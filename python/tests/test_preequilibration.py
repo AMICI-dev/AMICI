@@ -366,7 +366,7 @@ def test_equilibration_methods_with_adjoints(preeq_fixture):
         SensitivityMethod.forward,
         SensitivityMethod.adjoint,
     ]
-    settings = itertools.product(equil_meths, sensi_meths)
+    settings = list(itertools.product(equil_meths, sensi_meths))
 
     for setting in settings:
         # unpack, solver settings
@@ -374,6 +374,8 @@ def test_equilibration_methods_with_adjoints(preeq_fixture):
         model.set_steady_state_sensitivity_mode(equil_meth)
         solver.set_sensitivity_method(sensi_meth)
         solver.set_newton_max_steps(0)
+        solver.set_relative_tolerance(1e-12)
+        solver.set_absolute_tolerance(1e-14)
 
         # add rdatas
         rdatas[setting] = run_simulation(model, solver, edata)
@@ -395,6 +397,37 @@ def test_equilibration_methods_with_adjoints(preeq_fixture):
                     )
                 ),
             )
+
+
+def test_adjoint_posteq_solver_reuse(preeq_fixture):
+    """Repeated adjoint simulations with post-equilibration on the same
+    solver give the same results, including diagnostics."""
+    model, solver, edata, *_ = preeq_fixture
+
+    edata.t_presim = 0.0
+    edata.fixed_parameters_presimulation = ()
+    edata.fixed_parameters_pre_equilibration = ()
+    y = edata.get_measurements()
+    stdy = edata.get_noise_scales()
+    edata.set_timepoints([*edata.get_timepoints(), np.inf])
+    edata.set_measurements(np.hstack([y, y[0]]))
+    edata.set_noise_scales(np.hstack([stdy, stdy[0]]))
+
+    solver.set_sensitivity_method(SensitivityMethod.adjoint)
+    rdata1 = run_simulation(model, solver, edata)
+    rdata2 = run_simulation(model, solver, edata)
+    assert rdata1.status == AMICI_SUCCESS
+    assert rdata2.status == AMICI_SUCCESS
+    assert np.any(np.asarray(rdata1.numsteps_b) > 0)
+    for field in (
+        "sllh",
+        "numsteps_b",
+        "num_rhs_evals_b",
+        "num_err_test_fails_b",
+        "num_non_lin_solv_conv_fails_b",
+        "posteq_numsteps_b",
+    ):
+        assert_equal(rdata1[field], rdata2[field], err_msg=field)
 
 
 def test_newton_solver_equilibration(preeq_fixture):

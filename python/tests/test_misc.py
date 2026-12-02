@@ -486,8 +486,16 @@ def test_sympify_str():
     assert sympify_str("y + pi", {"y": y, "pi": sp.pi}) == y + sp.pi
     assert sympify_str("Symbol + x", {"Symbol": y}) == y + x
 
-    for invalid in ("x &&& y", "x.y"):
+    # other callables are not evaluated
+    for name in ("rem", "gcd", "diff", "simplify", "solve", "hash", "eval"):
+        assert sympify_str(f"{name}(x, 2)") == sp.Function(name)(x, 2)
+    assert sympify_str("abs(x) + pow(x, 2)") == sp.Abs(x) + x**2
+
+    for invalid in ("x &&& y", "x.y", "x.diff(x)", "exp('pi')", "None"):
         with pytest.raises(ValueError, match="Could not parse"):
+            sympify_str(invalid)
+    for invalid in ("(x, 1)", "Poly(x)"):
+        with pytest.raises(ValueError, match="not a mathematical expression"):
             sympify_str(invalid)
 
 
