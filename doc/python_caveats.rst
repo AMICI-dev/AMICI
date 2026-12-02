@@ -22,8 +22,13 @@ models. However, there are some limitations to be aware of:
 * Sensitivities may be incorrect for models with cascading events, where
   secondary events have a bolus.
 
-* Sensitivities w.r.t. event trigger parameters may be incorrect for models
-  with simultaneous events.
+* If events or ``piecewise`` switches with different triggers trigger at the
+  same time, the model outputs are, in general, not differentiable w.r.t. the
+  parameters that determine their trigger times, unless the events are
+  independent of each other. If they are not independent, the computed
+  sensitivities are not meaningful.
+  For :term:`DAE` models, they may be inaccurate also for independent events
+  if ``piecewise`` switches are involved (a warning is issued).
 
 * For :term:`DAE` models, the default simultaneous corrector doesn't include
   forward sensitivities in the local error test

@@ -197,28 +197,27 @@ void EventHandlingBwdSimulator::handle_event_b(
 ) {
     // Undo events in the reverse of the order they were applied going
     // forward (which is not necessarily their index order).
-    // All events of this discontinuity share the event time, so the terms
-    // depending on the event-time sensitivity are accumulated and applied
-    // at the trigger state below. The same holds for the dependence on the
-    // state at the trigger time for events using values from the trigger
-    // time.
-    std::vector<realtype> stauB(model_->nJ, 0.0);
+    // The terms depending on the event-time sensitivity are accumulated for
+    // each event time, i.e., for each root function that defines one (see
+    // `Discontinuity::tau_root_of`), and applied at the trigger state below.
+    // The same holds for the dependence on the state at the trigger time for
+    // events using values from the trigger time.
     // This also applies to the secondary discontinuities triggered by this
     // one, which were handled right before.
-    bool const has_secondary_events = !stauB_secondary_.empty();
-    if (has_secondary_events) {
-        stauB = std::move(stauB_secondary_);
-        stauB_secondary_.clear();
-    }
-    // Jump in the right-hand side due to a Heaviside update not followed by
-    // any event application (adjoint of the corresponding `sx` update).
-    if (disc.xdot_jump.size() > 0) {
-        Expects(disc.event_applications.empty());
-        for (int iJ = 0; iJ < model_->nJ; ++iJ)
-            for (int ix = 0; ix < model_->nxtrue_solver; ++ix)
-                stauB.at(iJ) += ws_->xB_[ix + iJ * model_->nxtrue_solver]
-                                * disc.xdot_jump[ix];
-    }
+    RootVectors stauB = std::move(stauB_secondary_);
+    stauB_secondary_.clear();
+    // The time of events at the initial time does not depend on the
+    // parameters, the corresponding terms are discarded.
+    std::vector<realtype> stauB_discarded;
+    auto const stauB_of
+        = [this, &stauB,
+           &stauB_discarded](int const tau_root) -> std::vector<realtype>& {
+        if (tau_root < 0) {
+            stauB_discarded.assign(model_->nJ, 0.0);
+            return stauB_discarded;
+        }
+        return stauB.get_or_add(tau_root, model_->nJ);
+    };
     AmiVector xB_at_trigger(ws_->xB_.size(), solver_->get_sun_context());
     xB_at_trigger.zero();
     // Events of later discontinuities may use the state at which this one
@@ -240,14 +239,26 @@ void EventHandlingBwdSimulator::handle_event_b(
         model_->add_adjoint_event_update(
             ws_->xB_, ws_->xQB_,
             offset == 0 ? xB_at_trigger : xB_at_trigger_earlier_.at(offset - 1),
-            stauB, application.ie, t_, application.x_post,
-            application.xdot_post, application.xdot_eval, application.xdot_pre,
-            application.x_eval, application.h_assign, application.dx_post,
-            application.h_eval
+            stauB_of(application.tau_root), application.ie, t_,
+            application.x_post, application.xdot_post, application.xdot_eval,
+            application.xdot_pre, application.x_eval, application.h_assign,
+            application.dx_post, application.h_eval
         );
     }
     for (int i = 0; i < ws_->xB_.size(); ++i)
         ws_->xB_[i] += xB_at_trigger[i];
+    // Jumps in the right-hand side due to Heaviside updates that were
+    // applied before the events of this discontinuity, and before the state
+    // at which events using values from the trigger time are evaluated was
+    // stored (adjoint of the corresponding `sx` updates), but after the event
+    // outputs were evaluated.
+    for (auto const& [tau_root, xdot_jump] : disc.xdot_jumps) {
+        auto& stauB_root = stauB_of(tau_root);
+        for (int iJ = 0; iJ < model_->nJ; ++iJ)
+            for (int ix = 0; ix < model_->nxtrue_solver; ++ix)
+                stauB_root.at(iJ) += ws_->xB_[ix + iJ * model_->nxtrue_solver]
+                                     * xdot_jump[ix];
+    }
     // There is no earlier discontinuity at this time
     Expects(disc.secondary_event || xB_at_trigger_earlier_.empty());
 
@@ -255,8 +266,11 @@ void EventHandlingBwdSimulator::handle_event_b(
     // was reached, also for events without state updates.
     // Their dependence on the event time (`-dJzdt * stau`, see
     // `Model::add_event_objective_sensitivity`):
-    for (int iJ = 0; iJ < gsl::narrow<int>(disc.dJzdt.size()); ++iJ)
-        stauB.at(iJ) -= disc.dJzdt[iJ];
+    for (auto const& [tau_root, dJzdt] : disc.dJzdt) {
+        auto& stauB_root = stauB_of(tau_root);
+        for (int iJ = 0; iJ < model_->nJ; ++iJ)
+            stauB_root.at(iJ) -= dJzdt[iJ];
+    }
     for (int ie = 0; ie < model_->ne; ie++) {
         if (disc.root_info[ie] != 1)
             continue;
@@ -282,20 +296,16 @@ void EventHandlingBwdSimulator::handle_event_b(
     state.total_cl = disc.total_cl_at_trigger;
     model_->set_model_state(state);
 
-    // The event time doesn't depend on the parameters for events at the
-    // initial time. Otherwise, it's defined by the triggering root function
-    // (if several were triggered simultaneously, the last one, as for
-    // forward sensitivities). Secondary discontinuities share the event time
-    // of the discontinuity that triggered them.
+    // Secondary discontinuities share the event times of the primary
+    // discontinuity that triggered them, where the adjoint event-time
+    // updates are applied for each root function that defines one.
     if (disc.secondary_event) {
         stauB_secondary_ = std::move(stauB);
-    } else if (!disc.initial_event
-               && (!disc.event_applications.empty() || has_secondary_events)) {
-        int const ie_tau = event_time_root(disc.root_info);
-        if (ie_tau >= 0) {
+    } else {
+        for (auto const& [tau_root, stauB_root] : stauB) {
             model_->add_adjoint_event_time_update(
-                ws_->xB_, ws_->xQB_, stauB, ie_tau, t_, disc.x_at_trigger,
-                disc.dx_at_trigger
+                ws_->xB_, ws_->xQB_, stauB_root, tau_root, t_,
+                disc.x_at_trigger, disc.dx_at_trigger
             );
         }
     }
