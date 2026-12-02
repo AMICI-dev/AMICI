@@ -551,10 +551,10 @@ class DEExporter:
         if len(values):
             static_array_name = f"{function}_{indextype}_{self.model_name}_"
             if function in multiobs_functions:
-                # list of index vectors
+                # list of index vectors, zero-padded to the same length
                 lines.append(
                     "static constexpr std::array<std::array<sunindextype, "
-                    f"{len(values[0])}>, {len(values)}> "
+                    f"{max(map(len, values))}>, {len(values)}> "
                     f"{static_array_name} = {{{{"
                 )
                 lines.extend(

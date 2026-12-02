@@ -2763,7 +2763,7 @@ void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
         );
 
         auto tmp_sparse
-            = SUNMatrixWrapper(derived_state_.dJydy_dense_, 0.0, CSC_MAT);
+            = SUNMatrixWrapper(derived_state_.dJydy_dense_, 0.0, CSR_MAT);
         auto ret
             = SUNMatScaleAdd(1.0, derived_state_.dJydy_.at(iyt), tmp_sparse);
         if (ret != SUN_SUCCESS) {
