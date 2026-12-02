@@ -221,6 +221,8 @@ void Solver::setup(
 
     /* Clear diagnosis storage */
     reset_diagnosis();
+    // any previous backward run is invalid after a new forward setup
+    solver_was_called_B_ = false;
 
     /* Initialize CVodes/IDAs solver*/
     init(t0, x0, dx0);
