@@ -86,9 +86,4 @@ jobs:
           --durations=20 \
           --ignore-glob=*petab* \
           --ignore-glob=*special* \
-          --ignore-glob=*test_splines.py \
           python/tests
-
-    - name: Python tests splines
-      if: ${{ github.base_ref == 'master' || github.event.merge_group.base_ref == 'master'}}
-      run: python -m pytest python/tests/test_splines.py

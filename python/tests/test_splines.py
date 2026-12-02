@@ -2,8 +2,7 @@
 Test AMICI's C++ spline implementation by comparing
 the results of simulations of simple SBML models
 containing simple splines with a symbolically-computed
-ground truth. NB: The test in this file takes a long
-time to complete.
+ground truth.
 """
 
 import os
