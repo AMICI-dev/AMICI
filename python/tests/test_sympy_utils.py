@@ -116,6 +116,20 @@ def test_smart_jacobian(nprocs):
     assert empty.shape == (0, len(x))
 
 
+def test_smart_jacobian_sparse_rows():
+    """Rows only get entries for the variables they contain, also for
+    repeated variables and for symbols that are not variables."""
+    x = sp.symbols("x0:4")
+    p = sp.Symbol("p")
+    eq = sp.Matrix([p * x[2], x[0] + x[3] ** 2, p, 0])
+    sym_var = sp.Matrix([x[0], x[1], x[2], x[3], x[0]])
+
+    actual = smart_jacobian(eq, sym_var)
+
+    assert actual.shape == (4, 5)
+    assert sp.Matrix(actual) == eq.jacobian(sym_var)
+
+
 @skip_on_valgrind
 @pytest.mark.parametrize("nprocs", [1, 2], indirect=True)
 def test_smart_jacobian_non_symbol_vars(nprocs):
