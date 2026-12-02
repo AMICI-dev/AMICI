@@ -15,5 +15,12 @@ PySB import:
   being silently overridden or treated as time-resolved, respectively.
 * `pysb_model_has_obs_and_noise` is now ignored. PySB expressions used as
   observable or sigma always remain model expressions, i.e., they are
-  included in the model's expression IDs. This also applies to PEtab
-  problems with PySB models.
+  included in the model's expression IDs.
+* PEtab v2 problems with PySB models: observable and noise formulas are no
+  longer added to the PySB model as expressions (`{observableId}` and
+  `{observableId}_sigma`), and the observables of the PEtab problem are no
+  longer modified during import. Observable IDs that are names of PySB
+  parameters, expressions, or observables, which PEtab doesn't allow, now
+  raise a `NotImplementedError`; previously, the formula was ignored if the
+  ID was the name of a PySB expression. Output parameters are added to the
+  model sorted by name.

@@ -103,28 +103,16 @@ def _all_placeholder_parameters(observables: list[v2.Observable]) -> set[str]:
     }
 
 
-def _has_bare_noise_placeholder(
-    petab_problem: v2.Problem, observable: v2.Observable
-) -> bool:
+def _has_bare_noise_placeholder(observable: v2.Observable) -> bool:
     """Check whether the noise formula is just the single noise placeholder.
 
     Only then can numeric noise parameter overrides be used as sigmas
-    directly. For PySB models, this resolves the ``{observable_id}_sigma``
-    expression introduced by :func:`_add_observation_model_pysb`.
+    directly.
     """
     if len(observable.noise_placeholders) != 1:
         return False
 
     formula = observable.noise_formula
-    if petab_problem.model.type_id == MODEL_TYPE_PYSB and isinstance(
-        formula, sp.Symbol
-    ):
-        expressions = petab_problem.model.model.expressions
-        if formula.name == f"{observable.id}_sigma" and (
-            sigma_expr := expressions.get(formula.name)
-        ):
-            formula = sigma_expr.expr
-
     return isinstance(formula, sp.Symbol) and formula.name == str(
         observable.noise_placeholders[0]
     )
@@ -428,7 +416,7 @@ class PetabImporter:
         if not isinstance(self.petab_problem.model, PySBModel):
             raise ValueError("The PEtab problem must contain a PySB model.")
 
-        _add_observation_model_pysb(self.petab_problem, self._jax)
+        _add_output_parameters_pysb(self.petab_problem)
 
         # Species targets are resolved against the reaction network
         pysb.bng.generate_equations(self.petab_problem.model.model)
@@ -640,22 +628,7 @@ class PetabImporter:
             f"Writing model code to '{self.output_dir}'."
         )
 
-        # `_add_observation_model_pysb` added the observable formulas to the
-        #  PySB model as expressions named by the observable IDs. Drop the
-        #  formulas, so that the measurement channels reference these
-        #  expressions by ID.
-        # TODO(#3294): Pass the formulas directly instead, without adding
-        #  them to the PySB model. This avoids the additional model
-        #  expressions.
-        observation_model = [
-            MeasurementChannel(
-                channel.id,
-                name=channel.name,
-                noise_distribution=channel.noise_distribution,
-                sigma=channel.sigma,
-            )
-            for channel in self._get_observation_model()
-        ]
+        observation_model = self._get_observation_model()
 
         logger.info(f"#Observables: {len(observation_model)}")
         logger.debug(f"Observables: {observation_model}")
@@ -776,7 +749,7 @@ class PetabImporter:
                         len(p) == 1 and isinstance(p[0], numbers.Number)
                         for p in overrides
                     ) and _has_bare_noise_placeholder(
-                        self.petab_problem, id_to_observable[observable_id]
+                        id_to_observable[observable_id]
                     ):
                         continue
 
@@ -1529,72 +1502,33 @@ def _get_fixed_parameters_sbml(
     return amici_parameters - estimated_parameters
 
 
-def _add_observation_model_pysb(petab_problem: v2.Problem, jax: bool = False):
-    """Extend PySB model by observation model as defined in the PEtab
-    observables table"""
+def _add_output_parameters_pysb(petab_problem: v2.Problem) -> None:
+    """Add the output parameters to the PySB model.
+
+    Adds a :class:`pysb.Parameter` for each name in the observable and noise
+    formulas of the PEtab problem that is not a PySB model component, an
+    observable ID, or ``time``. Their values are set by the parameter
+    mapping.
+    """
     import pysb
 
     pysb_model: pysb.Model = petab_problem.model.model
-
-    # add any required output parameters
-    local_syms = {
-        sp.Symbol(sp.Symbol.__str__(comp), real=True): comp
-        for comp in pysb_model.components
-        if isinstance(comp, sp.Symbol)
+    observables = petab_problem.observables
+    taken = (
+        {comp.name for comp in pysb_model.components}
+        | {observable.id for observable in observables}
+        | {"time"}
+    )
+    names = {
+        symbol.name
+        for observable in observables
+        for formula in (observable.formula, observable.noise_formula)
+        if formula is not None
+        for symbol in formula.free_symbols
     }
-    # PEtab's `time` is the simulation time
-    local_syms[sp.Symbol("time", real=True)] = pysb.core.time
-
-    def process_formula(sym: sp.Basic):
-        changed_formula = False
-        sym = sym.subs(local_syms)
-        for s in sym.free_symbols:
-            if not isinstance(s, pysb.Component | pysb.core.SpecialSymbol):
-                if not isinstance(s, sp.Symbol):
-                    raise AssertionError(
-                        f"Unexpected symbol type in observable formula: {s}, "
-                        f"{type(s)}"
-                    )
-                name = str(s)
-                p = pysb.Parameter(name, 1.0, _export=False)
-                pysb_model.add_component(p)
-
-                # placeholders for multiple observables are mapped to the
-                # same symbol, so only add to local_syms when necessary
-                if name not in local_syms:
-                    local_syms[sp.Symbol(name, real=True)] = p
-
-                # replace placeholder with parameter
-                if jax and name != str(s):
-                    changed_formula = True
-                    sym = sym.subs(s, local_syms[name])
-        return sym, changed_formula
-
-    for observable in petab_problem.observables:
-        sym, changed_formula = process_formula(observable.formula)
-        observable.formula = sym
-        sym, changed_formula = process_formula(observable.noise_formula)
-        observable.noise_formula = sym
-
-    # add observables and sigmas to pysb model
-    for observable in petab_problem.observables:
-        # obs_symbol = sp.sympify(observable_formula, locals=local_syms)
-        if observable.id in pysb_model.expressions.keys():
-            obs_expr = pysb_model.expressions[observable.id]
-        else:
-            obs_expr = pysb.Expression(
-                observable.id, observable.formula, _export=False
-            )
-            pysb_model.add_component(obs_expr)
-        local_syms[sp.Symbol(observable.id, real=True)] = obs_expr
-
-        sigma_id = f"{observable.id}_sigma"
-        sigma_expr = pysb.Expression(
-            sigma_id, observable.noise_formula.subs(local_syms), _export=False
-        )
-        observable.noise_formula = sp.Symbol(sigma_id, real=True)
-        pysb_model.add_component(sigma_expr)
-        local_syms[sp.Symbol(sigma_id, real=True)] = sigma_expr
+    # sorted, for a deterministic parameter order
+    for name in sorted(names - taken):
+        pysb_model.add_component(pysb.Parameter(name, 1.0, _export=False))
 
 
 class ExperimentsToPySBConverter:

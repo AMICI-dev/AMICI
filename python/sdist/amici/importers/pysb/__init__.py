@@ -1124,29 +1124,38 @@ def _process_observation_model(
         if channel.formula is not None:
             local_syms[channel.id] = y_syms[channel.id]
 
-    resolved = set(local_syms.values()) | set(y_syms.values())
-    # Placeholders for parsing strings, so that names equal to the (renamed)
-    #  model symbols, but not in `local_syms`, are not resolved.
+    # Placeholders, so that names equal to the (renamed) model symbols, but
+    #  not in `local_syms`, are not resolved.
     placeholders = {name: sp.Dummy(name) for name in local_syms}
     from_placeholders = {
         placeholders[name]: s for name, s in local_syms.items()
     }
 
     def sympify(expr: sp.Basic | str | float) -> sp.Expr:
+        # Symbols are resolved by name, also in sympy expressions. E.g., a
+        #  symbol `t` is not the model time, even if it equals
+        #  `amici_time_symbol`.
         if isinstance(expr, str):
             # `t` would otherwise be the model time symbol
             expr = sympify_str(expr, {"t": sp.Symbol("t"), **placeholders})
-            unresolved = expr.free_symbols - from_placeholders.keys()
-            expr = expr.xreplace(from_placeholders)
         else:
             expr = sp.sympify(expr)
-            unresolved = expr.free_symbols - resolved
-        if unknown := {s.name for s in unresolved} - local_syms.keys():
+            expr = expr.xreplace(
+                {
+                    s: placeholders[s.name]
+                    for s in expr.free_symbols
+                    if s.name in placeholders
+                }
+            )
+        unknown = {
+            s.name for s in expr.free_symbols - from_placeholders.keys()
+        }
+        expr = expr.xreplace(from_placeholders)
+        if unknown:
             raise ValueError(
                 f"Unknown symbols in observation model formula {expr}: "
                 f"{', '.join(sorted(unknown))}."
             )
-        expr = expr.xreplace({s: local_syms[s.name] for s in unresolved})
         return _parse_special_functions(expr)
 
     w_defs = {w.get_sym(): w.get_val() for w in ode_model.expressions()}
@@ -1177,36 +1186,38 @@ def _process_observation_model(
             sigma = sigma.xreplace(subs)
         return sigma.xreplace({ref: y})
 
+    # The channels for the shared observation model processing, with
+    #  formulas and sigmas already in terms of the model symbols. Converting
+    #  them twice would resolve the model symbols by name again, so the
+    #  shared code gets `sp.sympify`, which leaves them unchanged.
     channels = []
     for channel in observation_model:
+        formula = (
+            local_syms[channel.id]
+            if channel.formula is None
+            else sympify(channel.formula)
+        )
         sigma = channel.sigma
         if sigma is not None:
             sigma = sympify(sigma)
-            ref = (
-                local_syms[channel.id]
-                if channel.formula is None
-                else sympify(channel.formula)
-            )
-            if ref in w_defs:
-                sigma = to_observable(sigma, ref, y_syms[channel.id])
+            if formula in w_defs:
+                sigma = to_observable(sigma, formula, y_syms[channel.id])
         channels.append(
             MeasurementChannel(
                 str(y_syms[channel.id]),
                 name=channel.name or channel.id,
-                formula=local_syms[channel.id]
-                if channel.formula is None
-                else channel.formula,
+                formula=formula,
                 noise_distribution=channel.noise_distribution,
                 sigma=sigma,
             )
         )
 
     symbols = {SymbolId.EVENT: {}}
-    add_observables(symbols, channels, sympify)
+    add_observables(symbols, channels, sp.sympify)
     add_log_likelihoods(
         symbols,
         channels,
-        sympify,
+        sp.sympify,
         lambda name: make_name_unique(name, all_names),
         str_symbols={str(y_syms[c.id]): c.id for c in observation_model},
     )
