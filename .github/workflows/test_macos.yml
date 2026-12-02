@@ -11,7 +11,9 @@ on:
   pull_request:
     branches:
       - main
-    types: [opened, synchronize, reopened, labeled]
+    # No `opened`: labels set when opening a pull request also trigger
+    #  `labeled`, which would duplicate the run
+    types: [synchronize, reopened, labeled]
 
 jobs:
   macos_cpp_py:
