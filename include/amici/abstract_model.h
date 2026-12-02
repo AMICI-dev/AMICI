@@ -843,6 +843,26 @@ class AbstractModel {
     );
 
     /**
+     * @brief Model-specific implementation of fdsigmaydy, colptrs part
+     *
+     * `dsigmaydy` is stored with compressed rows, so these are the row
+     * pointers.
+     *
+     * @param dsigmaydy sparse matrix to which colptrs will be written
+     */
+    virtual void fdsigmaydy_colptrs(SUNMatrixWrapper& dsigmaydy);
+
+    /**
+     * @brief Model-specific implementation of fdsigmaydy, rowvals part
+     *
+     * `dsigmaydy` is stored with compressed rows, so these are the column
+     * indices.
+     *
+     * @param dsigmaydy sparse matrix to which rowvals will be written
+     */
+    virtual void fdsigmaydy_rowvals(SUNMatrixWrapper& dsigmaydy);
+
+    /**
      * @brief Model-specific implementation of fsigmaz
      *
      * @param sigmaz standard deviation of event measurements
@@ -962,6 +982,28 @@ class AbstractModel {
         realtype* dJydsigmay, int iy, realtype const* p, realtype const* k,
         realtype const* y, realtype const* sigmay, realtype const* my
     );
+
+    /**
+     * @brief Model-specific implementation of fdJydsigmay colptrs
+     *
+     * `dJydsigmay` is stored with compressed rows, so these are the row
+     * pointers.
+     *
+     * @param dJydsigmay sparse matrix to which colptrs will be written
+     * @param index `ytrue` index
+     */
+    virtual void fdJydsigmay_colptrs(SUNMatrixWrapper& dJydsigmay, int index);
+
+    /**
+     * @brief Model-specific implementation of fdJydsigmay rowvals
+     *
+     * `dJydsigmay` is stored with compressed rows, so these are the column
+     * indices.
+     *
+     * @param dJydsigmay sparse matrix to which rowvals will be written
+     * @param index `ytrue` index
+     */
+    virtual void fdJydsigmay_rowvals(SUNMatrixWrapper& dJydsigmay, int index);
 
     /**
      * @brief Model-specific implementation of fdJzdz

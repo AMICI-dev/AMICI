@@ -1610,9 +1610,10 @@ class DEModel:
             for c in self._components
         }
 
-        if name == "dJydy":
-            # One sparse matrix per observable: its row of dJydy, i.e., the
-            #  derivative of its objective function w.r.t. all observables.
+        if name in ("dJydy", "dJydsigmay"):
+            # One sparse matrix per observable: its row of dJydy (dJydsigmay),
+            #  i.e., the derivative of its objective function w.r.t. all
+            #  observables (sigmas).
             #  It is stored with compressed rows, i.e., as the transposed
             #  row in compressed sparse column format, so that its index
             #  arrays are proportional to its number of nonzeros rather than
@@ -1649,6 +1650,29 @@ class DEModel:
                 self._sparseeqs[name].append(sparse_list)
                 self._sparsesyms[name].append(symbol_list)
                 self._syms[name].append(sparse_matrix)
+        elif name == "dsigmaydy":
+            # Stored with compressed rows, i.e., as the transposed matrix in
+            #  compressed sparse column format, for direct access to the
+            #  derivatives of each sigma. The matrix is (`ny` x `ny`), so it
+            #  is never represented densely.
+            (
+                symbol_col_ptrs,
+                symbol_row_vals,
+                sparse_list,
+                symbol_list,
+                sparse_matrix,
+            ) = csc_matrix(
+                matrix.T,
+                rownames=colnames,
+                colnames=rownames,
+                taken_names=taken_names,
+                sparse_output=True,
+            )
+            self._colptrs[name] = symbol_col_ptrs
+            self._rowvals[name] = symbol_row_vals
+            self._sparseeqs[name] = sparse_list
+            self._sparsesyms[name] = symbol_list
+            self._syms[name] = sparse_matrix
         else:
             (
                 symbol_col_ptrs,

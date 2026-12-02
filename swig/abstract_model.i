@@ -36,6 +36,8 @@
 %ignore fdJzdsigmaz;
 %ignore fdJzdz;
 %ignore fdJydsigmay;
+%ignore fdJydsigmay_colptrs;
+%ignore fdJydsigmay_rowvals;
 %ignore fdeltaqB;
 %ignore fdeltasx;
 %ignore fdeltax;
@@ -76,6 +78,8 @@
 %ignore fdtotal_cldx_rdata_rowvals;
 %ignore fcreate_splines;
 %ignore fdsigmaydy;
+%ignore fdsigmaydy_colptrs;
+%ignore fdsigmaydy_rowvals;
 %ignore fdx_rdatadx_solver;
 %ignore fdx_rdatadp;
 %ignore fdx_rdatadtcl;

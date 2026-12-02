@@ -35,6 +35,8 @@ extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs;
 
 TPL_JY_DEF
 TPL_DJYDSIGMAY_DEF
+TPL_DJYDSIGMAY_COLPTRS_DEF
+TPL_DJYDSIGMAY_ROWVALS_DEF
 TPL_DJYDY_DEF
 TPL_DJYDY_COLPTRS_DEF
 TPL_DJYDY_ROWVALS_DEF
@@ -78,6 +80,8 @@ TPL_SIGMAY_DEF
 TPL_SIGMAZ_DEF
 TPL_DSIGMAYDP_DEF
 TPL_DSIGMAYDY_DEF
+TPL_DSIGMAYDY_COLPTRS_DEF
+TPL_DSIGMAYDY_ROWVALS_DEF
 TPL_DSIGMAZDP_DEF
 TPL_W_DEF
 TPL_X0_DEF
@@ -146,6 +150,8 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
                   .ndwdw = TPL_NDWDW,
                   .ndxdotdw = TPL_NDXDOTDW,
                   .ndJydy = TPL_NDJYDY,
+                  .ndJydsigmay = TPL_NDJYDSIGMAY,
+                  .ndsigmaydy = TPL_NDSIGMAYDY,
                   .ndxrdatadxsolver = TPL_NDXRDATADXSOLVER,
                   .ndxrdatadtcl = TPL_NDXRDATADTCL,
                   .ndtotal_cldx_rdata = TPL_NDTOTALCLDXRDATA,
@@ -188,6 +194,8 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
     TPL_DJRZDRZ_IMPL
 
     TPL_DJYDSIGMAY_IMPL
+    TPL_DJYDSIGMAY_COLPTRS_IMPL
+    TPL_DJYDSIGMAY_ROWVALS_IMPL
 
     TPL_DJZDSIGMAZ_IMPL
 
@@ -216,6 +224,8 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
     TPL_DSIGMAYDP_IMPL
 
     TPL_DSIGMAYDY_IMPL
+    TPL_DSIGMAYDY_COLPTRS_IMPL
+    TPL_DSIGMAYDY_ROWVALS_IMPL
 
     TPL_DSIGMAZDP_IMPL
 

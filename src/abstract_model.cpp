@@ -480,6 +480,42 @@ void AbstractModel::fdJydsigmay(
     );
 }
 
+void AbstractModel::fdJydsigmay_colptrs(
+    SUNMatrixWrapper& /*indexptrs*/, int /*index*/
+) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdJydsigmay_rowvals(
+    SUNMatrixWrapper& /*indexptrs*/, int /*index*/
+) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdsigmaydy_colptrs(SUNMatrixWrapper& /*indexptrs*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
+void AbstractModel::fdsigmaydy_rowvals(SUNMatrixWrapper& /*indexptrs*/) {
+    throw AmiException(
+        "Requested functionality is not supported as %s is "
+        "not implemented for this model!",
+        __func__
+    );
+}
+
 void AbstractModel::fdJzdz(
     realtype* /*dJzdz*/, int const /*iz*/, realtype const* /*p*/,
     realtype const* /*k*/, realtype const* /*z*/, realtype const* /*sigmaz*/,
