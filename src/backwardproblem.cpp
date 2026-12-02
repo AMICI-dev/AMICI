@@ -547,6 +547,12 @@ void SteadyStateBackwardProblem::compute_quadrature_by_lin_solve() {
         newton_solver_.prepare_linear_system_b(
             *model_, {final_state_.t, final_state_.x, final_state_.dx}
         );
+        // KLU only fails for exactly zero pivots; reject numerically singular
+        // Jacobians, for which the solution would be meaningless
+        if (newton_solver_.is_singular(
+                *model_, {final_state_.t, final_state_.x, final_state_.dx}
+            ))
+            throw NewtonFailure(AMICI_SINGULAR_JACOBIAN, "is_singular");
         newton_solver_.solve_linear_system(xQ_);
         // Compute the quadrature as the inner product xQ * dxdotdp
         computeQBfromQ(

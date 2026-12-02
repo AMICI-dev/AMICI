@@ -1309,6 +1309,111 @@ def test_preequilibration_reinit_adjoint_sensitivities_cl(
     )
 
 
+@pytest.fixture(scope="module")
+def singular_jacobian_nonzero_pivot_module(tmp_path_factory):
+    """Model with conserved moieties (not eliminated), for which the
+    factorization of the singular Jacobian at steady state doesn't encounter
+    an exactly zero pivot."""
+    model_name = "singular_jacobian_nonzero_pivot"
+    outdir = tmp_path_factory.mktemp(model_name)
+    antimony2amici(
+        """
+        a0 = 1.1; u = 1
+        k1 = 2.3; k2 = 0.37; k3 = 1.7; k4 = 0.45; k5 = 0.83; k6 = 0.29
+        Km = 0.31
+        species A = a0; species B = 0.9; species C = 0.1; species D = 0.6
+        species E = 0.05; species F = 0.2
+        R1: 3 A + 2 B -> C; u * k1 * A * B / (Km + A)
+        R2: C -> 3 A + 2 B; k2 * C
+        R3: C + 2 D -> E; k3 * C * D^2
+        R4: E -> C + 2 D; k4 * E / (1 + E)
+        R5: A + E -> F; k5 * A * E
+        R6: F -> A + E; k6 * F
+        """,
+        model_name=model_name,
+        output_dir=outdir,
+        observation_model=[
+            MeasurementChannel(f"obs_{x}", formula=x) for x in ("A", "C", "F")
+        ],
+        fixed_parameters=["a0", "u"],
+        compute_conservation_laws=False,
+    )
+    return amici.import_model_module(model_name, outdir)
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize("period", ["preeq", "posteq"])
+@pytest.mark.parametrize(
+    "sensi_meth", [SensitivityMethod.forward, SensitivityMethod.adjoint]
+)
+def test_steady_state_sensitivities_singular_jacobian(
+    singular_jacobian_nonzero_pivot_module, period, sensi_meth
+):
+    """The linear system for steady-state sensitivities isn't solved if the
+    Jacobian is singular.
+
+    Instead, the sensitivities are computed by simulation (if allowed), or the
+    simulation fails.
+    """
+    model = singular_jacobian_nonzero_pivot_module.get_model()
+    assert model.nx_solver == 6
+
+    def fixed_parameters(**kwargs):
+        return [kwargs[id_] for id_ in model.get_fixed_parameter_ids()]
+
+    if period == "posteq":
+        model.set_timepoints([0.0, 1.0, np.inf])
+        edata = ExpData(model)
+    else:
+        model.set_timepoints([0.0, 1.0])
+        edata = ExpData(model)
+        edata.fixed_parameters_pre_equilibration = fixed_parameters(
+            a0=1.1, u=1.0
+        )
+    edata.fixed_parameters = fixed_parameters(a0=1.1, u=2.0)
+    edata.set_measurements([0.3] * (model.ny * model.nt()))
+    edata.set_noise_scales([1.0] * (model.ny * model.nt()))
+
+    def simulate(method, mode):
+        model.set_steady_state_sensitivity_mode(mode)
+        solver = model.create_solver()
+        solver.set_sensitivity_order(SensitivityOrder.first)
+        solver.set_relative_tolerance(1e-10)
+        solver.set_absolute_tolerance(1e-12)
+        solver.set_sensitivity_method(method)
+        solver.set_sensitivity_method_pre_equilibration(method)
+        return run_simulation(model, solver, edata)
+
+    expected = simulate(
+        SensitivityMethod.forward, SteadyStateSensitivityMode.integrationOnly
+    )
+    assert expected.status == AMICI_SUCCESS
+    assert np.all(np.abs(expected.sllh) > 1e-3)
+
+    # (For forward sensitivities, this doesn't involve the linear system:
+    # the steady state and its sensitivities are found by simulation.)
+    rdata = simulate(
+        sensi_meth, SteadyStateSensitivityMode.integrateIfNewtonFails
+    )
+    assert rdata.status == AMICI_SUCCESS
+    assert_allclose(rdata.sllh, expected.sllh, rtol=1e-6, atol=1e-6)
+    if sensi_meth == SensitivityMethod.adjoint:
+        # computed by simulation, not by the linear system solve
+        numsteps_b = (
+            rdata.posteq_numsteps_b
+            if period == "posteq"
+            else rdata.preeq_numsteps_b
+        )
+        assert numsteps_b > 0
+
+    rdata = simulate(sensi_meth, SteadyStateSensitivityMode.newtonOnly)
+    assert rdata.status == AMICI_ERROR
+    assert any(
+        "singular" in msg.message or "factorization" in msg.message
+        for msg in rdata.messages
+    ), [msg.message for msg in rdata.messages]
+
+
 @skip_on_valgrind
 @pytest.mark.parametrize(
     "period", ["preeq_switch", "preeq_no_switch", "presimulation"]
