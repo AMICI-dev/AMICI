@@ -81,7 +81,8 @@ jobs:
     - name: Python tests
       run: |
         source venv/bin/activate \
-          && python3 -m pytest \
+          && AMICI_PARALLEL_COMPILE=1 python3 -m pytest \
+            -n logical --dist=worksteal \
             --durations=10 \
             --ignore-glob=*petab* \
             --ignore-glob=*test_splines.py ${AMICI_DIR}/python/tests

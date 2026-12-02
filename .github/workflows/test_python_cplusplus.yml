@@ -86,7 +86,8 @@ jobs:
     - name: Python tests (part 1)
       run: |
         source venv/bin/activate \
-        && pytest \
+        && AMICI_PARALLEL_COMPILE=1 pytest \
+          -n logical --dist=worksteal \
           --ignore-glob=*petab* \
           --ignore-glob=*test_splines.py \
           --ignore-glob=*test_splines_short.py \
@@ -188,7 +189,8 @@ jobs:
     - name: Python tests
       run: |
         source venv/bin/activate \
-        && pytest \
+        && AMICI_PARALLEL_COMPILE=1 pytest \
+          -n logical --dist=worksteal \
           --cov=amici \
           --cov-report=xml:"${AMICI_DIR}/build/coverage_py.xml" \
           --cov-append \
@@ -408,7 +410,8 @@ jobs:
 
     - name: Python tests
       run: |
-        scripts/run-python-tests.sh \
+        AMICI_PARALLEL_COMPILE=1 scripts/run-python-tests.sh \
+          -n logical --dist=worksteal \
           --ignore=test_pregenerated_models.py \
           --ignore=test_splines_short.py \
           --ignore=test_misc.py
