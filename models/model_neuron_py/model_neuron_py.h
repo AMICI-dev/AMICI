@@ -69,7 +69,11 @@ extern void dxdotdp_explicit_rowvals_model_neuron_py(SUNMatrixWrapper &rowvals);
 extern void dxdotdx_explicit_model_neuron_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
 extern void dxdotdx_explicit_colptrs_model_neuron_py(SUNMatrixWrapper &colptrs);
 extern void dxdotdx_explicit_rowvals_model_neuron_py(SUNMatrixWrapper &rowvals);
-extern void dydx_model_neuron_py(realtype *dydx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
+extern void dydx_model_neuron_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
+extern void dydx_colptrs_model_neuron_py(SUNMatrixWrapper &colptrs);
+extern void dydx_rowvals_model_neuron_py(SUNMatrixWrapper &rowvals);
+
+
 
 
 extern void dzdt_model_neuron_py(realtype *dzdt, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h);
@@ -78,6 +82,8 @@ extern void drzdx_model_neuron_py(realtype *drzdx, const int ie, const realtype 
 
 extern void sigmay_model_neuron_py(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y);
 extern void sigmaz_model_neuron_py(realtype *sigmaz, const realtype t, const realtype *p, const realtype *k);
+
+
 
 
 
@@ -152,6 +158,9 @@ class Model_model_neuron_py : public amici::Model_ODE {
                   .ndJydy = std::vector<int>{1},
                   .ndJydsigmay = std::vector<int>{1},
                   .ndsigmaydy = 0,
+                  .ndydx = 1,
+                  .ndydp = 0,
+                  .ndsigmaydp = 0,
                   .ndxrdatadxsolver = 0,
                   .ndxrdatadtcl = 0,
                   .ndtotal_cldx_rdata = 0,
@@ -277,7 +286,11 @@ class Model_model_neuron_py : public amici::Model_ODE {
     }
 
 
-    void fdsigmaydp(realtype *dsigmaydp, const realtype t, const realtype *p, const realtype *k, const realtype *y, const int ip) override {}
+    void fdsigmaydp(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {}
+
+    void fdsigmaydp_colptrs(SUNMatrixWrapper &colptrs) override {}
+
+    void fdsigmaydp_rowvals(SUNMatrixWrapper &rowvals) override {}
 
 
     void fdsigmaydy(realtype *dsigmaydy, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {}
@@ -372,12 +385,24 @@ class Model_model_neuron_py : public amici::Model_ODE {
     }
 
 
-    void fdydx(realtype *dydx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w) override {
-        dydx_model_neuron_py(dydx, t, x, p, k, h, w);
+    void fdydx(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w) override {
+        dydx_model_neuron_py(dydx, iy, t, x, p, k, h, w);
+    }
+
+    void fdydx_colptrs(SUNMatrixWrapper &colptrs) override {
+        dydx_colptrs_model_neuron_py(colptrs);
+    }
+
+    void fdydx_rowvals(SUNMatrixWrapper &rowvals) override {
+        dydx_rowvals_model_neuron_py(rowvals);
     }
 
 
-    void fdydp(realtype *dydp, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl) override {}
+    void fdydp(realtype *dydp, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl) override {}
+
+    void fdydp_colptrs(SUNMatrixWrapper &colptrs) override {}
+
+    void fdydp_rowvals(SUNMatrixWrapper &rowvals) override {}
 
 
     void fdzdp(realtype *dzdp, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip) override {}
@@ -634,7 +659,7 @@ class Model_model_neuron_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "975601e3d4097856227167ad6f1acae4edf098f4";
+        return "edf71e057c8baf12cd8f06a32700f0d73ec3beea";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {
