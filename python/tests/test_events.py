@@ -1,5 +1,6 @@
 """Tests for SBML events, including piecewise expressions."""
 
+import itertools
 from copy import deepcopy
 from pathlib import Path
 
@@ -5842,3 +5843,95 @@ def test_gated_trigger_moved_below_threshold(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.by_id("nc"), [0, 0, 1], rtol=0, atol=0)
     assert_allclose(rdata.by_id("na"), [0, 0, 1], rtol=0, atol=0)
+
+
+@skip_on_valgrind
+def test_events_with_conservation_laws_for_constant_species(tempdir):
+    """Conservation laws for constant species in models with events.
+
+    The constant species `B` and `D` enter the event assignments, triggers,
+    event observables, a noise formula and a `piecewise` rate law, and their
+    initial values depend on parameters. They are eliminated via conservation
+    laws. `C` is constant between events, but changed by `E2`, so it is not
+    eliminated. Results must match those without conservation laws.
+    """
+    ant_model = r"""
+    b0 = 1; d0 = 1.2; k1 = 0.8; kb = 0.5
+    species A = 2; species $B = b0; species $C = 1; species $D = d0
+    R1: A -> ; k1 * A * B * C * piecewise(2, time > 3 * B, 1)
+    ar := 3 * B
+    E1: at (A < B), t0=false: A = A + kb * B
+    E2: at (time > D + 1): A = A + D, C = 2 * C
+    """
+    observation_model = [
+        MC("obs_A", formula="A"),
+        MC("obs_B", formula="B", sigma="0.1 * B"),
+        MC("obs_C", formula="C"),
+        MC("z1", formula="A * B", event_id="E1"),
+        MC("z2", formula="ar * D", event_id="E2"),
+    ]
+    models = {}
+    for cls in (True, False):
+        model_name = f"test_events_constant_species_cl_{cls}"
+        antimony2amici(
+            ant_model,
+            model_name=model_name,
+            output_dir=tempdir,
+            observation_model=observation_model,
+            compute_conservation_laws=cls,
+        )
+        model = import_model_module(model_name, tempdir).get_model()
+        model.set_timepoints(np.linspace(0, 6, 13))
+        models[cls] = model
+
+    assert models[True].nx_rdata == models[False].nx_rdata == 4
+    assert models[True].nx_solver == 2
+    assert models[False].nx_solver == 4
+
+    rdata = run_simulation(models[False], models[False].create_solver())
+    assert rdata.status == AMICI_SUCCESS
+    edata = ExpData(rdata, 1.0, 1.0, 42)
+
+    par_ids = list(models[True].get_free_parameter_ids())
+    # all parameters, and a reordered subset
+    plists = [
+        list(range(len(par_ids))),
+        [par_ids.index("kb"), par_ids.index("d0"), par_ids.index("b0")],
+    ]
+    for plist, sensi_meth in itertools.product(
+        plists, (SensitivityMethod.forward, SensitivityMethod.adjoint)
+    ):
+        rdatas = {}
+        for cls, model in models.items():
+            model.set_parameter_list(plist)
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sensi_meth)
+            solver.set_relative_tolerance(1e-12)
+            solver.set_absolute_tolerance(1e-12)
+            solver.set_relative_tolerance_b(1e-12)
+            solver.set_absolute_tolerance_b(1e-12)
+            solver.set_relative_tolerance_quadratures(1e-10)
+            solver.set_absolute_tolerance_quadratures(1e-12)
+            rdatas[cls] = run_simulation(model, solver, edata)
+            assert rdatas[cls].status == AMICI_SUCCESS
+
+        fields = ["x", "z", "rz", "sigmay", "llh", "sllh"]
+        if sensi_meth == SensitivityMethod.forward:
+            fields += ["sx", "sz", "srz"]
+        for field in fields:
+            assert_allclose(
+                rdatas[True][field],
+                rdatas[False][field],
+                rtol=1e-6,
+                atol=1e-8,
+                err_msg=f"{plist} {sensi_meth}: {field}",
+            )
+        # the parameters that only enter via `B`/`D` / the event assignment
+        for par_id in ("b0", "d0", "kb"):
+            ip = plist.index(par_ids.index(par_id))
+            assert rdatas[True].sllh[ip] != 0, par_id
+        if sensi_meth == SensitivityMethod.forward:
+            for par_id in ("b0", "d0"):
+                ip = plist.index(par_ids.index(par_id))
+                assert np.any(rdatas[True].sz[:, ip, :] != 0), par_id

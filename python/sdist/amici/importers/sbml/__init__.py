@@ -373,6 +373,9 @@ class SbmlImporter:
             ``True`` when using the Newton algorithm to compute steadystate
             sensitivities.
             Conservation laws for constant species are enabled by default.
+            For models with events, piecewise or Heaviside functions,
+            only constant species that are not changed by event assignments
+            are eliminated.
             Support for conservation laws for non-constant species is
             experimental and may be enabled by setting an environment variable
             ``AMICI_EXPERIMENTAL_SBML_NONCONST_CLS`` to either ``demartino``
@@ -549,6 +552,8 @@ class SbmlImporter:
             ``True`` when using the Newton algorithm to compute steadystate
             sensitivities.
             Conservation laws for constant species are enabled by default.
+            For models with events, piecewise or Heaviside functions,
+            conservation laws are not supported and are turned off.
             Support for conservation laws for non-constant species is
             experimental and may be enabled by setting an environment variable
             ``AMICI_EXPERIMENTAL_SBML_NONCONST_CLS`` to either ``demartino``
@@ -634,6 +639,7 @@ class SbmlImporter:
             simplify=simplify,
             cache_simplify=cache_simplify,
             hybridization=hybridization,
+            jax=True,
         )
 
         exporter = ODEExporter(
@@ -691,10 +697,13 @@ class SbmlImporter:
         cache_simplify: bool = False,
         hardcode_symbols: Sequence[str] = None,
         hybridization: dict = None,
+        jax: bool = False,
     ) -> DEModel:
         """Generate a DEModel from this SBML model.
 
         See :py:func:`sbml2amici` for parameters.
+
+        :param jax: Whether the model is generated for the JAX backend.
         """
         fixed_parameters = list(fixed_parameters) if fixed_parameters else []
 
@@ -711,21 +720,29 @@ class SbmlImporter:
             hardcode_symbols=hardcode_symbols,
         )
 
-        if (
+        has_discontinuities = bool(
             self._symbols.get(SymbolId.EVENT, False)
             or any(
                 x["value"].has(sp.Heaviside, sp.Piecewise)
                 for x in self._symbols[SymbolId.EXPRESSION].values()
             )
             or self._flux_vector.has(sp.Heaviside, sp.Piecewise)
-        ):
-            if compute_conservation_laws:
+        )
+        if compute_conservation_laws and has_discontinuities:
+            if jax:
                 logger.warning(
-                    "Conservation laws are currently not supported for models "
-                    "with events, piecewise or Heaviside functions, "
+                    "Conservation laws are currently not supported for JAX "
+                    "models with events, piecewise or Heaviside functions, "
                     "and will be turned off."
                 )
-            compute_conservation_laws = False
+                compute_conservation_laws = False
+            elif _get_non_const_conservation_law_algorithm() is not None:
+                logger.warning(
+                    "Conservation laws for non-constant species are "
+                    "currently not supported for models with events, "
+                    "piecewise or Heaviside functions, and will be turned "
+                    "off. Constant species are still eliminated."
+                )
 
         self._process_observation_model(observation_model)
         self._replace_compartments_with_volumes()
@@ -802,7 +819,9 @@ class SbmlImporter:
             )
 
         if compute_conservation_laws:
-            self._process_conservation_laws(ode_model)
+            self._process_conservation_laws(
+                ode_model, moieties=not has_discontinuities
+            )
 
         if hybridization:
             ode_model._process_hybridization(hybridization)
@@ -2681,12 +2700,18 @@ class SbmlImporter:
 
         return sym_math
 
-    def _process_conservation_laws(self, ode_model: DEModel) -> None:
+    def _process_conservation_laws(
+        self, ode_model: DEModel, moieties: bool = True
+    ) -> None:
         """
         Find conservation laws in reactions and species.
 
         :param ode_model:
             :class:`DEModel` object with basic definitions
+        :param moieties:
+            Whether to compute conservation laws for non-constant species
+            (if enabled, see `_get_non_const_conservation_law_algorithm`).
+            Otherwise, only constant species are eliminated.
         """
         conservation_laws = []
 
@@ -2695,7 +2720,10 @@ class SbmlImporter:
             ode_model, conservation_laws, self._make_derived_name_unique
         )
         # Non-constant species processed here
-        if _get_non_const_conservation_law_algorithm() is not None:
+        if (
+            moieties
+            and _get_non_const_conservation_law_algorithm() is not None
+        ):
             species_solver = list(
                 set(
                     self._add_conservation_for_non_constant_species(
@@ -3799,7 +3827,7 @@ def _add_conservation_for_constant_species(
 
     # iterate over species, find constant ones
     for ix in reversed(range(len(ode_model._differential_states))):
-        if ode_model.state_is_constant(ix):
+        if ode_model.state_is_eliminable_constant(ix):
             # dont use sym('x') here since conservation laws need to be
             # added before symbols are generated
             target_state = ode_model._differential_states[ix].get_sym()

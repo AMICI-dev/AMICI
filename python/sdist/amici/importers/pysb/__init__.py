@@ -325,7 +325,9 @@ def pysb2amici(
         if set to ``True``, conservation laws are automatically computed and
         applied such that the state-jacobian of the ODE right-hand-side has
         full rank. This option should be set to ``True`` when using the Newton
-        algorithm to compute steady states
+        algorithm to compute steady states.
+        For models with events, only constant species that are not changed by
+        event assignments are eliminated.
 
     :param compile:
         If ``True``, build the python module for the generated model. If false,
@@ -637,23 +639,26 @@ def ode_model_from_pysb_importer(
         state_parameters=state_parameters,
         expression_parameters=expression_parameters,
     )
+    # events need to be known before processing conservation laws, as event
+    # assignment targets must not be eliminated
+    for event in _events or []:
+        ode.add_component(event)
     if compute_conservation_laws and _events:
         logger.warning(
-            "Conservation laws are currently not supported for models "
-            "with events, and will be turned off."
+            "Conservation laws for non-constant species are currently not "
+            "supported for models with events, and will be turned off. "
+            "Constant species are still eliminated."
         )
-        compute_conservation_laws = False
     if compute_conservation_laws:
-        _process_pysb_conservation_laws(model, ode, all_names)
+        _process_pysb_conservation_laws(
+            model, ode, all_names, moieties=not _events
+        )
     expression_names = _process_pysb_observables(model, ode, renames)
     expression_names |= _process_pysb_expressions(model, ode, renames)
     all_names |= {str(state.get_sym()) for state in ode.states()}
     _process_observation_model(
         model, ode, observation_model, expression_names, renames, all_names
     )
-
-    for event in _events or []:
-        ode.add_component(event)
 
     _process_stoichiometric_matrix(
         model,
@@ -1263,7 +1268,10 @@ def _resolve_custom_noise_distributions(
 
 @log_execution_time("computing PySB conservation laws", logger)
 def _process_pysb_conservation_laws(
-    pysb_model: pysb.Model, ode_model: DEModel, all_names: set[str]
+    pysb_model: pysb.Model,
+    ode_model: DEModel,
+    all_names: set[str],
+    moieties: bool = True,
 ) -> None:
     """
     Removes species according to conservation laws to ensure that the
@@ -1278,24 +1286,29 @@ def _process_pysb_conservation_laws(
     :param all_names:
         names already claimed in the model so far, see `all_names` in
         `ode_model_from_pysb_importer`
-    """
 
-    monomers_without_conservation_law = set()
-    for rule in pysb_model.rules:
-        monomers_without_conservation_law |= _get_unconserved_monomers(
-            rule, pysb_model
+    :param moieties:
+        Whether to compute conservation laws for non-constant species.
+        Otherwise, only constant species are eliminated.
+    """
+    conservation_laws = []
+    if moieties:
+        monomers_without_conservation_law = set()
+        for rule in pysb_model.rules:
+            monomers_without_conservation_law |= _get_unconserved_monomers(
+                rule, pysb_model
+            )
+
+        monomers_without_conservation_law |= (
+            _compute_monomers_with_fixed_initial_conditions(pysb_model)
         )
 
-    monomers_without_conservation_law |= (
-        _compute_monomers_with_fixed_initial_conditions(pysb_model)
-    )
-
-    cl_prototypes = _generate_cl_prototypes(
-        monomers_without_conservation_law, pysb_model, ode_model
-    )
-    conservation_laws = _construct_conservation_from_prototypes(
-        cl_prototypes, pysb_model, all_names
-    )
+        cl_prototypes = _generate_cl_prototypes(
+            monomers_without_conservation_law, pysb_model, ode_model
+        )
+        conservation_laws = _construct_conservation_from_prototypes(
+            cl_prototypes, pysb_model, all_names
+        )
     _add_conservation_for_constant_species(
         ode_model, conservation_laws, all_names
     )
@@ -1816,7 +1829,7 @@ def _add_conservation_for_constant_species(
     """
 
     for ix in range(ode_model.num_states_rdata()):
-        if ode_model.state_is_constant(ix):
+        if ode_model.state_is_eliminable_constant(ix):
             conservation_laws.append(
                 {
                     "state": symbol_with_assumptions(f"__s{ix}"),
