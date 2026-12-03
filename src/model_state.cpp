@@ -1,4 +1,7 @@
 #include "amici/model_state.h"
+#include "amici/symbolic_functions.h"
+
+#include <numeric>
 
 namespace amici {
 
@@ -84,6 +87,17 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
         = SUNMatrixWrapper(dim.ny, dim.ny, dim.ndsigmaydy, CSR_MAT, sunctx_);
     dJydy_sigma_part_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
     dJydy_total_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
+    dJydx_observable_
+        = SUNMatrixWrapper(dim.nJ, dim.nx_solver, 0, CSR_MAT, sunctx_);
+    dJydp_observable_ = SUNMatrixWrapper(dim.nJ, dim.np, 0, CSR_MAT, sunctx_);
+    dydx_
+        = SUNMatrixWrapper(dim.ny, dim.nx_solver, dim.ndydx, CSR_MAT, sunctx_);
+    dydp_ = SUNMatrixWrapper(dim.ny, dim.np, dim.ndydp, CSR_MAT, sunctx_);
+    dsigmaydp_
+        = SUNMatrixWrapper(dim.ny, dim.np, dim.ndsigmaydp, CSR_MAT, sunctx_);
+    my_.assign(dim.nytrue, get_nan());
+    all_observables_.resize(dim.ny);
+    std::iota(all_observables_.begin(), all_observables_.end(), 0);
 }
 
 } // namespace amici

@@ -188,6 +188,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdrzdp;
     using AbstractModel::fdrzdx;
     using AbstractModel::fdsigmaydp;
+    using AbstractModel::fdsigmaydp_colptrs;
+    using AbstractModel::fdsigmaydp_rowvals;
     using AbstractModel::fdsigmaydy;
     using AbstractModel::fdsigmaydy_colptrs;
     using AbstractModel::fdsigmaydy_rowvals;
@@ -215,7 +217,11 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdx_rdatadx_solver_colptrs;
     using AbstractModel::fdx_rdatadx_solver_rowvals;
     using AbstractModel::fdydp;
+    using AbstractModel::fdydp_colptrs;
+    using AbstractModel::fdydp_rowvals;
     using AbstractModel::fdydx;
+    using AbstractModel::fdydx_colptrs;
+    using AbstractModel::fdydx_rowvals;
     using AbstractModel::fdzdp;
     using AbstractModel::fdzdt;
     using AbstractModel::fdzdx;
@@ -2231,22 +2237,30 @@ class Model : public AbstractModel, public ModelDimensions {
     void fy(realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute partial derivative of observables \f$ y \f$ w.r.t. model
-     * parameters `p`.
+     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
+     * the model parameters `p` (the given rows of `dydp`).
      *
      * @param t Current timepoint
      * @param x Current state
+     * @param observables observable indices
      */
-    void fdydp(realtype t, AmiVector const& x);
+    void fdydp(
+        realtype t, AmiVector const& x,
+        gsl::span<sunindextype const> observables
+    );
 
     /**
-     * @brief Compute partial derivative of observables \f$ y \f$ w.r.t. state
-     * variables `x`.
+     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
+     * the state variables `x` (the given rows of `dydx`).
      *
      * @param t Current timepoint
      * @param x Current state
+     * @param observables observable indices
      */
-    void fdydx(realtype t, AmiVector const& x);
+    void fdydx(
+        realtype t, AmiVector const& x,
+        gsl::span<sunindextype const> observables
+    );
 
     /**
      * @brief Compute standard deviation of measurements.
@@ -2257,14 +2271,35 @@ class Model : public AbstractModel, public ModelDimensions {
     void fsigmay(int it, ExpData const* edata);
 
     /**
-     * @brief Compute partial derivative of standard deviation of measurements
-     * w.r.t. model parameters.
+     * @brief Compute partial derivative of the given standard deviations of
+     * measurements w.r.t. model parameters (the given rows of `dsigmaydp`).
      *
      * @param it Timepoint index
      * @param edata pointer to `amici::ExpData` data instance holding sigma
      * values
+     * @param observables observable (sigma) indices
      */
-    void fdsigmaydp(int it, ExpData const* edata);
+    void fdsigmaydp(
+        int it, ExpData const* edata, gsl::span<sunindextype const> observables
+    );
+
+    /**
+     * @brief Position of each model parameter in the parameter list
+     *
+     * @return the position, or -1 if not in the parameter list (dimension:
+     * `np`). For duplicates in the parameter list, the first position.
+     */
+    gsl::span<int const> plist_index();
+
+    /**
+     * @brief Copy the columns of duplicate parameter list entries from their
+     * first occurrence
+     *
+     * @param dense column-major matrix with one column per parameter list
+     * entry
+     * @param nrows number of rows of `dense`
+     */
+    void copy_duplicate_plist_columns(gsl::span<realtype> dense, int nrows);
 
     /**
      * @brief Compute partial derivative of standard deviation of measurements
@@ -2297,6 +2332,17 @@ class Model : public AbstractModel, public ModelDimensions {
      * @return the derivative (`nJ` x `ny`), valid until the next call
      */
     SUNMatrixWrapper const& total_dJydy(int iyt);
+
+    /**
+     * @brief Measurements of all observables at an output time point, for
+     * the generated functions
+     *
+     * @param it time index
+     * @param edata experimental data
+     * @return measurements (dimension: `nytrue`, NaN for observables without
+     * a measurement), valid until the next call
+     */
+    realtype const* measurements_at(int it, ExpData const& edata);
 
     /**
      * @brief Sensitivity of time-resolved measurement negative log-likelihood
@@ -2660,6 +2706,41 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param v Vector (dimension: `nw`), overwritten
      */
     void add_vector_dwdp_product(gsl::span<realtype> c, gsl::span<realtype> v);
+
+    /**
+     * @brief Compute `w`, `dwdw`, and the state derivative of `w` without
+     * the chain rule through `dwdw` (stored in `dwdx_hierarchical_[0]`).
+     *
+     * @param t Timepoint
+     * @param x Array with the states
+     * @param include_static Whether to (re-)evaluate only dynamic expressions
+     * (false) or also static expressions (true).
+     */
+    void fdwdx_partial(realtype t, realtype const* x, bool include_static);
+
+    /**
+     * @brief Add the product of a vector and the state derivative of `w`:
+     * `c += v^T * dwdx`.
+     *
+     * `dwdx` is the total derivative as computed by fdwdx. It is not formed:
+     * the chain rule through `dwdw` is applied to `v` instead (see
+     * add_vector_dwdp_product). Requires the values of fdwdx_partial for the
+     * current state.
+     *
+     * @param c Output vector (dimension: `nx_solver`), values are added
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void add_vector_dwdx_product(gsl::span<realtype> c, gsl::span<realtype> v);
+
+    /**
+     * @brief Apply the chain rule through `dwdw` to a vector:
+     * `v = sum_{k=0}^{w_recursion_depth} (dwdw^T)^k * v`.
+     *
+     * Requires the values of fdwdw for the current state.
+     *
+     * @param v Vector (dimension: `nw`), overwritten
+     */
+    void apply_dwdw_chain_transposed(gsl::span<realtype> v);
 
     /**
      * @brief Compute state derivative for recurring terms in xdot.
