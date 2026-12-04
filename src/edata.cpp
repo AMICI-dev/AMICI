@@ -304,10 +304,8 @@ void ExpData::set_noise_scales(std::vector<realtype> const& sigma_y) {
 
 void ExpData::set_noise_scales(realtype const sigma) {
     check_sigma_positivity(sigma, "sigma");
-    // nothing to set if the noise scales were cleared
-    if (noise_scales_cleared_)
-        return;
     replace_data(true, -1, [sigma](int, int) { return sigma; });
+    noise_scales_cleared_ = false;
 }
 
 void ExpData::set_noise_scales(
@@ -526,6 +524,8 @@ realtype const* ExpData::get_event_noise_scales_ptr(int const ie) const {
 }
 
 void ExpData::clear_observations() {
+    // `measurements_cleared_` and `noise_scales_cleared_` are kept: data
+    // that were cleared by an empty input stay cleared, other data are unset
     std::ranges::fill(data_indexptrs_, 0);
     data_observables_.clear();
     measurements_.clear();

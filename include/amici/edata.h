@@ -240,7 +240,10 @@ class ExpData : public SimulationParameters {
     void set_noise_scales(std::vector<realtype> const& sigma);
 
     /**
-     * @brief Set identical noise scales for all measurements.
+     * @brief Set identical noise scales for all observables at all time
+     * points, also for those without a measurement.
+     *
+     * This stores a noise scale for each observable at each time point.
      *
      * @param sigma noise scale (dimension: scalar)
      */
