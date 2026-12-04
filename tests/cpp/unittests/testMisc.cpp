@@ -865,6 +865,86 @@ TEST_F(SunMatrixWrapperTest, SparseMultiplyAndAdd) {
     }
 }
 
+TEST_F(SunMatrixWrapperTest, AddToDense) {
+    // 3 x 4 matrix (column-major) with an empty column
+    sunindextype const nrows = 3;
+    sunindextype const ncols = 4;
+    std::vector<double> const d{
+        3.0, 0.0, 1.0, // column 0
+        0.0, 0.0, 0.0, // column 1
+        0.0, 7.0, 2.0, // column 2
+        5.0, 0.0, 0.0, // column 3
+    };
+    for (int sparsetype : {CSC_MAT, CSR_MAT}) {
+        auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
+        auto const Ds = to_sparse(d, nrows, ncols, sparsetype, sunctx);
+
+        // dense += D
+        std::vector<double> dense(nrows * ncols, 1.0);
+        Ds.add_to_dense(dense);
+        auto expected = d;
+        for (auto& value : expected)
+            value += 1.0;
+        checkEqualArray(expected, dense, TEST_ATOL, TEST_RTOL, name);
+
+        // dense[:, {1, -, 0, -}] += D: columns 0 and 2 to columns 1 and 0
+        std::vector<int> const column_map{1, -1, 0, -1};
+        std::vector<double> mapped(nrows * 2, 0.0);
+        Ds.add_to_dense(mapped, column_map);
+        std::vector<double> expected_mapped(nrows * 2);
+        for (sunindextype i = 0; i < nrows; ++i) {
+            expected_mapped[i] = d[i + 2 * nrows];
+            expected_mapped[i + nrows] = d[i];
+        }
+        checkEqualArray(
+            expected_mapped, mapped, TEST_ATOL, TEST_RTOL, name + " mapped"
+        );
+    }
+
+    // only for sparse matrices
+    std::vector<double> dense(A.rows() * A.columns(), 0.0);
+    EXPECT_THROW(A.add_to_dense(dense), std::domain_error);
+}
+
+TEST_F(SunMatrixWrapperTest, ZeroResetsNonzeros) {
+    // a product without entries, after one with entries in the same matrix
+    SUNMatrixWrapper C(4, 4, 0, CSC_MAT, sunctx);
+    SUNMatrixWrapper const empty(4, 4, 0, CSC_MAT, sunctx);
+    B.sparse_multiply(C, B);
+    ASSERT_GT(C.num_nonzeros(), 0);
+    B.sparse_multiply(C, empty);
+    EXPECT_EQ(C.num_nonzeros(), 0);
+    std::vector<double> dense(16, 1.0);
+    C.add_to_dense(dense);
+    EXPECT_EQ(dense, std::vector<double>(16, 1.0));
+
+    ASSERT_EQ(B.num_nonzeros(), 7);
+    B.zero();
+    EXPECT_EQ(B.num_nonzeros(), 0);
+}
+
+TEST_F(SunMatrixWrapperTest, CopiesKeepNonzeros) {
+    ASSERT_EQ(B.num_nonzeros(), 7);
+
+    SUNMatrixWrapper copy(B);
+    EXPECT_EQ(copy.num_nonzeros(), 7);
+
+    SUNMatrixWrapper assigned(4, 4, 0, CSC_MAT, sunctx);
+    assigned = B;
+    EXPECT_EQ(assigned.num_nonzeros(), 7);
+
+    SUNMatrixWrapper moved(std::move(copy));
+    EXPECT_EQ(moved.num_nonzeros(), 7);
+
+    SUNMatrixWrapper empty(4, 4, 0, CSC_MAT, sunctx);
+    assigned = empty;
+    EXPECT_EQ(assigned.num_nonzeros(), 0);
+
+    // not owning the matrix
+    SUNMatrixWrapper const view(B.get());
+    EXPECT_EQ(view.num_nonzeros(), 7);
+}
+
 TEST_F(SunMatrixWrapperTest, StdVectorCtor) {
     sundials::Context sunctx;
     auto b_amivector = AmiVector(b, sunctx);
@@ -887,6 +967,7 @@ TEST_F(SunMatrixWrapperTest, BlockTranspose) {
 
     B_sparse = SUNMatrixWrapper(4, 4, 7, CSC_MAT, sunctx);
     B.transpose(B_sparse, -1.0, 2);
+    ASSERT_EQ(B_sparse.num_nonzeros(), 7);
     for (int idx = 0; idx < 7; idx++) {
         ASSERT_EQ(
             SM_INDEXVALS_S(B.get())[idx], SM_INDEXVALS_S(B_sparse.get())[idx]

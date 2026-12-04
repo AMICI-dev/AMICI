@@ -466,6 +466,22 @@ class SUNMatrixWrapper {
     ) const;
 
     /**
+     * @brief Add this sparse matrix to a dense matrix:
+     * dense[:, column_map[j]] += A[:, j]
+     *
+     * Takes time proportional to the number of index pointers and nonzero
+     * entries.
+     *
+     * @param dense dense matrix with `rows()` rows as a column-major array,
+     * e.g., of a `std::vector`; values are added
+     * @param column_map column of `dense` for each column of this matrix, or
+     * a negative value to skip that column; the identity if empty
+     */
+    void add_to_dense(
+        gsl::span<realtype> dense, gsl::span<int const> column_map = {}
+    ) const;
+
+    /**
      * @brief Perform matrix matrix multiplication C = A * B for sparse A, B, C
      *
      * A, B and C must all be in CSC or all be in CSR format. The time is
@@ -757,10 +773,12 @@ namespace gsl {
 /**
  * @brief Create span from SUNMatrix
  *
- * @param m SUNMatrix
+ * @param m SUNMatrix (may be `nullptr`, for an empty matrix)
  * @return Created span
  */
 inline span<amici::realtype> make_span(SUNMatrix const m) {
+    if (!m)
+        return {};
     switch (SUNMatGetID(m)) {
     case SUNMATRIX_DENSE:
         return span(SM_DATA_D(m), SM_LDATA_D(m));
