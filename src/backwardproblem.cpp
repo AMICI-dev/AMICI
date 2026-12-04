@@ -171,8 +171,9 @@ void BackwardProblem::handle_postequilibration() {
         posteq_problem_bwd_.emplace(*solver_, *model_, final_state.sol, &ws_);
         posteq_problem_bwd_->run(model_->t0());
 
-        // re-initialize state vectors for main simulation
-        model_->initialize_b(ws_.xB_, ws_.dxB_, ws_.xQB_, true);
+        // Keep xB for the main simulation: it is zero, unless the Jacobian
+        // is singular and the backward problem was solved by simulation.
+        ws_.dxB_.zero();
     } else if (posteq_problem_->get_steady_state_status()[1]
                != SteadyStateStatus::not_run) {
         // backward integration of the post-equilibration problem
@@ -623,6 +624,20 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
     // time-derivative of quadrature state vector
     AmiVector xQBdot(model_->nplist(), solver.get_sun_context());
 
+    // WRMS computer for xB
+    WRMSComputer wrms_computer_xB_(
+        model_->nx_solver, solver.get_sun_context(),
+        solver.get_absolute_tolerance_b(), solver.get_relative_tolerance_b(),
+        AmiVector()
+    );
+
+    // time-derivative of the adjoint state
+    AmiVector xBdot(model_->nx_solver, solver.get_sun_context());
+    // Reference for the relative tolerance for xBdot: the largest absolute
+    // value of xB so far, in all components
+    AmiVector xB_scale(model_->nx_solver, solver.get_sun_context());
+    realtype xB_max = 0.0;
+
     int const convergence_check_frequency = newton_step_conv_ ? 25 : 1;
     auto const max_steps = (solver.get_max_steps_backward_problem() > 0)
                                ? solver.get_max_steps_backward_problem()
@@ -633,10 +648,10 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
             // Check for convergence (already before simulation, since we might
             // start in steady state)
 
-            // In the adjoint case, only xQB contributes to the gradient, the
-            // exact steadystate is less important, as xB = xQdot may even not
-            // converge to zero at all. So we need xQBdot, hence compute xQB
-            // first.
+            // Both xQB and xB contribute to the gradient. If the Jacobian is
+            // singular, xB doesn't necessarily converge to zero, but to a
+            // nonzero limit that is propagated further. Therefore, both xQB
+            // and xB need to be stationary.
             computeQBfromQ(
                 *model_, xQ_, ws_->xQB_,
                 {final_state_.t, final_state_.x, final_state_.dx}
@@ -645,8 +660,15 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
                 *model_, ws_->xB_, xQBdot,
                 {final_state_.t, final_state_.x, final_state_.dx}
             );
-            auto wrms = wrms_computer_xQB_.wrms(xQBdot, ws_->xQB_);
-            if (wrms < conv_thresh) {
+            auto const wrms_xQB = wrms_computer_xQB_.wrms(xQBdot, ws_->xQB_);
+            // Components of xB that decay to zero only need to be small
+            // relative to the magnitude of xB as a whole, since xB only
+            // enters linearly.
+            model_->fxBdot_ss(final_state_.t, ws_->xB_, ws_->dxB_, xBdot);
+            xB_max = std::max(xB_max, N_VMaxNorm(ws_->xB_.get_nvector()));
+            xB_scale.set(xB_max);
+            auto const wrms_xB = wrms_computer_xB_.wrms(xBdot, xB_scale);
+            if (wrms_xQB < conv_thresh && wrms_xB < conv_thresh) {
                 break; // converged
             }
         }

@@ -1300,6 +1300,113 @@ def test_preequilibration_reinit_adjoint_sensitivities_cl(
     )
 
 
+@pytest.fixture(scope="module")
+def singular_jacobian_module(tmp_path_factory):
+    """Model with a singular Jacobian at steady state.
+
+    The constant species `D` is kept as a state, so the Jacobian is singular.
+    `p_d` only enters via the initial value of `D`. At steady state,
+    `dxdot/dp = 0` for all parameters, so the adjoint quadratures converge
+    immediately during backward equilibration.
+    """
+    module_name = "test_adjoint_equilibration_singular_jacobian"
+    output_dir = tmp_path_factory.mktemp(module_name)
+    antimony2amici(
+        """
+        kd = 2; a0 = 1; p_d = 0.5; k1 = 0.7
+        species A = a0; species $D = kd * p_d
+        R1: -> A; k1 * D
+        R2: A -> ; k1 * A
+        """,
+        model_name=module_name,
+        output_dir=output_dir,
+        observation_model=[MeasurementChannel("obs_A", formula="A")],
+        fixed_parameters=["kd", "a0"],
+        compute_conservation_laws=False,
+    )
+    return amici.import_model_module(
+        module_name=module_name, module_path=output_dir
+    )
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize(
+    "steady_state_sensitivity_mode",
+    [
+        SteadyStateSensitivityMode.integrationOnly,
+        SteadyStateSensitivityMode.integrateIfNewtonFails,
+    ],
+)
+@pytest.mark.parametrize("period", ["preeq", "preeq_reinit", "posteq"])
+def test_adjoint_equilibration_singular_jacobian(
+    singular_jacobian_module, period, steady_state_sensitivity_mode
+):
+    """Adjoint sensitivities with pre- or post-equilibration and a singular
+    Jacobian at steady state.
+
+    The adjoint state doesn't converge to zero during backward
+    equilibration, and its limit contributes to the gradient.
+    """
+    model = singular_jacobian_module.get_model()
+    assert model.nx_solver == 2
+    model.set_steady_state_sensitivity_mode(steady_state_sensitivity_mode)
+
+    def fixed_parameters(**kwargs):
+        return [kwargs[id_] for id_ in model.get_fixed_parameter_ids()]
+
+    if period == "posteq":
+        model.set_timepoints([0.0, 1.5, np.inf])
+        edata = ExpData(model)
+        edata.fixed_parameters = fixed_parameters(kd=2.0, a0=0.0)
+    else:
+        model.set_timepoints([0.0, 1.5, 3.0])
+        edata = ExpData(model)
+        edata.fixed_parameters = fixed_parameters(kd=2.0, a0=1.0)
+        edata.fixed_parameters_pre_equilibration = fixed_parameters(
+            kd=1.0 if period == "preeq_reinit" else 2.0, a0=1.0
+        )
+        if period == "preeq_reinit":
+            edata.reinitialization_state_idxs_sim = [
+                model.get_state_ids().index("D")
+            ]
+    edata.set_measurements([0.5] * model.nt())
+    edata.set_noise_scales([1.0] * model.nt())
+
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_relative_tolerance(1e-10)
+    solver.set_absolute_tolerance(1e-12)
+
+    sllh = {}
+    for sensi_meth, sensi_meth_preeq in (
+        (SensitivityMethod.forward, SensitivityMethod.forward),
+        (SensitivityMethod.adjoint, SensitivityMethod.forward),
+        (SensitivityMethod.adjoint, SensitivityMethod.adjoint),
+    ):
+        solver.set_sensitivity_method(sensi_meth)
+        solver.set_sensitivity_method_pre_equilibration(sensi_meth_preeq)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS, (sensi_meth, sensi_meth_preeq)
+        sllh[sensi_meth, sensi_meth_preeq] = np.array(rdata.sllh)
+
+    expected = sllh[SensitivityMethod.forward, SensitivityMethod.forward]
+    ip = model.get_free_parameter_ids().index("p_d")
+    assert abs(expected[ip]) > 0.1
+    for key, actual in sllh.items():
+        assert_allclose(actual, expected, rtol=1e-6, atol=1e-6, err_msg=key)
+
+    function, derivative = run_simulation_to_function_and_derivative(
+        amici_model=model,
+        amici_solver=solver,
+        amici_edata=edata,
+        derivative_variables=["llh"],
+    )
+    point = np.array(model.get_free_parameters())
+    check_gradient(function, point, derivative(point)["llh"]).assert_success(
+        always_print=True
+    )
+
+
 @skip_on_valgrind
 @pytest.mark.parametrize(
     "period", ["preeq_switch", "preeq_no_switch", "presimulation"]
