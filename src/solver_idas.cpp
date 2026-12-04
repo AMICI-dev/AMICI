@@ -14,11 +14,62 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
+#include <span>
 #include <sstream>
 
 namespace amici {
 
 constexpr auto ONE = SUN_RCONST(1.0);
+
+namespace {
+
+/**
+ * @brief The data points of the forward solution stored for adjoint
+ * sensitivity analysis, if those of the last check point are available.
+ *
+ * This is the case after forward integration and remains so during
+ * backward integration, unless the backward problems are integrated into an
+ * earlier check point. All data points are kept in a single check point,
+ * unless more than `maxsteps` steps were taken (see `IDASolver::adj_init`).
+ *
+ * @param ida_mem IDAS memory of the forward problem
+ * @return Data points, ordered by time, or an empty span
+ */
+std::span<IDAdtpntMem const> last_check_point_data(IDAMem const ida_mem) {
+    auto const ia_mem = ida_mem->ida_adj_mem;
+    if (ia_mem == nullptr || ia_mem->ck_mem == nullptr
+        || ia_mem->ia_ckpntData != ia_mem->ck_mem)
+        return {};
+    // `IDASolveF` sets `ia_np` only when it returns. The data points stored
+    // by `reinit_post_process` and `store_post_discontinuity_point` are
+    // counted as steps.
+    return {
+        ia_mem->dt_mem,
+        static_cast<std::size_t>(ida_mem->ida_nst % ia_mem->ia_nsteps + 1)
+    };
+}
+
+/**
+ * @brief Whether the forward solution is discontinuous at time `t`, i.e.,
+ * whether there are data points before and after a discontinuity at `t`
+ * (see `IDASolver::store_pre_discontinuity_point`).
+ * @param points Data points, ordered by time
+ * @param t Time
+ * @return Whether `t` is a discontinuity
+ */
+bool is_discontinuity(
+    std::span<IDAdtpntMem const> const points, realtype const t
+) {
+    auto const it = std::ranges::lower_bound(
+        points, t, std::ranges::less{}, [](IDAdtpntMem const p) { return p->t; }
+    );
+    return std::distance(it, points.end()) >= 2 && (*it)->t == t
+           && (*std::next(it))->t == t;
+}
+
+} // namespace
 
 // Ensure AMICI options and return codes are in sync with SUNDIALS
 static_assert((int)InternalSensitivityMethod::simultaneous == IDA_SIMULTANEOUS);
@@ -817,7 +868,15 @@ void IDASolver::reinit_b(
         = static_cast<IDAMem>(IDAGetAdjIDABmem(solver_memory_.get(), which));
     if (solver_was_called_B_)
         force_reinit_postprocess_B_ = true;
-    ida_memB->ida_tn = tB0;
+    // Below a discontinuity of the forward solution, start from the next
+    // representable time below it (see `solve_b`)
+    ida_memB->ida_tn
+        = is_discontinuity(
+              last_check_point_data(static_cast<IDAMem>(solver_memory_.get())),
+              tB0
+          )
+              ? std::nextafter(tB0, -std::numeric_limits<realtype>::infinity())
+              : tB0;
     xB_.copy(yyB0);
     dxB_.copy(ypB0);
     reset_state(ida_memB, xB_.get_nvector(), dxB_.get_nvector());
@@ -1027,9 +1086,53 @@ int IDASolver::solve_f(
 }
 
 void IDASolver::solve_b(realtype const tBout, int const itaskB) const {
-    if (force_reinit_postprocess_B_)
-        reinit_post_process_b(tBout);
-    int status = IDASolveB(solver_memory_.get(), tBout, itaskB);
+    auto const ida_mem = static_cast<IDAMem>(solver_memory_.get());
+    auto const points = last_check_point_data(ida_mem);
+    int status;
+    if (points.empty() || tBout < points.front()->t) {
+        // The backward problems leave the last check point. `IDASolveB`
+        // provides the forward data of the earlier check points.
+        if (force_reinit_postprocess_B_)
+            reinit_post_process_b(tBout);
+        status = IDASolveB(solver_memory_.get(), tBout, itaskB);
+    } else {
+        // `IDASolveB` would integrate the backward problems up to the start
+        // of the check point and interpolate the solution at `tBout`. Stop at
+        // `tBout` instead: steps past a discontinuity of the forward solution
+        // would evaluate the backward problem with the forward solution on
+        // the other side of it, and the error test may then prevent any step
+        // from reaching it. Exactly at a discontinuity, IDAS interpolates the
+        // forward solution before it, so stop at the next representable time
+        // above it instead, and start below it from the next representable
+        // time below it (see `reinit_b`).
+        auto const tstop
+            = is_discontinuity(points, tBout)
+                  ? std::nextafter(
+                        tBout, std::numeric_limits<realtype>::infinity()
+                    )
+                  : tBout;
+        if (force_reinit_postprocess_B_)
+            reinit_post_process_b(tstop);
+        // As in `IDASolveB`, which also sets the current backward problem for
+        // the wrapper functions and the time for `IDAGetB`
+        auto const ia_mem = ida_mem->ida_adj_mem;
+        status = IDA_SUCCESS;
+        for (auto idaB_mem = ia_mem->IDAB_mem; idaB_mem != nullptr;
+             idaB_mem = idaB_mem->ida_next) {
+            ia_mem->ia_bckpbCrt = idaB_mem;
+            status = IDASetStopTime(idaB_mem->IDA_mem, tstop);
+            if (status != IDA_SUCCESS)
+                throw IDAException(status, "IDASetStopTime");
+            realtype tBret;
+            status = IDASolve(
+                idaB_mem->IDA_mem, tstop, &tBret, idaB_mem->ida_yy,
+                idaB_mem->ida_yp, itaskB
+            );
+            idaB_mem->ida_tout = tBret;
+            if (status < 0)
+                break;
+        }
+    }
     solver_was_called_B_ = true;
     // This does not seem to be documented, but IDASolveB may also return
     // IDA_TSTOP_RETURN
