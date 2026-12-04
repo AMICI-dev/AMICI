@@ -416,6 +416,27 @@ TEST_F(ExpDataTest, SettersGetters) {
     );
 }
 
+TEST_F(ExpDataTest, ScalarNoiseScaleAfterClearing) {
+    ExpData edata(testModel);
+    edata.set_noise_scales(std::vector<realtype>());
+    ASSERT_TRUE(edata.get_noise_scales().empty());
+
+    // all observables at all time points
+    edata.set_noise_scales(0.1);
+    checkEqualArray(
+        edata.get_noise_scales(),
+        std::vector<realtype>(timepoints.size() * ny, 0.1), TEST_ATOL,
+        TEST_RTOL, "ObservedDataStdDev"
+    );
+    ASSERT_TRUE(edata.is_set_noise_scale(0, 0));
+    ASSERT_FALSE(edata.is_set_measurement(0, 0));
+
+    // the noise scales of single observables can be set again
+    edata.set_noise_scales(0.2, 1);
+    ASSERT_EQ(edata.get_noise_scales().at(1), 0.2);
+    ASSERT_EQ(edata.get_noise_scales().at(0), 0.1);
+}
+
 TEST_F(ExpDataTest, RngSeed) {
     ReturnData rdata(CVodeSolver(), testModel);
     rdata.y.assign(testModel.ny * testModel.nt(), 1.0);
