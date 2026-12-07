@@ -115,7 +115,7 @@ fiddy = [
     "fiddy @ git+https://github.com/ICB-DCM/fiddy.git@b6c80eef138faa85591c3b5088ddf0a1635b4a20",
 ]
 libpetab = [
-    "petab @ git+https://github.com/petab-dev/libpetab-python.git@main",
+    "petab @ git+https://github.com/petab-dev/libpetab-python.git@bes/issue630_array_condition_ids",
 ]
 # pinned: petab_sciml is still pre-release. Since PR #84 ("update_api_page"),
 # Layer/Node are no longer top-level exports (amici imports them from
