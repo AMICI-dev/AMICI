@@ -472,8 +472,8 @@ class SUNMatrixWrapper {
      * Takes time proportional to the number of index pointers and nonzero
      * entries.
      *
-     * @param dense column-major dense matrix with `rows()` rows, values are
-     * added
+     * @param dense dense matrix with `rows()` rows as a column-major array,
+     * e.g., of a `std::vector`; values are added
      * @param column_map column of `dense` for each column of this matrix, or
      * a negative value to skip that column; the identity if empty
      */

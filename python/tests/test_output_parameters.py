@@ -92,10 +92,6 @@ def _get_model_and_solver(model_module):
 
 
 @skip_on_valgrind
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
 @pytest.mark.parametrize(
     "ism",
     [

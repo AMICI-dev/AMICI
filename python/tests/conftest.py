@@ -26,6 +26,20 @@ MODEL_PRESIMULATION_XML = (
 os.environ.setdefault("AMICI_MODELS_ROOT", str(REPO_ROOT.absolute()))
 
 
+@pytest.fixture(autouse=True)
+def reset_pysb():
+    """Reset the global PySB model export state before each test.
+
+    Some tests rely on PySB exporting model components to the caller's
+    namespace. Earlier tests (e.g., importing PySB example models) may have
+    disabled exporting or left a default model. Only applies if PySB has
+    already been imported, to avoid importing PySB for unrelated tests.
+    """
+    if pysb := sys.modules.get("pysb"):
+        pysb.SelfExporter.cleanup()
+        pysb.SelfExporter.do_export = True
+
+
 @pytest.fixture(scope="session")
 def sbml_example_presimulation_module():
     """SBML example_presimulation model module fixture"""
@@ -62,7 +76,8 @@ def pysb_example_presimulation_module():
 
     fixed_parameters = ["DRUG_0", "KIN_0"]
 
-    pysb.SelfExporter.cleanup()  # reset pysb
+    # session fixtures run before the autouse `reset_pysb`, so reset here too
+    pysb.SelfExporter.cleanup()
     pysb.SelfExporter.do_export = True
 
     model_path = MODEL_PRESIMULATION_XML.parent

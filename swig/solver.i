@@ -8,6 +8,16 @@ using namespace amici;
 
 %rename(equals) operator==;
 
+// Only used internally (NaN means not set), hide from the public Python API
+%rename(_get_relative_tolerance_fsa_raw) get_relative_tolerance_fsa_raw;
+%rename(_get_absolute_tolerance_fsa_raw) get_absolute_tolerance_fsa_raw;
+%rename(_get_relative_tolerance_b_raw) get_relative_tolerance_b_raw;
+%rename(_get_absolute_tolerance_b_raw) get_absolute_tolerance_b_raw;
+%rename(_get_relative_tolerance_steady_state_raw) get_relative_tolerance_steady_state_raw;
+%rename(_get_absolute_tolerance_steady_state_raw) get_absolute_tolerance_steady_state_raw;
+%rename(_get_relative_tolerance_steady_state_sensi_raw) get_relative_tolerance_steady_state_sensi_raw;
+%rename(_get_absolute_tolerance_steady_state_sensi_raw) get_absolute_tolerance_steady_state_sensi_raw;
+
 // remove functions that use AmiVector(Array) since that class anyways cannot
 // be exposed in swig
 %ignore get_adjoint_quadrature;

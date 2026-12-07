@@ -394,10 +394,12 @@ void SUNMatrixWrapper::multiply(
 void SUNMatrixWrapper::add_to_dense(
     gsl::span<realtype> dense, gsl::span<int const> column_map
 ) const {
-    if (!matrix_ || !num_nonzeros())
+    if (!matrix_)
         return;
     if (matrix_id() != SUNMATRIX_SPARSE)
         throw std::domain_error("Not Implemented.");
+    if (!num_nonzeros())
+        return;
 
     assert(
         column_map.empty()
@@ -405,19 +407,35 @@ void SUNMatrixWrapper::add_to_dense(
     );
 
     auto const nrows = rows();
-    for (sunindextype j = 0; j < num_indexptrs(); ++j) {
-        for (auto idx = get_indexptr(j); idx < get_indexptr(j + 1); ++idx) {
-            // compressed vector j is column j for CSC and row j for CSR
-            auto const row = sparsetype() == CSC_MAT ? get_indexval(idx) : j;
-            auto const col = sparsetype() == CSC_MAT ? j : get_indexval(idx);
-            auto const dense_col
-                = column_map.empty()
-                      ? col
-                      : column_map[gsl::narrow<std::size_t>(col)];
+    auto const num_vectors = num_indexptrs();
+    // column of `dense` for a column of this matrix, negative to skip it
+    auto const dense_column
+        = [column_map](sunindextype const col) -> sunindextype {
+        return column_map.empty() ? col
+                                  : column_map[gsl::narrow<std::size_t>(col)];
+    };
+
+    if (sparsetype() == CSC_MAT) {
+        for (sunindextype col = 0; col < num_vectors; ++col) {
+            auto const dense_col = dense_column(col);
             if (dense_col < 0)
                 continue;
-            dense[gsl::narrow<std::size_t>(row + dense_col * nrows)]
-                += get_data(idx);
+            auto const offset = dense_col * nrows;
+            auto const idx_end = get_indexptr(col + 1);
+            for (auto idx = get_indexptr(col); idx < idx_end; ++idx)
+                dense[gsl::narrow<std::size_t>(get_indexval(idx) + offset)]
+                    += get_data(idx);
+        }
+    } else {
+        for (sunindextype row = 0; row < num_vectors; ++row) {
+            auto const idx_end = get_indexptr(row + 1);
+            for (auto idx = get_indexptr(row); idx < idx_end; ++idx) {
+                auto const dense_col = dense_column(get_indexval(idx));
+                if (dense_col < 0)
+                    continue;
+                dense[gsl::narrow<std::size_t>(row + dense_col * nrows)]
+                    += get_data(idx);
+            }
         }
     }
 }
@@ -774,6 +792,7 @@ void SUNMatrixWrapper::transpose(
         }
         /* row pointers */
         cumsum(gsl::make_span(C.indexptrs_, C.columns() + 1), w);
+        C.num_nonzeros_ = C.indexptrs_[C.columns()];
 
         for (sunindextype acol = 0; acol < nrows; acol++) {
             auto next_indexptr = get_indexptr(acol + 1);

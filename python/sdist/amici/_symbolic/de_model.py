@@ -85,6 +85,13 @@ IGNORE_CHAIN_RULE = {
 #  itself (see `DEModel._close_w`). These are the equations for which the
 #  chain rule via `w` is applied in Python, see `DEModel._derivative`.
 W_CLOSED = ("y", "root")
+# Equations that can be set via `DEModel._set_precomputed`, with the names
+#  of the variables that determine their shape.
+PRECOMPUTABLE = {
+    "dxdotdx_explicit": ("x", "x"),
+    "dxdotdw": ("x", "w"),
+    "dxdotdp_explicit": ("x", "p"),
+}
 
 __all__ = [
     "DEModel",
@@ -758,6 +765,32 @@ class DEModel:
             matrix of symbolic formulas
         """
         return self._substitute_splines_for_eq(name, self._eq_raw(name))
+
+    def _set_precomputed(self, name: str, value: sp.MatrixBase) -> None:
+        """
+        Set the formulas of an equation instead of computing them.
+
+        `value` must be mathematically equal to what :meth:`eq` would
+        compute. It is used as is, without simplification.
+        Must be called before the equation is computed. The model components
+        must not be changed afterwards.
+
+        :param name:
+            name of the equation, one of ``PRECOMPUTABLE``
+
+        :param value:
+            the formulas
+        """
+        if name not in PRECOMPUTABLE:
+            raise ValueError(f"Equation {name!r} can't be precomputed.")
+        if name in self._eqs:
+            raise RuntimeError(f"Equation {name!r} was already computed.")
+        shape = tuple(len(self.sym(var)) for var in PRECOMPUTABLE[name])
+        if value.shape != shape:
+            raise ValueError(
+                f"Expected shape {shape} for {name!r}, got {value.shape}."
+            )
+        self._eqs[name] = value
 
     def _substitute_splines_for_eq(
         self, name: str, raw: sp.Matrix | list[sp.Matrix]

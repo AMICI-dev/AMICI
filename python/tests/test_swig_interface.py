@@ -1210,6 +1210,66 @@ def test_pickle_solver():
         )
 
 
+@pytest.mark.parametrize(
+    "create_solver",
+    [CVodeSolver, IDASolver, lambda: SolverPtr(CVodeSolver())],
+    ids=["CVodeSolver", "IDASolver", "SolverPtr"],
+)
+def test_solver_settings_unset_tolerances(create_solver):
+    """Unset tolerances remain derived after pickling and settings copies."""
+    solver = create_solver()
+    settings = get_solver_settings(solver)
+    assert settings["relative_tolerance_fsa"] is None
+    assert settings["absolute_tolerance_steady_state"] is None
+    # settings of default solvers are comparable
+    assert settings == get_solver_settings(create_solver())
+
+    solver_set = create_solver()
+    set_solver_settings(solver_set, settings)
+    for other in (
+        solver.clone(),
+        pickle.loads(pickle.dumps(solver)),
+        solver_set,
+    ):
+        other.set_relative_tolerance(1e-4)
+        other.set_absolute_tolerance(1e-10)
+        assert other.get_relative_tolerance_fsa() == 1e-4
+        assert other.get_absolute_tolerance_b() == 1e-10
+        assert other.get_relative_tolerance_steady_state() == pytest.approx(
+            1e-4 * other.get_steady_state_tolerance_factor()
+        )
+        assert other.get_absolute_tolerance_steady_state_sensi() == (
+            pytest.approx(
+                1e-10 * other.get_steady_state_sensi_tolerance_factor()
+            )
+        )
+
+    # explicitly set tolerances can be reset to "not set"
+    solver.set_relative_tolerance_b(1e-3)
+    assert get_solver_settings(solver)["relative_tolerance_b"] == 1e-3
+    set_solver_settings(solver, {"relative_tolerance_b": None})
+    assert np.isnan(solver._get_relative_tolerance_b_raw())
+    assert solver.get_relative_tolerance_b() == solver.get_relative_tolerance()
+
+
+@pytest.mark.parametrize(
+    "setter,value",
+    [
+        ("set_relative_tolerance", np.nan),
+        ("set_absolute_tolerance", np.inf),
+        ("set_relative_tolerance_fsa", np.inf),
+        ("set_absolute_tolerance_steady_state", np.inf),
+        ("set_steady_state_tolerance_factor", np.nan),
+        ("set_relative_tolerance_quadratures", np.nan),
+        ("set_absolute_tolerance_b", -1.0),
+    ],
+)
+def test_invalid_tolerances(setter, value):
+    solver = CVodeSolver()
+    with pytest.raises(RuntimeError, match="non-negative number"):
+        getattr(solver, setter)(value)
+
+
 @skip_on_valgrind
 def test_fsa_settings_after_simulation_without_states(tmp_path):
     """Test changing sensitivity settings after a simulation of a model
@@ -1259,11 +1319,6 @@ def test_fsa_settings_after_simulation_without_states(tmp_path):
 
 
 @skip_on_valgrind
-@pytest.mark.filterwarnings(
-    # https://github.com/AMICI-dev/AMICI/issues/18
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
 def test_adjoint_without_states(tmp_path):
     """Test adjoint sensitivities for a model without state variables."""
     from amici.importers.antimony import antimony2amici

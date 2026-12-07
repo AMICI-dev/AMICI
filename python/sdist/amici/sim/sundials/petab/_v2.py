@@ -235,26 +235,58 @@ class ExperimentManager:
         self._original_k = np.array(model0.get_fixed_parameters())
 
     def create_edatas(
-        self, problem_parameters: dict[str, float] | None = None
+        self,
+        problem_parameters: dict[str, float] | None = None,
+        experiment_ids: Sequence[str] | None = None,
     ) -> list[amici.sim.sundials.ExpData]:
-        """Create ExpData objects for all experiments.
+        """Create ExpData objects for all or the given experiments.
 
         :param problem_parameters:
             Optional dictionary of problem parameters to apply to the
             `ExpData` objects, on the scales given by :attr:`parameter_scales`.
             If `None`, the nominal parameters of the PEtab problem are used.
+        :param experiment_ids:
+            IDs of the experiments to create `ExpData` objects for.
+            If `None`, all experiments of the PEtab problem are used.
         :return:
             The created `ExpData` objects, in the order of the experiments
-            in the PEtab problem.
+            in the PEtab problem, or in the order of `experiment_ids`.
         """
         if problem_parameters is None:
             problem_parameters = self.scale_parameters(
                 self._petab_problem.get_x_nominal_dict()
             )
+        experiments = (
+            self._petab_problem.experiments
+            if experiment_ids is None
+            else [
+                self._id_to_experiment[experiment_id]
+                for experiment_id in self._check_experiment_ids(experiment_ids)
+            ]
+        )
         return [
             self.create_edata(experiment, problem_parameters)
-            for experiment in self._petab_problem.experiments
+            for experiment in experiments
         ]
+
+    def _check_experiment_ids(
+        self, experiment_ids: Sequence[str]
+    ) -> list[str]:
+        """Check that the given experiment IDs exist and are unique.
+
+        :param experiment_ids: The experiment IDs to check.
+        :return: The experiment IDs, as a list.
+        """
+        experiment_ids = list(experiment_ids)
+        if unknown := [
+            experiment_id
+            for experiment_id in experiment_ids
+            if experiment_id not in self._id_to_experiment
+        ]:
+            raise ValueError(f"Unknown experiment IDs: {unknown}")
+        if len(set(experiment_ids)) != len(experiment_ids):
+            raise ValueError("Experiment IDs must be unique.")
+        return experiment_ids
 
     def create_edata(
         self,
@@ -888,8 +920,11 @@ class PetabSimulator:
     """
     Simulator for PEtab2 problems.
 
-    This class is used to simulate all experiments of a given PEtab problem
-    using a given AMICI model and solver, and to aggregate the results.
+    This class is used to simulate all experiments of a given PEtab problem,
+    or a subset of them (see :attr:`experiment_ids`), using a given AMICI
+    model and solver, and to aggregate the results. Results for disjoint
+    subsets of the experiments add up to those for their union, e.g., to
+    distribute the experiments across processes.
 
     The :class:`amici.sim.sundials.ExpData` objects for the experiments are
     created by the first call to :meth:`simulate` and reused by all subsequent
@@ -903,7 +938,7 @@ class PetabSimulator:
         *,
         solver: amici.sim.sundials.Solver | None = None,
         num_threads: int = 1,
-        # TODO: allow selecting specific experiments?
+        experiment_ids: Sequence[str] | None = None,
     ):
         """
         Initialize the simulator.
@@ -916,6 +951,9 @@ class PetabSimulator:
         :param num_threads:
             The number of threads to use for parallel simulation of experiments.
             Only relevant if multiple experiments are present in the PEtab problem.
+        :param experiment_ids:
+            IDs of the experiments to simulate (see :attr:`experiment_ids`).
+            If `None`, all experiments of the PEtab problem are simulated.
         """
         self._petab_problem: v2.Problem = em.petab_problem
         self._model = em.model
@@ -935,6 +973,33 @@ class PetabSimulator:
         #  `ExperimentManager.apply_parameters`, they only depend on the
         #  (immutable) PEtab problem and the model.
         self._edatas: list[amici.sim.sundials.ExpData] | None = None
+        self._experiment_ids: list[str] | None = None
+        self.experiment_ids = experiment_ids
+
+    @property
+    def experiment_ids(self) -> list[str]:
+        """IDs of the simulated experiments, in the order of the simulation
+        results.
+
+        By default, all experiments of the PEtab problem. Assign `None` to
+        simulate all experiments again.
+        """
+        if self._experiment_ids is None:
+            return [
+                experiment.id for experiment in self._petab_problem.experiments
+            ]
+        return list(self._experiment_ids)
+
+    @experiment_ids.setter
+    def experiment_ids(self, experiment_ids: Sequence[str] | None) -> None:
+        if experiment_ids is not None:
+            experiment_ids = self._exp_man._check_experiment_ids(
+                experiment_ids
+            )
+        if experiment_ids != self._experiment_ids:
+            self._experiment_ids = experiment_ids
+            # created for the previous selection
+            self._edatas = None
 
     @property
     def model(self) -> amici.sim.sundials.Model:
@@ -955,7 +1020,7 @@ class PetabSimulator:
         self, problem_parameters: dict[str, float] = None
     ) -> PetabSimulationResult:
         # TODO params: dict|np.ndarray|None?
-        """Simulate all experiments of the given PEtab problem.
+        """Simulate the selected experiments (see :attr:`experiment_ids`).
 
         :param problem_parameters:
             Values of the PEtab problem parameters, on the scales given by
@@ -981,7 +1046,9 @@ class PetabSimulator:
         problem_parameters = problem_parameters_default | problem_parameters
 
         if self._edatas is None:
-            self._edatas = self._exp_man.create_edatas(problem_parameters)
+            self._edatas = self._exp_man.create_edatas(
+                problem_parameters, experiment_ids=self._experiment_ids
+            )
         else:
             for edata in self._edatas:
                 self._exp_man.apply_parameters(
