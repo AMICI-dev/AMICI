@@ -191,7 +191,8 @@ class SimulationParameters {
     std::vector<ParameterScaling> pscale;
 
     /**
-     * @brief Parameter indices w.r.t. which to compute sensitivities
+     * @brief Parameter indices w.r.t. which to compute sensitivities, each
+     * at most once
      */
     std::vector<int> plist;
 

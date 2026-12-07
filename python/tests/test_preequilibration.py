@@ -99,7 +99,7 @@ def preeq_fixture(pysb_example_presimulation_module):
         [0, 1, 2, 3, 4, 5],
         [5, 3, 2, 0, 4, 1],
         [1, 2, 3, 4, 5],
-        [1, 1, 1],
+        [1],
     ]
 
     return (
@@ -208,6 +208,15 @@ def test_parameter_reordering(preeq_fixture):
                 rtol=1e-6,
                 err_msg=str(dict(variable="sx", plist=plist, p_index=p_index)),
             )
+
+
+def test_parameter_list_duplicates(preeq_fixture):
+    """A parameter index must not occur more than once"""
+    model = preeq_fixture[0]
+    plist = model.get_parameter_list()
+    with pytest.raises(RuntimeError, match="unique"):
+        model.set_parameter_list([1, 1, 1])
+    assert model.get_parameter_list() == plist
 
 
 def test_data_replicates(preeq_fixture):

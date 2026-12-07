@@ -7,7 +7,6 @@
 #include "amici/sundials_matrix_wrapper.h"
 
 #include <cmath>
-#include <utility>
 #include <vector>
 
 namespace amici {
@@ -153,7 +152,6 @@ struct ModelStateDerived {
         , dJydp_observable_(other.dJydp_observable_)
         , plist_index_(other.plist_index_)
         , plist_index_for_(other.plist_index_for_)
-        , plist_duplicates_(other.plist_duplicates_)
         , w_vector_(other.w_vector_)
         , w_vector_tmp_(other.w_vector_tmp_)
         , w_vector_tmp2_(other.w_vector_tmp2_) {
@@ -509,12 +507,6 @@ struct ModelStateDerived {
 
     /** Parameter list for which `plist_index_` was computed */
     std::vector<int> plist_index_for_;
-
-    /**
-     * Duplicate parameter list entries, as (position, position of the first
-     * occurrence), for the parameter list `plist_index_for_`
-     */
-    std::vector<std::pair<int, int>> plist_duplicates_;
 
     /** Temporary storage of a vector-`dxdotdw` product (dimension: `nw`) */
     std::vector<realtype> w_vector_;

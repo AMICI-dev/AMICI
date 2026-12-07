@@ -1171,6 +1171,16 @@ void Model::set_parameter_list(std::vector<int> const& plist) {
         })) {
         throw AmiException("Indices in plist must be in [0..np]");
     }
+    std::vector<bool> selected(np, false);
+    for (auto const idx : plist) {
+        if (selected[idx])
+            throw AmiException(
+                "Indices in plist must be unique, but %i occurs more than "
+                "once",
+                idx
+            );
+        selected[idx] = true;
+    }
     state_.plist = plist;
 
     initialize_vectors();
@@ -1389,7 +1399,6 @@ void Model::get_observable_sensitivity(
         );
     }
     derived_state_.dydp_.add_to_dense(sy, plist_index());
-    copy_duplicate_plist_columns(sy, ny);
 
     if (always_check_finite_)
         check_finite(sy, ModelQuantity::sy, nplist());
@@ -1409,7 +1418,6 @@ void Model::get_observable_sigma_sensitivity(
     fdsigmaydp(it, edata);
     std::ranges::fill(ssigmay, 0.0);
     derived_state_.dsigmaydp_.add_to_dense(ssigmay, plist_index());
-    copy_duplicate_plist_columns(ssigmay, ny);
 
     // ssigmay = dsigmaydy*(dydx_solver*sx+dydp)+dsigmaydp
     //         = dsigmaydy*sy+dsigmaydp
@@ -2873,7 +2881,6 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
         );
         dJydp_observable.add_to_dense(derived_state_.dJydp_, index);
     }
-    copy_duplicate_plist_columns(derived_state_.dJydp_, nJ);
 }
 
 void Model::fdJydx(int const it, AmiVector const& x, ExpData const& edata) {
@@ -2906,25 +2913,11 @@ gsl::span<int const> Model::plist_index() {
     auto& index = derived_state_.plist_index_;
     if (derived_state_.plist_index_for_ != state_.plist) {
         index.assign(np(), -1);
-        derived_state_.plist_duplicates_.clear();
-        for (int iplist = 0; iplist < nplist(); ++iplist) {
-            auto& first = index.at(plist(iplist));
-            if (first < 0)
-                first = iplist;
-            else
-                derived_state_.plist_duplicates_.emplace_back(iplist, first);
-        }
+        for (int iplist = 0; iplist < nplist(); ++iplist)
+            index.at(plist(iplist)) = iplist;
         derived_state_.plist_index_for_ = state_.plist;
     }
     return index;
-}
-
-void Model::copy_duplicate_plist_columns(gsl::span<realtype> dense, int nrows) {
-    plist_index();
-    for (auto const& [iplist, first] : derived_state_.plist_duplicates_) {
-        auto const source = column(dense, first, nrows);
-        std::ranges::copy(source, column(dense, iplist, nrows).begin());
-    }
 }
 
 void Model::fz(int const ie, realtype const t, AmiVector const& x) {
