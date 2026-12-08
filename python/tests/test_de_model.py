@@ -2,7 +2,12 @@ import libsbml
 import pytest
 import sympy as sp
 from amici import MeasurementChannel, SbmlImporter
-from amici._symbolic.de_model_components import Event, FreeParameter
+from amici._symbolic.de_model_components import (
+    DifferentialState,
+    Event,
+    Expression,
+    FreeParameter,
+)
 from amici.importers.antimony import antimony2sbml
 from amici.importers.sbml.splines import CubicHermiteSpline
 from amici.importers.utils import (
@@ -49,7 +54,6 @@ def _build_spline_model(*, with_spline_dependent_event: bool):
     model = importer._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_x", formula="x")],
     )
-    model.generate_basic_variables()
     return model
 
 
@@ -302,7 +306,6 @@ def _build_event_model(trigger: str):
     model = SbmlImporter(sbml_model)._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_y", formula="y")],
     )
-    model.generate_basic_variables()
     return model
 
 
@@ -398,7 +401,6 @@ def test_event_ordering_consistent_across_classifications():
     model = SbmlImporter(sbml_model)._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_y", formula="y")],
     )
-    model.generate_basic_variables()
 
     static_syms = model.static_symbols
     iroot_events = [
@@ -679,3 +681,77 @@ def test_output_parameter_observables():
     # the remaining parameters enter via the dynamics, the initial
     #  conditions, or the event triggers and assignments
     assert len(par_ids) == 12
+
+
+def test_finalize_regenerates_symbols():
+    """Symbols, values, and names generated before `finalize()` are
+    regenerated to reflect the final model."""
+    from amici._symbolic.de_model import DEModel
+
+    k, x1, x2 = sp.symbols("k x1 x2")
+    de_model = DEModel()
+    de_model.add_component(FreeParameter(symbol=k, name="k", value=1.0))
+    for x in (x1, x2):
+        de_model.add_component(
+            DifferentialState(symbol=x, name=str(x), init=1.0, dt=-k * x)
+        )
+    assert de_model.sym("x") == sp.Matrix([x1, x2])
+    assert de_model.sym("w") == sp.Matrix()
+    assert de_model.name("w") == []
+    assert de_model.val("p") == [1.0]
+
+    de_model.add_conservation_law(x1, sp.Symbol("tcl_x1"), {x1: 1, x2: 1})
+    de_model.add_component(
+        FreeParameter(symbol=sp.Symbol("k2"), name="k2", value=2.0)
+    )
+    de_model.finalize()
+    assert de_model.sym("x") == sp.Matrix([x2])
+    assert de_model.sym("w") == sp.Matrix([x1])
+    assert de_model.name("w") == ["x1"]
+    assert de_model.val("p") == [1.0, 2.0]
+
+
+def test_finalize():
+    """The model structure can only be changed before `finalize()`, and
+    equations can only be computed afterwards."""
+    from amici._symbolic.de_model import DEModel
+
+    k, w1, x1, x2 = sp.symbols("k w1 x1 x2")
+    de_model = DEModel()
+    de_model.add_component(FreeParameter(symbol=k, name="k", value=1.0))
+    for x in (x1, x2):
+        de_model.add_component(
+            DifferentialState(symbol=x, name=str(x), init=1.0, dt=-k * x)
+        )
+    de_model.add_component(Expression(symbol=w1, name="w1", value=2 * k))
+    with pytest.raises(RuntimeError, match="before `finalize\\(\\)`"):
+        de_model.eq("w")
+    with pytest.raises(RuntimeError, match="before `finalize\\(\\)`"):
+        de_model._set_precomputed("dxdotdp_explicit", sp.zeros(2, 1))
+
+    de_model.finalize()
+    assert de_model.eq("w") == sp.Matrix([2 * k])
+    de_model._set_precomputed("dxdotdp_explicit", sp.zeros(2, 1))
+
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_component(
+            FreeParameter(symbol=sp.Symbol("k2"), name="k2", value=1.0)
+        )
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.toposort_expressions()
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_conservation_law(x1, sp.Symbol("tcl_x1"), {x1: 1, x2: 1})
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_spline(
+            CubicHermiteSpline(
+                sbml_id="spl", nodes=[0, 1], values_at_nodes=[0, 1]
+            ),
+            sp.Symbol("spl"),
+        )
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.parse_events()
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model._process_hybridization({})
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.finalize()
+    assert de_model.num_par() == 1

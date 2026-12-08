@@ -723,7 +723,6 @@ def test_static_and_dynamic_expression_chains(tempdir):
     de_model = sbml_importer._build_ode_model(
         observation_model=[MC("obs_a", formula="A"), MC("obs_b", formula="B")]
     )
-    de_model.generate_basic_variables()
     de_model.eq("dwdw")
     w_ids = list(map(str, de_model.sym("w")))
     static_ids = {w_ids[i] for i in de_model.static_indices("w")}

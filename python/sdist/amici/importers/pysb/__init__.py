@@ -655,7 +655,7 @@ def ode_model_from_pysb_importer(
     for event in _events or []:
         ode.add_component(event)
 
-    ode.generate_basic_variables()
+    ode.finalize()
 
     _process_stoichiometric_matrix(
         model,

@@ -811,7 +811,7 @@ class SbmlImporter:
         self._process_sbml_rate_of(ode_model)
 
         # fill in 'self._sym' based on prototypes and components in ode_model
-        ode_model.generate_basic_variables()
+        ode_model.finalize()
 
         return ode_model
 
