@@ -134,7 +134,7 @@ petab-sciml-torch = [
 # pysb doesn't downgrade sympy.
 petab-test-suite = [
     {include-group = "pysb-dev"},
-    "petabtests @ git+https://github.com/PEtab-dev/petab_test_suite@bcd48485536e83d97fd765b5d4f6879ca34449b3",
+    "petabtests @ git+https://github.com/PEtab-dev/petab_test_suite@ea4203023e380dc0464e365977e76222bdf2f0ee",
 ]
 # Pre-v2 test suite with PySB cases using PEtab v1 tables.
 # TODO: remove together with PEtab v1 PySB support (#3541)

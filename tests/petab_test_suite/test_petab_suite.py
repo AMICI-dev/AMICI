@@ -59,6 +59,19 @@ def test_case(case, model_type, version, jax):
             "value that is inherently different from (but consistent "
             "with LLH matching) the v1-format ground truth."
         )
+    if (
+        petabtests.test_id_str(case) == "0023"
+        and model_type == "sbml"
+        and version == "v1.0.0"
+    ):
+        try:
+            _test_case(case, model_type, version, jax)
+        except AssertionError:
+            pytest.xfail(
+                "Initial assignments to parameters are re-evaluated after "
+                "preequilibration (#3702)."
+            )
+        pytest.fail("Case 0023 passed unexpectedly. Remove the xfail.")
     try:
         _test_case(case, model_type, version, jax)
     except Exception as e:

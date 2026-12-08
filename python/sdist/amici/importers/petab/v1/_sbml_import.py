@@ -1,13 +1,16 @@
 import logging
+import math
 import os
 import re
 from _collections import OrderedDict
+from collections.abc import Mapping
 from itertools import chain
 from pathlib import Path
 
 import libsbml
 import petab.v1 as petab
 import sympy as sp
+from petab.v1.C import CONDITION_NAME, NOMINAL_VALUE
 from petab.v1.models import MODEL_TYPE_SBML
 from petab.v2.math import sympify_petab
 from sbmlmath import sbml_math_to_sympy
@@ -372,6 +375,10 @@ def import_model_sbml(
             "the problem and try again."
         )
 
+    _remove_parameter_initial_assignments(
+        sbml_model, _get_parameters_with_replaced_ia(petab_problem)
+    )
+
     observation_model = get_observation_model(petab_problem.observable_df)
 
     logger.info(f"Number of observables: {len(observation_model)}")
@@ -484,6 +491,102 @@ def _add_global_parameter(
     return p
 
 
+def _get_parameters_with_replaced_ia(
+    petab_problem: petab.Problem,
+) -> dict[str, float | None]:
+    """Get the SBML parameters whose initial assignments PEtab replaces.
+
+    Following the PEtab v2 semantics, parameter table values and condition
+    table values of model parameters replace their initial assignments.
+    Condition table columns are only considered for non-numeric initial
+    assignments, since parameters with numeric initial assignments are
+    handled as parameters anyway.
+
+    :param petab_problem: The PEtab problem with an SBML model.
+    :return: The parameter IDs, mapped to their nominal values from the
+        parameter table, if any.
+    :raises NotImplementedError: If the initial assignment of a parameter
+        would only be replaced for some conditions, i.e., if only some of
+        its condition table values are empty.
+    """
+    sbml_model = petab_problem.model.sbml_model
+
+    def has_ia(par_id: str) -> bool:
+        return (
+            sbml_model.getParameter(par_id) is not None
+            and sbml_model.getInitialAssignmentBySymbol(par_id) is not None
+        )
+
+    result = {}
+    # TODO: with libpetab>=0.12.0, use
+    #  `petab.v1.sbml.get_replaced_initial_assignment_targets` for the
+    #  parameter table part
+    if (parameter_df := petab_problem.parameter_df) is not None:
+        for par_id in parameter_df.index:
+            if has_ia(par_id):
+                nominal_value = (
+                    parameter_df.at[par_id, NOMINAL_VALUE]
+                    if NOMINAL_VALUE in parameter_df
+                    else None
+                )
+                result[par_id] = nominal_value
+
+    if (condition_df := petab_problem.condition_df) is not None:
+        for par_id in condition_df.columns:
+            if (
+                par_id == CONDITION_NAME
+                or par_id in result
+                or not has_ia(par_id)
+                or petab_problem.model.is_state_variable(par_id)
+            ):
+                continue
+            # Parameters with numeric initial assignments are kept as
+            #  parameters anyway, and empty values refer to the value of the
+            #  initial assignment.
+            ia = sbml_model.getInitialAssignmentBySymbol(par_id)
+            if sbml_math_to_sympy(ia, ignore_units=True).evalf().is_Number:
+                continue
+            is_empty = condition_df[par_id].isna()
+            if is_empty.all():
+                # the initial assignment applies in all conditions
+                continue
+            if is_empty.any():
+                raise NotImplementedError(
+                    "Empty condition table values are not supported for "
+                    "parameters with a non-numeric initial assignment, "
+                    f"unless all values are empty: `{par_id}`."
+                )
+            result[par_id] = None
+
+    return result
+
+
+def _remove_parameter_initial_assignments(
+    sbml_model: libsbml.Model, parameters: Mapping[str, float | None]
+) -> None:
+    """Remove the initial assignments of the given SBML parameters.
+
+    :param sbml_model: The SBML model to modify.
+    :param parameters: The IDs of the parameters whose initial assignments
+        are to be removed, mapped to the values to set for those parameters,
+        or ``None`` to keep their current values.
+    """
+    for par_id, value in parameters.items():
+        if (
+            (par := sbml_model.getParameter(par_id)) is None
+            # rule targets can't be set by PEtab
+            or sbml_model.getRuleByVariable(par_id) is not None
+            or sbml_model.removeInitialAssignment(par_id) is None
+        ):
+            continue
+        logger.debug(
+            f"Removed the initial assignment of `{par_id}`. "
+            "Its value is set by the PEtab problem."
+        )
+        if value is not None and not math.isnan(value):
+            par.setValue(value)
+
+
 def _get_fixed_parameters_sbml(
     petab_problem: petab.Problem,
     non_estimated_parameters_as_constants=True,
@@ -533,13 +636,17 @@ def _get_fixed_parameters_sbml(
         petab_problem, non_estimated_parameters_as_constants
     )
 
-    # exclude targets of rules or initial assignments that are not numbers
+    # exclude targets of rules or initial assignments that are not numbers,
+    #  unless the initial assignments are replaced by the PEtab problem
     sbml_model = petab_problem.model.sbml_model
+    replaced_ia = _get_parameters_with_replaced_ia(petab_problem)
 
     for fixed_parameter in fixed_parameters.copy():
         # check global parameters
         if sbml_model.getRuleByVariable(fixed_parameter):
             fixed_parameters.remove(fixed_parameter)
+            continue
+        if fixed_parameter in replaced_ia:
             continue
         if ia := sbml_model.getInitialAssignmentBySymbol(fixed_parameter):
             sym_math = sbml_math_to_sympy(ia, ignore_units=True)

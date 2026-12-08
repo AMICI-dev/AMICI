@@ -1,5 +1,7 @@
 """Tests related to amici.petab_import"""
 
+from pathlib import Path
+
 import libsbml
 import pandas as pd
 import pytest
@@ -112,6 +114,202 @@ def test_get_fixed_parameters(get_fixed_parameters_model):
             petab_problem, non_estimated_parameters_as_constants=False
         )
     ) == {"p1", "p5", "p6"}
+
+
+@skip_on_valgrind
+def test_petab_values_replace_initial_assignments(
+    get_fixed_parameters_model, tempdir
+):
+    """Condition table and parameter table values of parameters replace
+    their initial assignments."""
+    from amici.importers.petab.v1 import import_petab_problem
+    from amici.importers.petab.v1._sbml_import import (
+        _get_fixed_parameters_sbml as get_fixed_parameters,
+    )
+    from amici.importers.petab.v1._sbml_import import (
+        _get_parameters_with_replaced_ia,
+        import_model_sbml,
+    )
+    from amici.importers.sbml import SymbolId
+    from amici.sim.sundials.petab.v1 import RDATAS, simulate_petab
+    from petab.v1.models.sbml_model import SbmlModel
+
+    _, sbml_model = get_fixed_parameters_model
+    assert sbml_model.getInitialAssignmentBySymbol("p7") is not None
+
+    def create_problem(condition_df=None, parameter_df=None, **kwargs):
+        condition_df = petab.get_condition_df(
+            pd.DataFrame({petab.CONDITION_ID: ["c0"]})
+            if condition_df is None
+            else condition_df
+        )
+        if parameter_df is None:
+            parameter_df = petab.get_parameter_df(
+                pd.DataFrame(
+                    {
+                        petab.PARAMETER_ID: ["p1"],
+                        petab.ESTIMATE: [1],
+                        petab.NOMINAL_VALUE: [1.0],
+                        petab.PARAMETER_SCALE: [petab.LIN],
+                        petab.LOWER_BOUND: [0.1],
+                        petab.UPPER_BOUND: [10.0],
+                    }
+                )
+            )
+        return petab.Problem(
+            model=SbmlModel(sbml_model),
+            condition_df=condition_df,
+            parameter_df=parameter_df,
+            observable_df=petab.get_observable_df(
+                pd.DataFrame(
+                    {
+                        petab.OBSERVABLE_ID: ["obs_p7"],
+                        petab.OBSERVABLE_FORMULA: ["p7"],
+                        petab.NOISE_FORMULA: [1.0],
+                    }
+                )
+            ),
+            **kwargs,
+        )
+
+    # condition table
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, 3.0]}
+        )
+    )
+    assert _get_parameters_with_replaced_ia(problem) == {"p7": None}
+    assert "p7" in get_fixed_parameters(problem)
+    importer = import_model_sbml(
+        problem,
+        model_name="petab_ia_replaced",
+        output_dir=tempdir,
+        validate=False,
+        compile=False,
+        generate_sensitivity_code=False,
+    )
+    assert "p7" in {
+        str(s) for s in importer._symbols[SymbolId.FIXED_PARAMETER]
+    }
+    assert "p7" not in {str(s) for s in importer._symbols[SymbolId.EXPRESSION]}
+    # the input model is unchanged
+    assert sbml_model.getInitialAssignmentBySymbol("p7") is not None
+
+    # parametric condition table override with an estimated parameter
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, "p1"]}
+        )
+    )
+    assert _get_parameters_with_replaced_ia(problem) == {"p7": None}
+    assert "p7" not in get_fixed_parameters(problem)
+    importer = import_model_sbml(
+        problem,
+        model_name="petab_ia_replaced_parametric",
+        output_dir=tempdir,
+        validate=False,
+        compile=False,
+        generate_sensitivity_code=False,
+    )
+    assert "p7" in {str(s) for s in importer._symbols[SymbolId.FREE_PARAMETER]}
+
+    # NaN would refer to the model value
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, float("nan")]}
+        )
+    )
+    with pytest.raises(NotImplementedError, match="p7"):
+        _get_parameters_with_replaced_ia(problem)
+
+    # only NaN: the initial assignment applies in all conditions
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p7": [float("nan")] * 2}
+        )
+    )
+    assert _get_parameters_with_replaced_ia(problem) == {}
+    assert "p7" not in get_fixed_parameters(problem)
+
+    # NaN is fine for numeric initial assignments: they are kept
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p6": [2.0, float("nan")]}
+        )
+    )
+    assert _get_parameters_with_replaced_ia(problem) == {}
+    assert "p6" in get_fixed_parameters(problem)
+
+    # parameter table, with `p7` fixed or estimated
+    for estimate_p7 in (0, 1):
+        problem = create_problem(
+            parameter_df=petab.get_parameter_df(
+                pd.DataFrame(
+                    {
+                        petab.PARAMETER_ID: ["p6", "p7"],
+                        petab.ESTIMATE: [0, estimate_p7],
+                        petab.NOMINAL_VALUE: [4.0, 5.0],
+                    }
+                )
+            )
+        )
+        assert _get_parameters_with_replaced_ia(problem) == {
+            "p6": 4.0,
+            "p7": 5.0,
+        }
+        fixed_par_ids = set(get_fixed_parameters(problem))
+        assert "p6" in fixed_par_ids
+        assert ("p7" in fixed_par_ids) is not bool(estimate_p7)
+        importer = import_model_sbml(
+            problem,
+            model_name="petab_ia_replaced_par_table",
+            output_dir=tempdir,
+            validate=False,
+            compile=False,
+            generate_sensitivity_code=False,
+        )
+        fixed_pars = {
+            str(s): v
+            for s, v in importer._symbols[SymbolId.FIXED_PARAMETER].items()
+        }
+        free_pars = {
+            str(s): v
+            for s, v in importer._symbols[SymbolId.FREE_PARAMETER].items()
+        }
+        assert fixed_pars["p6"]["value"] == 4.0
+        p7_symbols = free_pars if estimate_p7 else fixed_pars
+        assert p7_symbols["p7"]["value"] == 5.0
+        assert "p7" not in {
+            str(s) for s in importer._symbols[SymbolId.EXPRESSION]
+        }
+        assert sbml_model.getInitialAssignmentBySymbol("p7") is not None
+
+    # simulate: the condition table values are used
+    problem = create_problem(
+        condition_df=pd.DataFrame(
+            {petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, 3.0]}
+        ),
+        measurement_df=petab.get_measurement_df(
+            pd.DataFrame(
+                {
+                    petab.OBSERVABLE_ID: ["obs_p7"] * 2,
+                    petab.SIMULATION_CONDITION_ID: ["c0", "c1"],
+                    petab.TIME: [1.0] * 2,
+                    petab.MEASUREMENT: [0.0] * 2,
+                }
+            )
+        ),
+    )
+    amici_model = import_petab_problem(
+        problem,
+        output_dir=Path(tempdir, "petab_ia_replaced_sim"),
+        model_name="petab_ia_replaced_sim",
+        generate_sensitivity_code=False,
+    )
+    rdatas = simulate_petab(petab_problem=problem, amici_model=amici_model)[
+        RDATAS
+    ]
+    assert [rdata.y[0, 0] for rdata in rdatas] == [2.0, 3.0]
 
 
 @skip_on_valgrind
