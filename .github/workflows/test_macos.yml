@@ -1,0 +1,203 @@
+name: macOS Tests
+# macOS runners are scarce, so these tests run nightly, on release branches,
+#  on request, and on pull requests labeled `macos`.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    branches:
+      - 'release*'
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    # No `opened`: labels set when opening a pull request also trigger
+    #  `labeled`, which would duplicate the run
+    types: [synchronize, reopened, labeled]
+
+jobs:
+  macos_cpp_py:
+    name: Tests MacOS C++/Python
+    # For pull requests, only if labeled `macos`, and not when another label
+    #  is added
+    if: >-
+      github.event_name != 'pull_request'
+      || (
+        contains(github.event.pull_request.labels.*.name, 'macos')
+        && (github.event.action != 'labeled'
+            || github.event.label.name == 'macos')
+      )
+    runs-on: macos-latest
+    env:
+      PYTHONFAULTHANDLER: "1"
+
+    steps:
+    - uses: dweindl/gha-runner-diagnostics@v1
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+
+    - uses: actions/checkout@v7
+      with:
+        lfs: true
+
+    - run: git fetch --prune --unshallow
+
+    - name: Install dependencies
+      uses: ./.github/actions/install-macos-dependencies
+
+    - name: homebrew
+      run: brew install cppcheck
+
+    - name: Set up BioNetGen
+      uses: ./.github/actions/setup-bionetgen
+
+    - name: Build AMICI
+      run: scripts/buildAll.sh
+
+    - name: Install python package
+      run: scripts/installAmiciSource.sh
+
+    - name: cppcheck
+      run: scripts/run-cppcheck.sh
+
+    - name: C++ tests
+      run: scripts/run-cpp-tests.sh
+
+    - name: Get Pooch Cache Directory
+      id: get-pooch-cache
+      run: |
+        echo "pooch-cache=$(source venv/bin/activate && python -c 'import pooch; print(pooch.os_cache("pooch"))')" >> $GITHUB_ENV
+
+    - name: Cache Pooch Directory
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.pooch-cache }}
+        key: ${{ runner.os }}-py${{ matrix.python-version }}-${{ github.job }}
+
+    - name: Python tests
+      run: |
+        scripts/run-python-tests.sh \
+          test_pregenerated_models.py \
+          test_splines_short.py \
+          test_misc.py
+
+  macos_python:
+    name: Tests MacOS Python
+    # same condition as for macos_cpp_py
+    if: >-
+      github.event_name != 'pull_request'
+      || (
+        contains(github.event.pull_request.labels.*.name, 'macos')
+        && (github.event.action != 'labeled'
+            || github.event.label.name == 'macos')
+      )
+    runs-on: macos-latest
+    env:
+      PYTHONFAULTHANDLER: "1"
+
+    steps:
+    - uses: dweindl/gha-runner-diagnostics@v1
+
+    - name: Cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/Library/Caches/pooch
+        key: ${{ runner.os }}-py${{ matrix.python-version }}-${{ github.job }}
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12"
+
+    - uses: actions/checkout@v7
+      with:
+        lfs: true
+    - run: git fetch --prune --unshallow
+
+    - name: Install dependencies
+      uses: ./.github/actions/install-macos-dependencies
+
+    - name: Set up ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ${{ github.job }}
+        restore-keys: ${{ github.job }}
+        max-size: 500M
+
+    - name: Set ccache environment variables
+      run: |
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+        echo "CCACHE_COMPILERCHECK=content" >> $GITHUB_ENV
+        # test models are often built in temporary directories
+        # (/var/folders/..., where /var is a symlink to /private/var)
+        echo "CCACHE_BASEDIR=$(python3 -c 'import os, tempfile; d = tempfile.gettempdir(); print(f"{d}:{os.path.realpath(d)}")')" >> $GITHUB_ENV
+        echo "CCACHE_NOHASHDIR=1" >> $GITHUB_ENV
+
+    - name: Install python package
+      run: |
+        pip show numpy > /dev/null || python3 -m pip install numpy
+        scripts/installAmiciSource.sh
+
+    - name: Set up BioNetGen
+      uses: ./.github/actions/setup-bionetgen
+
+    - name: Get Pooch Cache Directory
+      id: get-pooch-cache
+      run: |
+        echo "pooch-cache=$(source venv/bin/activate && python -c 'import pooch; print(pooch.os_cache("pooch"))')" >> $GITHUB_ENV
+
+    - name: Cache Pooch Directory
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.pooch-cache }}
+        key: ${{ runner.os }}-py${{ matrix.python-version }}-${{ github.job }}
+
+    - name: Install PEtab benchmark collection
+      run: |
+        source venv/bin/activate \
+          && python -m pip install --group python/sdist/pyproject.toml:benchmark-models-petab
+
+    - name: Python tests
+      run: |
+        AMICI_PARALLEL_COMPILE=1 scripts/run-python-tests.sh \
+          -n logical --dist=worksteal \
+          --ignore=test_pregenerated_models.py \
+          --ignore=test_splines_short.py \
+          --ignore=test_misc.py
+
+  # Open an issue (or comment on the open one) if the nightly run fails,
+  #  close it once a nightly run passes.
+  report:
+    name: Report nightly result
+    needs: [macos_cpp_py, macos_python]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Nightly macOS tests failed
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    steps:
+      - name: Open, update, or close issue
+        run: |
+          issue=$(gh issue list --state open --limit 500 \
+            --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [[ " $RESULTS " == *" failure "* ]]; then
+            if [[ -n "$issue" ]]; then
+              gh issue comment "$issue" --body "Failed again: $RUN_URL"
+            else
+              gh issue create --title "$TITLE" \
+                --body "The nightly macOS tests failed: $RUN_URL"
+            fi
+          elif [[ -n "$issue" && "$RESULTS" == "success success" ]]; then
+            gh issue close "$issue" --comment "Passed: $RUN_URL"
+          fi

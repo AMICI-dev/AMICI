@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <thread>
 #include <vector>
@@ -106,6 +107,18 @@ TEST_F(ModelTest, ParameterScaleTooShort) {
 TEST_F(ModelTest, ParameterScaleTooLong) {
     std::vector<ParameterScaling> pscale(p.size() + 1, ParameterScaling::log10);
     ASSERT_THROW(model.set_parameter_scale(pscale), AmiException);
+}
+
+TEST_F(ModelTest, ParameterListIsChecked) {
+    model.set_parameter_list({});
+    ASSERT_EQ(model.nplist(), 0);
+    model.set_parameter_list({0});
+    ASSERT_EQ(model.nplist(), 1);
+    ASSERT_THROW(model.set_parameter_list({1}), AmiException);
+    ASSERT_THROW(model.set_parameter_list({-1}), AmiException);
+    ASSERT_THROW(model.set_parameter_list({0, 0}), AmiException);
+    // unchanged by the rejected lists
+    ASSERT_EQ(model.get_parameter_list(), std::vector<int>{0});
 }
 
 TEST_F(ModelTest, UnsortedTimepointsThrow) {
@@ -520,6 +533,114 @@ TEST_F(SolverTest, SteadyStateToleranceFactor) {
     ASSERT_EQ(s.get_absolute_tolerance_steady_state_sensi(), 5);
 }
 
+TEST_F(SolverTest, ToleranceValidation) {
+    using Setter = void (Solver::*)(double);
+    using Getter = double (Solver::*)() const;
+    auto const nan = std::numeric_limits<double>::quiet_NaN();
+    auto const inf = std::numeric_limits<double>::infinity();
+
+    CVodeSolver s;
+    s.set_relative_tolerance(1e-5);
+    s.set_absolute_tolerance(1e-9);
+
+    // finite values only
+    for (Setter setter :
+         {&Solver::set_relative_tolerance, &Solver::set_absolute_tolerance,
+          &Solver::set_steady_state_tolerance_factor,
+          &Solver::set_steady_state_sensi_tolerance_factor}) {
+        ASSERT_THROW((s.*setter)(nan), AmiException);
+        ASSERT_THROW((s.*setter)(inf), AmiException);
+        ASSERT_THROW((s.*setter)(-1.0), AmiException);
+    }
+
+    // finite values or NaN (not set)
+    struct Derived {
+        Setter set;
+        Getter get;
+        Getter get_raw;
+        double expected_if_unset;
+    };
+    for (auto const& [set, get, get_raw, expected_if_unset] :
+         std::initializer_list<Derived>{
+             {&Solver::set_relative_tolerance_fsa,
+              &Solver::get_relative_tolerance_fsa,
+              &Solver::get_relative_tolerance_fsa_raw, 1e-5},
+             {&Solver::set_absolute_tolerance_fsa,
+              &Solver::get_absolute_tolerance_fsa,
+              &Solver::get_absolute_tolerance_fsa_raw, 1e-9},
+             {&Solver::set_relative_tolerance_b,
+              &Solver::get_relative_tolerance_b,
+              &Solver::get_relative_tolerance_b_raw, 1e-5},
+             {&Solver::set_absolute_tolerance_b,
+              &Solver::get_absolute_tolerance_b,
+              &Solver::get_absolute_tolerance_b_raw, 1e-9},
+             {&Solver::set_relative_tolerance_steady_state,
+              &Solver::get_relative_tolerance_steady_state,
+              &Solver::get_relative_tolerance_steady_state_raw,
+              1e-5 * s.get_steady_state_tolerance_factor()},
+             {&Solver::set_absolute_tolerance_steady_state,
+              &Solver::get_absolute_tolerance_steady_state,
+              &Solver::get_absolute_tolerance_steady_state_raw,
+              1e-9 * s.get_steady_state_tolerance_factor()},
+             {&Solver::set_relative_tolerance_steady_state_sensi,
+              &Solver::get_relative_tolerance_steady_state_sensi,
+              &Solver::get_relative_tolerance_steady_state_sensi_raw,
+              1e-5 * s.get_steady_state_sensi_tolerance_factor()},
+             {&Solver::set_absolute_tolerance_steady_state_sensi,
+              &Solver::get_absolute_tolerance_steady_state_sensi,
+              &Solver::get_absolute_tolerance_steady_state_sensi_raw,
+              1e-9 * s.get_steady_state_sensi_tolerance_factor()},
+         }) {
+        ASSERT_TRUE(std::isnan((s.*get_raw)()));
+        ASSERT_DOUBLE_EQ((s.*get)(), expected_if_unset);
+
+        ASSERT_THROW((s.*set)(inf), AmiException);
+        ASSERT_THROW((s.*set)(-1.0), AmiException);
+
+        (s.*set)(0.5);
+        ASSERT_EQ((s.*get)(), 0.5);
+        ASSERT_EQ((s.*get_raw)(), 0.5);
+
+        (s.*set)(nan);
+        ASSERT_TRUE(std::isnan((s.*get_raw)()));
+        ASSERT_DOUBLE_EQ((s.*get)(), expected_if_unset);
+    }
+
+    // non-negative values, including infinity
+    for (auto const& [set, get] :
+         std::initializer_list<std::pair<Setter, Getter>>{
+             {&Solver::set_relative_tolerance_quadratures,
+              &Solver::get_relative_tolerance_quadratures},
+             {&Solver::set_absolute_tolerance_quadratures,
+              &Solver::get_absolute_tolerance_quadratures},
+         }) {
+        ASSERT_THROW((s.*set)(nan), AmiException);
+        ASSERT_THROW((s.*set)(-1.0), AmiException);
+        (s.*set)(inf);
+        ASSERT_EQ((s.*get)(), inf);
+    }
+}
+
+TEST_F(SolverTest, EqualityOfUnsetTolerances) {
+    CVodeSolver a;
+    ASSERT_TRUE(a == *std::unique_ptr<Solver>(a.clone()));
+
+    // setting a tolerance explicitly to its current derived value changes
+    // its behavior when the forward tolerance changes
+    CVodeSolver b;
+    b.set_relative_tolerance_steady_state(
+        a.get_relative_tolerance_steady_state()
+    );
+    ASSERT_FALSE(a == b);
+    b.set_relative_tolerance_steady_state(std::nan(""));
+    ASSERT_TRUE(a == b);
+
+    b.set_steady_state_tolerance_factor(
+        2 * a.get_steady_state_tolerance_factor()
+    );
+    ASSERT_FALSE(a == b);
+}
+
 class AmiVectorTest : public ::testing::Test {
   protected:
     std::vector<double> vec1{1, 2, 4, 3};
@@ -757,33 +878,44 @@ TEST_F(SunMatrixWrapperTest, SparseMultiplyAndAdd) {
 }
 
 TEST_F(SunMatrixWrapperTest, AddToDense) {
-    auto const n = B.rows();
-    auto const b = to_dense(B);
+    // 3 x 4 matrix (column-major) with an empty column
+    sunindextype const nrows = 3;
+    sunindextype const ncols = 4;
+    std::vector<double> const d{
+        3.0, 0.0, 1.0, // column 0
+        0.0, 0.0, 0.0, // column 1
+        0.0, 7.0, 2.0, // column 2
+        5.0, 0.0, 0.0, // column 3
+    };
     for (int sparsetype : {CSC_MAT, CSR_MAT}) {
         auto const name = std::string(sparsetype == CSC_MAT ? "CSC" : "CSR");
-        auto Bs = to_sparse(b, n, n, sparsetype, sunctx);
+        auto const Ds = to_sparse(d, nrows, ncols, sparsetype, sunctx);
 
-        // dense += B
-        std::vector<double> dense(n * n, 1.0);
-        Bs.add_to_dense(dense);
-        auto expected = b;
+        // dense += D
+        std::vector<double> dense(nrows * ncols, 1.0);
+        Ds.add_to_dense(dense);
+        auto expected = d;
         for (auto& value : expected)
             value += 1.0;
         checkEqualArray(expected, dense, TEST_ATOL, TEST_RTOL, name);
 
-        // dense[:, {1, -, 0, -}] += B: columns 0 and 2 to columns 1 and 0
+        // dense[:, {1, -, 0, -}] += D: columns 0 and 2 to columns 1 and 0
         std::vector<int> const column_map{1, -1, 0, -1};
-        std::vector<double> mapped(n * 2, 0.0);
-        Bs.add_to_dense(mapped, column_map);
-        std::vector<double> expected_mapped(n * 2);
-        for (sunindextype i = 0; i < n; ++i) {
-            expected_mapped[i] = b[i + 2 * n];
-            expected_mapped[i + n] = b[i];
+        std::vector<double> mapped(nrows * 2, 0.0);
+        Ds.add_to_dense(mapped, column_map);
+        std::vector<double> expected_mapped(nrows * 2);
+        for (sunindextype i = 0; i < nrows; ++i) {
+            expected_mapped[i] = d[i + 2 * nrows];
+            expected_mapped[i + nrows] = d[i];
         }
         checkEqualArray(
             expected_mapped, mapped, TEST_ATOL, TEST_RTOL, name + " mapped"
         );
     }
+
+    // only for sparse matrices
+    std::vector<double> dense(A.rows() * A.columns(), 0.0);
+    EXPECT_THROW(A.add_to_dense(dense), std::domain_error);
 }
 
 TEST_F(SunMatrixWrapperTest, ZeroResetsNonzeros) {
@@ -847,6 +979,7 @@ TEST_F(SunMatrixWrapperTest, BlockTranspose) {
 
     B_sparse = SUNMatrixWrapper(4, 4, 7, CSC_MAT, sunctx);
     B.transpose(B_sparse, -1.0, 2);
+    ASSERT_EQ(B_sparse.num_nonzeros(), 7);
     for (int idx = 0; idx < 7; idx++) {
         ASSERT_EQ(
             SM_INDEXVALS_S(B.get())[idx], SM_INDEXVALS_S(B_sparse.get())[idx]

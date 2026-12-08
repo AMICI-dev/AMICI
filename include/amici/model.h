@@ -1073,7 +1073,7 @@ class Model : public AbstractModel, public ModelDimensions {
      *
      * NOTE: Resets initial state sensitivities.
      *
-     * @param plist List of parameter indices
+     * @param plist List of parameter indices, each at most once
      */
     void set_parameter_list(std::vector<int> const& plist);
 
@@ -2287,19 +2287,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Position of each model parameter in the parameter list
      *
      * @return the position, or -1 if not in the parameter list (dimension:
-     * `np`). For duplicates in the parameter list, the first position.
+     * `np`)
      */
     gsl::span<int const> plist_index();
-
-    /**
-     * @brief Copy the columns of duplicate parameter list entries from their
-     * first occurrence
-     *
-     * @param dense column-major matrix with one column per parameter list
-     * entry
-     * @param nrows number of rows of `dense`
-     */
-    void copy_duplicate_plist_columns(gsl::span<realtype> dense, int nrows);
 
     /**
      * @brief Compute partial derivative of standard deviation of measurements

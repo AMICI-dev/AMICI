@@ -503,6 +503,42 @@ def test_aggregated_residual_sensitivities(residual_test_importer):
     assert ps.simulate(x).sres is None
 
 
+def test_simulate_experiment_subsets(residual_test_importer):
+    """Results for disjoint subsets of the experiments add up to those for
+    all experiments."""
+    import numpy as np
+    from amici.sim.sundials import SensitivityMethod
+
+    ps = residual_test_importer.create_simulator()
+    ps.solver.set_sensitivity_method(SensitivityMethod.forward)
+    ps.solver.set_sensitivity_order(SensitivityOrder.first)
+    x = {"k_decay": 0.4, "scale": 1.5}
+    experiment_ids = [
+        experiment.id for experiment in ps.exp_man.petab_problem.experiments
+    ]
+    assert ps.experiment_ids == experiment_ids
+    expected = ps.simulate(x)
+
+    results = []
+    for subset in (experiment_ids[2:], experiment_ids[:2][::-1]):
+        ps.experiment_ids = subset
+        result = ps.simulate(x)
+        assert [rdata.id for rdata in result.rdatas] == subset
+        results.append(result)
+    np.testing.assert_allclose(sum(r.llh for r in results), expected.llh)
+    for par_id, sllh in expected.sllh.items():
+        np.testing.assert_allclose(sum(r.sllh[par_id] for r in results), sllh)
+
+    ps.experiment_ids = None
+    assert ps.experiment_ids == experiment_ids
+    np.testing.assert_allclose(ps.simulate(x).llh, expected.llh)
+
+    with pytest.raises(ValueError, match="Unknown experiment"):
+        ps.experiment_ids = ["no_such_experiment"]
+    with pytest.raises(ValueError, match="unique"):
+        ps.experiment_ids = experiment_ids[:1] * 2
+
+
 def test_aggregated_residual_sensitivities_reporting_modes(
     residual_test_importer,
 ):

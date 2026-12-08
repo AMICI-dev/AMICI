@@ -16,6 +16,37 @@
 namespace amici {
 using std::isnan;
 
+namespace {
+/**
+ * @brief Check a tolerance (or tolerance factor) passed to a setter.
+ *
+ * @param value Value to check.
+ * @param name Name of the setting for the error message.
+ * @param allow_nan Whether NaN ("not set") is accepted.
+ * @param allow_inf Whether infinity is accepted.
+ * @throws AmiException if `value` is not a non-negative number or not
+ * accepted otherwise.
+ */
+void check_tolerance(
+    double const value, char const* name, bool const allow_nan,
+    bool const allow_inf = false
+) {
+    if (isnan(value) ? allow_nan
+                     : value >= 0 && (allow_inf || std::isfinite(value)))
+        return;
+
+    throw AmiException(
+        "%s must be a %snon-negative number%s, got %g.", name,
+        allow_inf ? "" : "finite ", allow_nan ? " or NaN (not set)" : "", value
+    );
+}
+
+/** Equality comparison treating NaN ("not set") as equal to NaN. */
+bool equal_or_both_nan(realtype const a, realtype const b) {
+    return a == b || (isnan(a) && isnan(b));
+}
+} // namespace
+
 /* Error handler passed to SUNDIALS. */
 void wrapErrHandlerFn(
     [[maybe_unused]] int const line, char const* func, char const* file,
@@ -636,21 +667,17 @@ bool operator==(Solver const& a, Solver const& b) {
            && (a.maxsteps_ == b.maxsteps_) && (a.maxstepsB_ == b.maxstepsB_)
            && (a.quad_atol_ == b.quad_atol_) && (a.quad_rtol_ == b.quad_rtol_)
            && (a.maxtime_ == b.maxtime_)
-           && (a.get_absolute_tolerance_steady_state()
-               == b.get_absolute_tolerance_steady_state())
-           && (a.get_relative_tolerance_steady_state()
-               == b.get_relative_tolerance_steady_state())
-           && (a.get_absolute_tolerance_steady_state_sensi()
-               == b.get_absolute_tolerance_steady_state_sensi())
-           && (a.get_relative_tolerance_steady_state_sensi()
-               == b.get_relative_tolerance_steady_state_sensi())
-           && (a.rtol_fsa_ == b.rtol_fsa_
-               || (isnan(a.rtol_fsa_) && isnan(b.rtol_fsa_)))
-           && (a.atol_fsa_ == b.atol_fsa_
-               || (isnan(a.atol_fsa_) && isnan(b.atol_fsa_)))
-           && (a.rtolB_ == b.rtolB_ || (isnan(a.rtolB_) && isnan(b.rtolB_)))
-           && (a.atolB_ == b.atolB_ || (isnan(a.atolB_) && isnan(b.atolB_)))
-           && (a.sensi_ == b.sensi_) && (a.sensi_meth_ == b.sensi_meth_)
+           && (a.ss_tol_factor_ == b.ss_tol_factor_)
+           && equal_or_both_nan(a.ss_atol_, b.ss_atol_)
+           && equal_or_both_nan(a.ss_rtol_, b.ss_rtol_)
+           && (a.ss_tol_sensi_factor_ == b.ss_tol_sensi_factor_)
+           && equal_or_both_nan(a.ss_atol_sensi_, b.ss_atol_sensi_)
+           && equal_or_both_nan(a.ss_rtol_sensi_, b.ss_rtol_sensi_)
+           && equal_or_both_nan(a.rtol_fsa_, b.rtol_fsa_)
+           && equal_or_both_nan(a.atol_fsa_, b.atol_fsa_)
+           && equal_or_both_nan(a.rtolB_, b.rtolB_)
+           && equal_or_both_nan(a.atolB_, b.atolB_) && (a.sensi_ == b.sensi_)
+           && (a.sensi_meth_ == b.sensi_meth_)
            && (a.newton_step_steadystate_conv_
                == b.newton_step_steadystate_conv_)
            && (a.check_sensi_steadystate_conv_
@@ -715,13 +742,12 @@ void Solver::apply_quad_tolerances_asa(int const which) const {
     if (sensi_ < SensitivityOrder::first)
         return;
 
-    realtype const quad_rtol = isnan(quad_rtol_) ? rtol_ : quad_rtol_;
-    realtype const quad_atol = isnan(quad_atol_) ? atol_ : quad_atol_;
-
     /* Enable Quadrature Error Control */
-    set_quad_err_con_b(which, !std::isinf(quad_atol) && !std::isinf(quad_rtol));
+    set_quad_err_con_b(
+        which, !std::isinf(quad_atol_) && !std::isinf(quad_rtol_)
+    );
 
-    quad_ss_tolerances_b(which, quad_rtol, quad_atol);
+    quad_ss_tolerances_b(which, quad_rtol_, quad_atol_);
 }
 
 void Solver::apply_quad_tolerances() const {
@@ -734,13 +760,10 @@ void Solver::apply_quad_tolerances() const {
     if (sensi_ < SensitivityOrder::first)
         return;
 
-    realtype quad_rtolF = isnan(quad_rtol_) ? rtol_ : quad_rtol_;
-    realtype quad_atolF = isnan(quad_atol_) ? atol_ : quad_atol_;
-
     /* Enable Quadrature Error Control */
-    set_quad_err_con(!std::isinf(quad_atolF) && !std::isinf(quad_rtolF));
+    set_quad_err_con(!std::isinf(quad_atol_) && !std::isinf(quad_rtol_));
 
-    quad_ss_tolerances(quad_rtolF, quad_atolF);
+    quad_ss_tolerances(quad_rtol_, quad_atol_);
 }
 
 void Solver::apply_sensitivity_tolerances() const {
@@ -878,8 +901,7 @@ double Solver::get_relative_tolerance() const {
 }
 
 void Solver::set_relative_tolerance(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol", false);
 
     rtol_ = static_cast<realtype>(rtol);
 
@@ -894,8 +916,7 @@ double Solver::get_absolute_tolerance() const {
 }
 
 void Solver::set_absolute_tolerance(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol", false);
 
     atol_ = static_cast<realtype>(atol);
 
@@ -909,9 +930,12 @@ double Solver::get_relative_tolerance_fsa() const {
     return static_cast<double>(isnan(rtol_fsa_) ? rtol_ : rtol_fsa_);
 }
 
+double Solver::get_relative_tolerance_fsa_raw() const {
+    return static_cast<double>(rtol_fsa_);
+}
+
 void Solver::set_relative_tolerance_fsa(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol_fsa", true);
 
     rtol_fsa_ = static_cast<realtype>(rtol);
 
@@ -924,9 +948,12 @@ double Solver::get_absolute_tolerance_fsa() const {
     return static_cast<double>(isnan(atol_fsa_) ? atol_ : atol_fsa_);
 }
 
+double Solver::get_absolute_tolerance_fsa_raw() const {
+    return static_cast<double>(atol_fsa_);
+}
+
 void Solver::set_absolute_tolerance_fsa(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol_fsa", true);
 
     atol_fsa_ = static_cast<realtype>(atol);
 
@@ -939,9 +966,12 @@ double Solver::get_relative_tolerance_b() const {
     return static_cast<double>(isnan(rtolB_) ? rtol_ : rtolB_);
 }
 
+double Solver::get_relative_tolerance_b_raw() const {
+    return static_cast<double>(rtolB_);
+}
+
 void Solver::set_relative_tolerance_b(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol_b", true);
 
     rtolB_ = static_cast<realtype>(rtol);
 
@@ -954,9 +984,12 @@ double Solver::get_absolute_tolerance_b() const {
     return static_cast<double>(isnan(atolB_) ? atol_ : atolB_);
 }
 
+double Solver::get_absolute_tolerance_b_raw() const {
+    return static_cast<double>(atolB_);
+}
+
 void Solver::set_absolute_tolerance_b(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol_b", true);
 
     atolB_ = static_cast<realtype>(atol);
 
@@ -970,8 +1003,7 @@ double Solver::get_relative_tolerance_quadratures() const {
 }
 
 void Solver::set_relative_tolerance_quadratures(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol_quad", false, true);
 
     quad_rtol_ = static_cast<realtype>(rtol);
 
@@ -988,8 +1020,7 @@ double Solver::get_absolute_tolerance_quadratures() const {
 }
 
 void Solver::set_absolute_tolerance_quadratures(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol_quad", false, true);
 
     quad_atol_ = static_cast<realtype>(atol);
 
@@ -998,7 +1029,7 @@ void Solver::set_absolute_tolerance_quadratures(double const atol) {
 
     for (int iMem = 0; iMem < (int)solver_memory_B_.size(); ++iMem)
         if (solver_memory_B_.at(iMem))
-            apply_tolerances_asa(iMem);
+            apply_quad_tolerances_asa(iMem);
 }
 
 double Solver::get_steady_state_tolerance_factor() const {
@@ -1006,8 +1037,7 @@ double Solver::get_steady_state_tolerance_factor() const {
 }
 
 void Solver::set_steady_state_tolerance_factor(double const factor) {
-    if (factor < 0)
-        throw AmiException("ss_tol_factor must be a non-negative number");
+    check_tolerance(factor, "ss_tol_factor", false);
 
     ss_tol_factor_ = static_cast<realtype>(factor);
 }
@@ -1018,9 +1048,12 @@ double Solver::get_relative_tolerance_steady_state() const {
     );
 }
 
+double Solver::get_relative_tolerance_steady_state_raw() const {
+    return static_cast<double>(ss_rtol_);
+}
+
 void Solver::set_relative_tolerance_steady_state(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol_ss", true);
 
     ss_rtol_ = static_cast<realtype>(rtol);
 }
@@ -1031,9 +1064,12 @@ double Solver::get_absolute_tolerance_steady_state() const {
     );
 }
 
+double Solver::get_absolute_tolerance_steady_state_raw() const {
+    return static_cast<double>(ss_atol_);
+}
+
 void Solver::set_absolute_tolerance_steady_state(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol_ss", true);
 
     ss_atol_ = static_cast<realtype>(atol);
 }
@@ -1045,8 +1081,7 @@ double Solver::get_steady_state_sensi_tolerance_factor() const {
 void Solver::set_steady_state_sensi_tolerance_factor(
     double const ss_tol_sensi_factor
 ) {
-    if (ss_tol_sensi_factor < 0)
-        throw AmiException("ss_tol_sensi_factor must be a non-negative number");
+    check_tolerance(ss_tol_sensi_factor, "ss_tol_sensi_factor", false);
 
     ss_tol_sensi_factor_ = static_cast<realtype>(ss_tol_sensi_factor);
 }
@@ -1057,9 +1092,12 @@ double Solver::get_relative_tolerance_steady_state_sensi() const {
     );
 }
 
+double Solver::get_relative_tolerance_steady_state_sensi_raw() const {
+    return static_cast<double>(ss_rtol_sensi_);
+}
+
 void Solver::set_relative_tolerance_steady_state_sensi(double const rtol) {
-    if (rtol < 0)
-        throw AmiException("rtol must be a non-negative number");
+    check_tolerance(rtol, "rtol_ss_sensi", true);
 
     ss_rtol_sensi_ = static_cast<realtype>(rtol);
 }
@@ -1070,9 +1108,12 @@ double Solver::get_absolute_tolerance_steady_state_sensi() const {
     );
 }
 
+double Solver::get_absolute_tolerance_steady_state_sensi_raw() const {
+    return static_cast<double>(ss_atol_sensi_);
+}
+
 void Solver::set_absolute_tolerance_steady_state_sensi(double const atol) {
-    if (atol < 0)
-        throw AmiException("atol must be a non-negative number");
+    check_tolerance(atol, "atol_ss_sensi", true);
 
     ss_atol_sensi_ = static_cast<realtype>(atol);
 }

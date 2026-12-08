@@ -68,9 +68,6 @@ def test_code_printer_floats_roundtrip():
 
 @skip_on_valgrind
 def test_conversion():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("conversion")
     a = pysb.Monomer("A", sites=["s"], site_states={"s": ["a", "b"]})
     pysb.Initial(a(s="a"), pysb.Parameter("aa0", 1.2))
@@ -103,9 +100,6 @@ def test_conversion():
     "ignore:Model does not contain any initial conditions"
 )
 def test_dimerization():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("dimerization")
     a = pysb.Monomer("A", sites=["b"])
     b = pysb.Monomer("B", sites=["a"])

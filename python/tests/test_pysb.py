@@ -162,9 +162,6 @@ def test_compare_to_pysb_simulation(example):
             Path(__file__).parents[1] / "tests" / "pysb_test_models"
         ):
             # load example
-            pysb.SelfExporter.cleanup()  # reset pysb
-            pysb.SelfExporter.do_export = True
-
             module = importlib.import_module(example)
             pysb_model = module.model
             pysb_model.name = pysb_model.name.replace("pysb.examples.", "")
@@ -340,9 +337,6 @@ def test_names_and_ids(pysb_example_presimulation_module):
 
 @skip_on_valgrind
 def test_heaviside_and_special_symbols():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("piecewise_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -368,7 +362,6 @@ def test_heaviside_and_special_symbols():
 
 @skip_on_valgrind
 def test_energy():
-    pysb.SelfExporter.cleanup()
     model_pysb = pysb.Model("energy")
     pysb.Monomer("A", ["a", "b"])
     pysb.Monomer("B", ["a"])
@@ -409,9 +402,6 @@ def test_energy():
 @skip_on_valgrind
 def test_pysb_event(tempdir):
     """Test adding events to PySB models."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_event_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -462,9 +452,6 @@ def test_pysb_reserved_names(tempdir):
     have their original ids restored everywhere they're reported --
     mirrors SBML import's handling of the same collision class, see
     test_reserved_symbols.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_reserved_names_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0", 1.0))
@@ -501,9 +488,6 @@ def test_pysb_reserved_names(tempdir):
 @skip_on_valgrind
 def test_pysb_time(tempdir):
     """`pysb.time` is mapped to the simulation time."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_time_test")
     a = pysb.Monomer("A")
     k = pysb.Parameter("k", 0.5)
@@ -586,9 +570,6 @@ def test_pysb_derived_name_collisions(tempdir):
     user's own parameter keeping its original id. See
     https://github.com/AMICI-dev/AMICI/issues/3240 and the analogous SBML
     coverage in test_derived_symbol_collisions.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_derived_name_collision_test")
     a = pysb.Monomer("A", ["b"])
     b = pysb.Monomer("B", ["a"])
@@ -652,9 +633,6 @@ def test_pysb_named_sigma():
     model. See https://github.com/AMICI-dev/AMICI/issues/3538.
     """
     from amici.importers.pysb import ode_model_from_pysb_importer
-
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
 
     model = pysb.Model("pysb_named_sigma_test")
     a = pysb.Monomer("A")
@@ -747,11 +725,14 @@ def test_pysb_events_disable_conservation_laws(caplog):
         )
 
 
-def _conservation_law_root_model():
+def _conservation_law_root_model(
+    compute_conservation_laws=True, reversible=False
+):
     """PySB model with a conservation law and nested expressions.
 
     The conserved total of `R` enters the root function and the observable
     via the expression `Rp`, which depends on the eliminated state.
+    If `reversible`, the eliminated state is also a reactant.
     """
     from amici.importers.pysb import ode_model_from_pysb_importer
 
@@ -770,17 +751,22 @@ def _conservation_law_root_model():
     for component in (r, c, r_0, k1, rp, rate, rp2):
         model.add_component(component)
     model.add_initial(pysb.Initial(r(s="u"), r_0, _export=False))
-    for rule in (
+    rules = [
         pysb.Rule("conv", r(s="u") >> r(s="p"), k1, _export=False),
         pysb.Rule("prod", None >> c(), rate, _export=False),
-    ):
+    ]
+    if reversible:
+        rules.append(
+            pysb.Rule("back", r(s="p") >> r(s="u"), k1, _export=False)
+        )
+    for rule in rules:
         model.add_component(rule)
     de_model = ode_model_from_pysb_importer(
         model,
         observation_model=[MeasurementChannel("Rp2")],
-        compute_conservation_laws=True,
+        compute_conservation_laws=compute_conservation_laws,
     )
-    assert de_model.num_cons_law() == 1
+    assert de_model.num_cons_law() == int(compute_conservation_laws)
     return de_model
 
 
@@ -873,6 +859,39 @@ def test_derivatives_independent_of_order_permuted(seed):
         de_model.eq(name)
     for name in names:
         _assert_eqs_equal(de_model.eq(name), expected[name], name)
+
+
+@pytest.mark.parametrize("compute_conservation_laws", [True, False])
+def test_precomputed_xdot_derivatives(compute_conservation_laws):
+    """The derivatives of `xdot` precomputed by the PySB importer match
+    those computed by `DEModel`."""
+    from amici._symbolic.de_model import PRECOMPUTABLE
+
+    de_model = _conservation_law_root_model(
+        compute_conservation_laws, reversible=True
+    )
+    # set by the importer, not computed on access
+    assert set(PRECOMPUTABLE) <= de_model._eqs.keys()
+    precomputed = {name: de_model.eq(name) for name in PRECOMPUTABLE}
+    for value in precomputed.values():
+        assert not value.is_zero_matrix
+    if compute_conservation_laws:
+        # the eliminated state is a reactant and is part of `w`
+        eliminated = next(
+            state.get_sym()
+            for state in de_model.differential_states()
+            if state.has_conservation_law()
+        )
+        i_w = list(de_model.sym("w")).index(eliminated)
+        assert not precomputed["dxdotdw"][:, i_w].is_zero_matrix
+
+    for name in PRECOMPUTABLE:
+        del de_model._eqs[name]
+    for name, value in precomputed.items():
+        assert sp.simplify(de_model.eq(name) - value).is_zero_matrix, name
+
+    with pytest.raises(RuntimeError, match="already computed"):
+        de_model._set_precomputed("dxdotdw", precomputed["dxdotdw"])
 
 
 def test_total_derivatives():
