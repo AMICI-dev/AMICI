@@ -84,6 +84,14 @@ ModelStateDerived::ModelStateDerived(ModelDimensions const& dim)
         = SUNMatrixWrapper(dim.ny, dim.ny, dim.ndsigmaydy, CSR_MAT, sunctx_);
     dJydy_sigma_part_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
     dJydy_total_ = SUNMatrixWrapper(dim.nJ, dim.ny, 0, CSR_MAT, sunctx_);
+    dJydx_observable_
+        = SUNMatrixWrapper(dim.nJ, dim.nx_solver, 0, CSR_MAT, sunctx_);
+    dJydp_observable_ = SUNMatrixWrapper(dim.nJ, dim.np, 0, CSR_MAT, sunctx_);
+    dydx_
+        = SUNMatrixWrapper(dim.ny, dim.nx_solver, dim.ndydx, CSR_MAT, sunctx_);
+    dydp_ = SUNMatrixWrapper(dim.ny, dim.np, dim.ndydp, CSR_MAT, sunctx_);
+    dsigmaydp_
+        = SUNMatrixWrapper(dim.ny, dim.np, dim.ndsigmaydp, CSR_MAT, sunctx_);
 }
 
 } // namespace amici

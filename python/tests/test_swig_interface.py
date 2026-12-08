@@ -429,7 +429,7 @@ def get_mod_val(val, attr, obj):
     if attr == "get_return_data_reporting_mode":
         return RDataReporting.likelihood
     elif attr == "get_parameter_list":
-        return tuple(get_mod_val(val[0], "", obj) for _ in val)
+        return tuple(reversed(val))
     elif attr == "get_state_is_non_negative":
         raise ValueError("Cannot modify value")
     elif attr == "get_steadystate_mask":

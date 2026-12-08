@@ -188,6 +188,8 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdrzdp;
     using AbstractModel::fdrzdx;
     using AbstractModel::fdsigmaydp;
+    using AbstractModel::fdsigmaydp_colptrs;
+    using AbstractModel::fdsigmaydp_rowvals;
     using AbstractModel::fdsigmaydy;
     using AbstractModel::fdsigmaydy_colptrs;
     using AbstractModel::fdsigmaydy_rowvals;
@@ -215,7 +217,11 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fdx_rdatadx_solver_colptrs;
     using AbstractModel::fdx_rdatadx_solver_rowvals;
     using AbstractModel::fdydp;
+    using AbstractModel::fdydp_colptrs;
+    using AbstractModel::fdydp_rowvals;
     using AbstractModel::fdydx;
+    using AbstractModel::fdydx_colptrs;
+    using AbstractModel::fdydx_rowvals;
     using AbstractModel::fdzdp;
     using AbstractModel::fdzdt;
     using AbstractModel::fdzdx;
@@ -1067,7 +1073,7 @@ class Model : public AbstractModel, public ModelDimensions {
      *
      * NOTE: Resets initial state sensitivities.
      *
-     * @param plist List of parameter indices
+     * @param plist List of parameter indices, each at most once
      */
     void set_parameter_list(std::vector<int> const& plist);
 
@@ -2265,6 +2271,14 @@ class Model : public AbstractModel, public ModelDimensions {
      * values
      */
     void fdsigmaydp(int it, ExpData const* edata);
+
+    /**
+     * @brief Position of each model parameter in the parameter list
+     *
+     * @return the position, or -1 if not in the parameter list (dimension:
+     * `np`)
+     */
+    gsl::span<int const> plist_index();
 
     /**
      * @brief Compute partial derivative of standard deviation of measurements

@@ -109,6 +109,18 @@ TEST_F(ModelTest, ParameterScaleTooLong) {
     ASSERT_THROW(model.set_parameter_scale(pscale), AmiException);
 }
 
+TEST_F(ModelTest, ParameterListIsChecked) {
+    model.set_parameter_list({});
+    ASSERT_EQ(model.nplist(), 0);
+    model.set_parameter_list({0});
+    ASSERT_EQ(model.nplist(), 1);
+    ASSERT_THROW(model.set_parameter_list({1}), AmiException);
+    ASSERT_THROW(model.set_parameter_list({-1}), AmiException);
+    ASSERT_THROW(model.set_parameter_list({0, 0}), AmiException);
+    // unchanged by the rejected lists
+    ASSERT_EQ(model.get_parameter_list(), std::vector<int>{0});
+}
+
 TEST_F(ModelTest, UnsortedTimepointsThrow) {
     ASSERT_THROW(
         model.set_timepoints(std::vector<realtype>{0.0, 1.0, 0.5}), AmiException
