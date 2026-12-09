@@ -253,27 +253,29 @@ functions = {
     "dzdx": _FunctionInfo(
         "realtype *dzdx, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
-        "const realtype *h",
+        "const realtype *h, const realtype *tcl",
     ),
     "dzdt": _FunctionInfo(
         "realtype *dzdt, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
-        "const realtype *h",
+        "const realtype *h, const realtype *tcl",
     ),
     "dzdp": _FunctionInfo(
         "realtype *dzdp, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
-        "const realtype *h, const int ip",
+        "const realtype *h, const realtype *tcl, const realtype *dtcldp, "
+        "const int ip",
     ),
     "drzdx": _FunctionInfo(
         "realtype *drzdx, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
-        "const realtype *h",
+        "const realtype *h, const realtype *tcl",
     ),
     "drzdp": _FunctionInfo(
         "realtype *drzdp, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
-        "const realtype *h, const int ip",
+        "const realtype *h, const realtype *tcl, const realtype *dtcldp, "
+        "const int ip",
     ),
     "dsigmaydy": _FunctionInfo(
         "realtype *dsigmaydy, const realtype t, const realtype *p, "
@@ -322,8 +324,8 @@ functions = {
     "deltax": _FunctionInfo(
         "double *deltax, const realtype t, const realtype *x, "
         "const realtype *p, const realtype *k, const realtype *h, "
-        "const int ie, const realtype *xdot, const realtype *xdot_eval, "
-        "const realtype *x_eval"
+        "const realtype *tcl, const int ie, const realtype *xdot, "
+        "const realtype *xdot_eval, const realtype *x_eval"
     ),
     "ddeltaxdx": _FunctionInfo(generate_body=False),
     "ddeltaxdx_eval": _FunctionInfo(generate_body=False),
@@ -336,7 +338,7 @@ functions = {
         "const realtype *xdot, const realtype *xdot_eval, "
         "const realtype *xdot_pre, const realtype *sx, "
         "const realtype *sx_eval, const realtype *stau, const realtype *tcl, "
-        "const realtype *x_eval"
+        "const realtype *dtcldp, const realtype *x_eval"
     ),
     "deltaxB": _FunctionInfo(
         "realtype *deltaxB, const realtype t, const realtype *x, "
@@ -360,8 +362,9 @@ functions = {
     "deltaqB": _FunctionInfo(
         "realtype *deltaqB, const realtype t, const realtype *x, "
         "const realtype *p, const realtype *k, const realtype *h, "
-        "const realtype *dx, const int ip, const int ie, "
-        "const realtype *x_eval, const realtype *xB"
+        "const realtype *dx, const realtype *tcl, const realtype *dtcldp, "
+        "const int ip, const int ie, const realtype *x_eval, "
+        "const realtype *xB"
     ),
     "dtaudx": _FunctionInfo(
         "realtype *dtaudx, const realtype t, const realtype *x, "
@@ -452,11 +455,13 @@ functions = {
     ),
     "z": _FunctionInfo(
         "realtype *z, const int ie, const realtype t, const realtype *x, "
-        "const realtype *p, const realtype *k, const realtype *h"
+        "const realtype *p, const realtype *k, const realtype *h, "
+        "const realtype *tcl"
     ),
     "rz": _FunctionInfo(
         "realtype *rz, const int ie, const realtype t, const realtype *x, "
-        "const realtype *p, const realtype *k, const realtype *h"
+        "const realtype *p, const realtype *k, const realtype *h, "
+        "const realtype *tcl"
     ),
     "explicit_roots": _FunctionInfo(
         "const realtype *x, const realtype *p, const realtype *k, "

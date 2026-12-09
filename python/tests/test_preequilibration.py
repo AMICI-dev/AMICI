@@ -2,6 +2,7 @@
 
 import inspect
 import itertools
+from pathlib import Path
 
 import amici
 import numpy as np
@@ -1465,9 +1466,9 @@ def test_adjoint_condition_differs_from_main_simulation(
     between pre-equilibration or presimulation and the main simulation.
 
     `k` enters the static expression `a`, `c0` the initial value of the
-    constant species `C`, i.e., a conservation law total. Conservation laws
-    are not supported with `piecewise`, so the switch `r`, which introduces
-    a discontinuity during pre-equilibration, is only included for `k`.
+    constant species `C`, i.e., a conservation law total. The switch `r`,
+    which introduces a discontinuity during pre-equilibration, is only
+    included for `k`.
     """
     switch = "piecewise(2, time >= tsw, 1)" if differing == "k" else "1"
     model_name = (
@@ -1499,7 +1500,7 @@ def test_adjoint_condition_differs_from_main_simulation(
     model = amici.import_model_module(model_name, tempdir).get_model()
     assert set(model.get_free_parameter_ids()) == {"p", "q"}
     # `C` is eliminated by its conservation law
-    assert model.nx_solver == (2 if differing == "k" else 1)
+    assert model.nx_solver == 1
     model.set_steady_state_computation_mode(
         SteadyStateComputationMode.integrationOnly
     )
@@ -2002,3 +2003,136 @@ def test_posteq_only_after_aborted_simulation(request, model_module):
         assert_allclose(
             rdata.x[0, state_ids.index(state_id)], expected, rtol=1e-5
         )
+
+
+@skip_on_valgrind
+def test_preequilibration_reinit_events_constant_species_cl(tempdir):
+    """Pre-equilibration with reinitialization of an eliminated constant
+    species in a model with events.
+
+    `D` is a constant species that is eliminated via a conservation law. Its
+    initial value depends on the fixed parameter `kd`, which differs between
+    pre-equilibration and the main simulation, and on the free parameter
+    `p_d`. `D` enters an explicit trigger, an event assignment and an event
+    observable, which are evaluated with the reinitialized total during the
+    main simulation. Forward sensitivities must match those without
+    conservation laws, and adjoint sensitivities the forward ones.
+    """
+    ant_model = r"""
+    kd = 2; p_d = 0.5; k1 = 0.7; ke = 0.3
+    species A = 1; species $D = kd * p_d
+    R1: -> A; k1 * D
+    R2: A -> ; k1 * A
+    E1: at (time > D + 0.5): A = A + ke * D
+    """
+    observation_model = [
+        MeasurementChannel("obs_A", formula="A"),
+        MeasurementChannel("z1", formula="A * D", event_id="E1"),
+    ]
+    models = {}
+    for cls in (True, False):
+        model_name = f"test_preeq_reinit_events_constant_species_cl_{cls}"
+        model_dir = Path(tempdir, model_name)
+        antimony2amici(
+            ant_model,
+            model_name=model_name,
+            output_dir=model_dir,
+            observation_model=observation_model,
+            fixed_parameters=["kd"],
+            compute_conservation_laws=cls,
+        )
+        model = amici.import_model_module(model_name, model_dir).get_model()
+        model.set_timepoints([0.0, 1.5, 3.0])
+        # events during pre-equilibration; without conservation laws, the
+        #  Jacobian is singular
+        model.set_steady_state_computation_mode(
+            SteadyStateComputationMode.integrationOnly
+        )
+        model.set_steady_state_sensitivity_mode(
+            SteadyStateSensitivityMode.integrationOnly
+        )
+        models[cls] = model
+    assert models[True].nx_solver == models[True].nx_rdata - 1
+    assert models[False].nx_solver == models[False].nx_rdata
+
+    def make_edata(edata):
+        edata.fixed_parameters = [1.0]
+        edata.fixed_parameters_pre_equilibration = [2.0]
+        edata.reinitialize_fixed_parameter_initial_states = True
+        return edata
+
+    rdata = run_simulation(
+        models[False],
+        models[False].create_solver(),
+        make_edata(ExpData(models[False])),
+    )
+    assert rdata.status == AMICI_SUCCESS
+    # A(0) = 1 is the pre-equilibration steady state (D = 1). In the main
+    #  simulation, D = 0.5, so E1 triggers at t = 1, where
+    #  A = 0.5 + 0.5 * exp(-k1).
+    assert_allclose(rdata.by_id("A")[0], 1.0, rtol=1e-6)
+    assert_allclose(rdata.z[0, 0], 0.5 * (0.5 + 0.5 * np.exp(-0.7)), rtol=1e-6)
+    edata = make_edata(ExpData(rdata, 1.0, 1.0, 42))
+
+    def simulate(model, sensi_meth, sensi_meth_preeq):
+        solver = model.create_solver()
+        solver.set_sensitivity_order(SensitivityOrder.first)
+        solver.set_sensitivity_method(sensi_meth)
+        solver.set_sensitivity_method_pre_equilibration(sensi_meth_preeq)
+        solver.set_relative_tolerance(1e-12)
+        solver.set_absolute_tolerance(1e-12)
+        solver.set_relative_tolerance_b(1e-12)
+        solver.set_absolute_tolerance_b(1e-12)
+        solver.set_relative_tolerance_quadratures(1e-10)
+        solver.set_absolute_tolerance_quadratures(1e-12)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS, (sensi_meth, sensi_meth_preeq)
+        return rdata, solver
+
+    # forward sensitivities with and without conservation laws
+    # (adjoint pre-equilibration without conservation laws, i.e., with a
+    #  singular Jacobian, is not accurate here)
+    fsa = {
+        cls: simulate(
+            model, SensitivityMethod.forward, SensitivityMethod.forward
+        )[0]
+        for cls, model in models.items()
+    }
+    for field in ["x", "z", "llh", "sx", "sz", "sllh"]:
+        assert_allclose(
+            fsa[True][field],
+            fsa[False][field],
+            rtol=1e-6,
+            atol=1e-8,
+            err_msg=field,
+        )
+    # `p_d` only enters via `D`
+    par_ids = list(models[True].get_free_parameter_ids())
+    assert abs(fsa[True].sllh[par_ids.index("p_d")]) > 1e-2
+
+    # adjoint sensitivities with conservation laws
+    for sensi_meth_preeq in (
+        SensitivityMethod.forward,
+        SensitivityMethod.adjoint,
+    ):
+        rdata, solver = simulate(
+            models[True], SensitivityMethod.adjoint, sensi_meth_preeq
+        )
+        assert_allclose(
+            rdata.sllh,
+            fsa[True].sllh,
+            rtol=1e-6,
+            atol=1e-8,
+            err_msg=str(sensi_meth_preeq),
+        )
+
+    function, derivative = run_simulation_to_function_and_derivative(
+        amici_model=models[True],
+        amici_solver=solver,
+        amici_edata=edata,
+        derivative_variables=["llh"],
+    )
+    point = np.array(models[True].get_free_parameters())
+    check_gradient(function, point, derivative(point)["llh"]).assert_success(
+        always_print=True
+    )

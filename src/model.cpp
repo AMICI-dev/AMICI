@@ -1851,7 +1851,8 @@ void Model::add_state_event_update(
     fdeltax(
         derived_state_.deltax_.data(), t, x.data(),
         state.unscaled_parameters.data(), state.fixed_parameters.data(),
-        state.h.data(), ie, xdot.data(), xdot_eval.data(), x_eval.data()
+        state.h.data(), state.total_cl.data(), ie, xdot.data(),
+        xdot_eval.data(), x_eval.data()
     );
 
     if (always_check_finite_) {
@@ -1888,7 +1889,7 @@ void Model::add_state_sensitivity_event_update(
             h_assign.data(), derived_state_.w_.data(), plist(ip), ie,
             xdot.data(), xdot_eval.data(), xdot_pre.data(), sx.data(ip),
             sx_eval.data(ip), &stau.at(ip), state_.total_cl.data(),
-            x_eval.data()
+            state_.stotal_cl.data(), x_eval.data()
         );
         if (always_check_finite_) {
             check_finite(
@@ -1934,7 +1935,8 @@ void Model::add_adjoint_event_update(
         fdeltaqB(
             derived_state_.deltaqB_.data(), t, x_pos,
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            h_assign.data(), dx.data(), plist(ip), ie, x_eval.data(),
+            h_assign.data(), dx.data(), state_.total_cl.data(),
+            state_.stotal_cl.data(), plist(ip), ie, x_eval.data(),
             xB_diff.data()
         );
         if (always_check_finite_) {
@@ -2926,7 +2928,7 @@ void Model::fz(int const ie, realtype const t, AmiVector const& x) {
 
     fz(derived_state_.z_.data(), ie, t, compute_x_pos(x),
        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-       state_.h.data());
+       state_.h.data(), state_.total_cl.data());
 }
 
 void Model::fdzdp(int const ie, realtype const t, AmiVector const& x) {
@@ -2939,7 +2941,8 @@ void Model::fdzdp(int const ie, realtype const t, AmiVector const& x) {
         fdzdp(
             &derived_state_.dzdp_.at(ip * nz), ie, t, compute_x_pos(x),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), plist(ip)
+            state_.h.data(), state_.total_cl.data(), state_.stotal_cl.data(),
+            plist(ip)
         );
     }
 
@@ -2957,7 +2960,7 @@ void Model::fdzdx(int const ie, realtype const t, AmiVector const& x) {
     fdzdx(
         derived_state_.dzdx_.data(), ie, t, compute_x_pos(x),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data()
+        state_.h.data(), state_.total_cl.data()
     );
 
     if (always_check_finite_) {
@@ -2980,7 +2983,7 @@ void Model::fdzdt(
     fdzdt(
         derived_state_.dzdt_.data(), ie, t, compute_x_pos(x),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data()
+        state_.h.data(), state_.total_cl.data()
     );
 
     // dzdx: nz x nx_solver, column-major
@@ -3003,7 +3006,7 @@ void Model::frz(int const ie, realtype const t, AmiVector const& x) {
 
     frz(derived_state_.rz_.data(), ie, t, compute_x_pos(x),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data());
+        state_.h.data(), state_.total_cl.data());
 }
 
 void Model::fdrzdp(int const ie, realtype const t, AmiVector const& x) {
@@ -3016,7 +3019,8 @@ void Model::fdrzdp(int const ie, realtype const t, AmiVector const& x) {
         fdrzdp(
             &derived_state_.drzdp_.at(ip * nz), ie, t, compute_x_pos(x),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), plist(ip)
+            state_.h.data(), state_.total_cl.data(), state_.stotal_cl.data(),
+            plist(ip)
         );
     }
 
@@ -3034,7 +3038,7 @@ void Model::fdrzdx(int const ie, realtype const t, AmiVector const& x) {
     fdrzdx(
         derived_state_.drzdx_.data(), ie, t, compute_x_pos(x),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data()
+        state_.h.data(), state_.total_cl.data()
     );
 
     if (always_check_finite_) {

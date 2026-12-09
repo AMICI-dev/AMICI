@@ -2371,7 +2371,15 @@ class DEModel:
                     zip(syms_yz, self._eqs[name], strict=True)
                 ):
                     free_syms = eq_sigma_y.free_symbols
-                    if not (xs := [x for x in syms_x if x in free_syms]):
+                    # states, or totals of conservation laws (which, for
+                    #  constant species, are the states' values)
+                    if not (
+                        xs := [
+                            x
+                            for x in (*syms_x, *self.sym("tcl"))
+                            if x in free_syms
+                        ]
+                    ):
                         continue
                     # Can we replace x symbols by an equivalent observable?
                     #  (currently, only the matching observable is supported)
@@ -2681,7 +2689,10 @@ class DEModel:
 
     def _event_derivative(self, eq: str, var: str) -> list[sp.Matrix]:
         """
-        Computes the partial derivatives of a per-event equation.
+        Computes the derivatives of a per-event equation.
+
+        These are partial derivatives, except for the dependence via the
+        conservation-law totals `tcl` for derivatives w.r.t. `p`.
 
         :param eq:
             name of the per-event symbolic variable that defines the formula
@@ -2693,14 +2704,25 @@ class DEModel:
         :return:
             derivatives, one per event
         """
-        if chain_vars := self._chain_variables(eq, var):
+        chain_vars = self._chain_variables(eq, var)
+        if unsupported := [cv for cv in chain_vars if cv != "tcl"]:
             raise NotImplementedError(
-                f"Chain rule via {chain_vars} for per-event equation `{eq}`."
+                f"Chain rule via {unsupported} for per-event equation `{eq}`."
             )
+        # `tcl` doesn't depend on `x` or `t`
+        via_tcl = "tcl" in chain_vars and var == "p"
         sym_var = (
             sp.Matrix([amici_time_symbol]) if var == "t" else self.sym(var)
         )
-        return [smart_jacobian(expr, sym_var) for expr in self.eq(eq)]
+        derivatives = []
+        for expr in self.eq(eq):
+            derivative = smart_jacobian(expr, sym_var)
+            if via_tcl and not smart_is_zero_matrix(
+                dtcl := smart_jacobian(expr, self.sym("tcl"))
+            ):
+                derivative += smart_multiply(dtcl, self.sym("dtcldp"))
+            derivatives.append(derivative)
+        return derivatives
 
     @staticmethod
     def _compute_w_recursion_depth(dwdw: sp.Matrix) -> int:
@@ -2927,6 +2949,27 @@ class DEModel:
             return False
 
         return state.get_dt().is_zero
+
+    def state_is_eliminable_constant(self, ix: int) -> bool:
+        """
+        Checks whether the state can be replaced by a conservation law.
+
+        This is the case for states that are constant over time and that
+        aren't changed by event assignments.
+
+        :param ix:
+            state index
+
+        :return:
+            boolean indicating whether the state can be eliminated
+        """
+        if not self.state_is_constant(ix):
+            return False
+
+        state_sym = self.states()[ix].get_sym()
+        return not any(
+            state_sym in event.assignment_targets for event in self._events
+        )
 
     def conservation_law_has_multispecies(self, tcl: ConservationLaw) -> bool:
         """
