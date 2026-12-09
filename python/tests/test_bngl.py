@@ -97,8 +97,7 @@ def test_compare_to_pysb_simulation(example):
 
         solver = model_amici.create_solver()
         solver.set_max_steps(10**6)
-        solver.set_absolute_tolerance(atol)
-        solver.set_relative_tolerance(rtol)
+        solver.set_tolerances(atol=atol, rtol=rtol)
         rdata = run_simulation(model_amici, solver)
 
         # check agreement of species simulation

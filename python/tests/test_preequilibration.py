@@ -377,8 +377,7 @@ def test_equilibration_methods_with_adjoints(preeq_fixture):
         model.set_steady_state_sensitivity_mode(equil_meth)
         solver.set_sensitivity_method(sensi_meth)
         solver.set_newton_max_steps(0)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-12, atol=1e-14)
 
         # add rdatas
         rdatas[setting] = run_simulation(model, solver, edata)
@@ -1057,10 +1056,9 @@ def test_preequilibration_reinit_adjoint_sensitivities(
         )
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-10)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_quadratures(1e-10)
-    solver.set_absolute_tolerance_quadratures(1e-14)
+    solver.set_tolerances(
+        rtol=1e-10, atol=1e-14, rtol_quad=1e-10, atol_quad=1e-14
+    )
 
     def fixed_parameters(**kwargs):
         return [kwargs[id_] for id_ in model.get_fixed_parameter_ids()]
@@ -1134,10 +1132,9 @@ def test_preequilibration_reinit_adjoint_sensitivities_variants(
         model.set_parameter_list(plist)
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-10)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_quadratures(1e-10)
-    solver.set_absolute_tolerance_quadratures(1e-14)
+    solver.set_tolerances(
+        rtol=1e-10, atol=1e-14, rtol_quad=1e-10, atol_quad=1e-14
+    )
 
     def fixed_parameters(**kwargs):
         return [kwargs[id_] for id_ in model.get_fixed_parameter_ids()]
@@ -1247,10 +1244,9 @@ def test_preequilibration_reinit_adjoint_sensitivities_cl(
     model.set_timepoints([0.0, 1.0, 2.0])
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-10)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_quadratures(1e-10)
-    solver.set_absolute_tolerance_quadratures(1e-14)
+    solver.set_tolerances(
+        rtol=1e-10, atol=1e-14, rtol_quad=1e-10, atol_quad=1e-14
+    )
 
     def fixed_parameters(**kwargs):
         return [kwargs[id_] for id_ in model.get_fixed_parameter_ids()]
@@ -1372,8 +1368,7 @@ def test_adjoint_switch_differs_from_main_simulation(tempdir, period):
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
         solver.set_sensitivity_method_pre_equilibration(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-12, atol=1e-14)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(rdata.x[:, 0], x, rtol=1e-8)
@@ -1437,8 +1432,7 @@ def test_event_assignment_switch_preequilibration_adjoint(tempdir):
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
         solver.set_sensitivity_method_pre_equilibration(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-12, atol=1e-14)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(rdata.y[:, 0], [v, v], rtol=1e-8)
@@ -1542,8 +1536,7 @@ def test_adjoint_condition_differs_from_main_simulation(
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
         solver.set_sensitivity_method_pre_equilibration(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-12, atol=1e-14)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
         rdatas[sens_method] = rdata
@@ -1606,8 +1599,7 @@ def test_presimulation_reinitialization_after_preequilibration(tempdir, dae):
     edata.reinitialization_state_idxs_presim = [ix]
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
     rdata = run_simulation(model, solver, edata)
@@ -1705,8 +1697,7 @@ def test_dae_posteq_forward_sensitivities_newton(
         SteadyStateSensitivityMode.newtonOnly
     )
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
+    solver.set_tolerances(rtol=1e-12, atol=1e-14)
     edata = ExpData(model)
     edata.set_measurements([0.5, 1.0])
     edata.set_noise_scales([1.0, 1.0])
@@ -1887,8 +1878,7 @@ def test_splines_with_fixed_parameters_across_periods(
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sensitivity_method)
         solver.set_sensitivity_method_pre_equilibration(sensitivity_method)
-        solver.set_relative_tolerance(1e-10)
-        solver.set_absolute_tolerance(1e-10)
+        solver.set_tolerances(rtol=1e-10, atol=1e-10)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
         if sensitivity_method == SensitivityMethod.forward:

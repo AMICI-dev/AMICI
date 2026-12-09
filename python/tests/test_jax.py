@@ -172,8 +172,7 @@ def _test_model(amici_module, jax_module, ts, p, k):
     amici_solver = amici_model.create_solver()
     amici_solver.set_sensitivity_method(SensitivityMethod.forward)
     amici_solver.set_sensitivity_order(SensitivityOrder.first)
-    amici_solver.set_absolute_tolerance(ATOL_SIM)
-    amici_solver.set_relative_tolerance(RTOL_SIM)
+    amici_solver.set_tolerances(atol=ATOL_SIM, rtol=RTOL_SIM)
     rs_amici = amici_model.simulate(solver=amici_solver, edata=[edata])
 
     check_fields_jax(

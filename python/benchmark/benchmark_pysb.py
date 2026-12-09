@@ -92,8 +92,7 @@ for example in pysb_models:
 
             solver = model_pysb.create_solver()
             solver.set_max_steps(int(1e6))
-            solver.set_absolute_tolerance(atol)
-            solver.set_relative_tolerance(rtol)
+            solver.set_tolerances(atol=atol, rtol=rtol)
             time_amici = (
                 timeit.Timer(
                     "rdata = amici.run_simulation(model, solver)",

@@ -213,8 +213,7 @@ def test_compare_to_pysb_simulation(example):
 
                 solver = model_pysb.create_solver()
                 solver.set_max_steps(int(1e6))
-                solver.set_absolute_tolerance(atol)
-                solver.set_relative_tolerance(rtol)
+                solver.set_tolerances(atol=atol, rtol=rtol)
                 rdata = run_simulation(model_pysb, solver)
 
                 # check agreement of species simulations
@@ -234,12 +233,10 @@ def test_compare_to_pysb_simulation(example):
                         "bngwiki_enzymatic_cycle_mm",
                         "bngwiki_simple",
                     ]:
-                        solver.set_absolute_tolerance(1e-14)
-                        solver.set_relative_tolerance(1e-14)
+                        solver.set_tolerances(atol=1e-14, rtol=1e-14)
                         epsilon = 1e-4
                     else:
-                        solver.set_absolute_tolerance(1e-10)
-                        solver.set_relative_tolerance(1e-10)
+                        solver.set_tolerances(atol=1e-10, rtol=1e-10)
                         epsilon = 1e-3
                     model_pysb.set_parameter_scale(
                         parameter_scaling_from_int_vector(
@@ -391,8 +388,7 @@ def test_energy():
         amici_model = model_module.get_model()
         amici_model.set_timepoints(np.logspace(-4, 5, 10))
         solver = amici_model.create_solver()
-        solver.set_relative_tolerance(1e-14)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-14, atol=1e-14)
 
         check_derivatives(
             amici_model, solver=solver, epsilon=1e-4, rtol=1e-2, atol=1e-2
@@ -519,8 +515,7 @@ def test_pysb_time(tempdir):
     amici_model.set_timepoints(t)
     solver = amici_model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(amici_model, solver)
     assert rdata.status == amici.sim.sundials.AMICI_SUCCESS
 
