@@ -7,16 +7,12 @@ import libsbml
 import numpy as np
 import pytest
 import sympy as sp
-from amici import (
-    MeasurementChannel as MC,
-)
-from amici import (
-    import_model_module,
-)
+from amici import import_model_module
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
 from amici.importers.antimony import antimony2amici, antimony2sbml
 from amici.importers.sbml import SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
+from amici.importers.utils import MeasurementChannel as MC
 from amici.importers.utils import amici_time_symbol
 from amici.sim.sundials import (
     AMICI_SUCCESS,

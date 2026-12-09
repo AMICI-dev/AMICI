@@ -3,9 +3,11 @@ not depend on, and whose forward sensitivity equations are not integrated."""
 
 import numpy as np
 import pytest
-from amici import MeasurementChannel, SbmlImporter, import_model_module
+from amici import import_model_module
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
 from amici.importers.antimony import antimony2amici, antimony2sbml
+from amici.importers.sbml import SbmlImporter
+from amici.importers.utils import MeasurementChannel
 from amici.sim.sundials import (
     AMICI_SUCCESS,
     ExpData,

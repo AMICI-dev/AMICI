@@ -17,11 +17,15 @@ import numpy as np
 import pysb.examples  # noqa: F811
 import pytest
 import sympy as sp
-from amici import MeasurementChannel, import_model_module
+from amici import import_model_module
 from amici._symbolic.de_model import DEModel
 from amici._symbolic.de_model_components import Event
 from amici.importers.pysb import pysb2amici
-from amici.importers.utils import amici_time_symbol, symbol_with_assumptions
+from amici.importers.utils import (
+    MeasurementChannel,
+    amici_time_symbol,
+    symbol_with_assumptions,
+)
 from amici.sim.sundials import (
     ExpData,
     ParameterScaling,

@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
+from amici.importers.sbml import SBMLException, SbmlImporter
 from amici.sim.sundials import (
     AMICI_SUCCESS,
     ExpData,
@@ -73,7 +74,7 @@ class CompiledCase:
     """A test case with its compiled model."""
 
     model_module: ModuleType
-    importer: amici.SbmlImporter
+    importer: SbmlImporter
     settings: CaseSettings
     #: Directory with the test case files
     case_dir: Path
@@ -96,7 +97,7 @@ def compiled_case(
             model_dir,
             generate_sensitivity_code=True,
         )
-    except amici.importers.sbml.SBMLException as err:
+    except SBMLException as err:
         # `pytest.skip` from inside a fixture correctly propagates as
         # SKIPPED to every dependent test, not as a fixture ERROR.
         pytest.skip(str(err))
@@ -336,12 +337,12 @@ def compile_model(
     test_id: str,
     model_dir: Path,
     generate_sensitivity_code: bool = False,
-) -> tuple[ModuleType, amici.SbmlImporter]:
+) -> tuple[ModuleType, SbmlImporter]:
     """Import the given test model."""
     model_dir.mkdir(parents=True, exist_ok=True)
 
     sbml_file = find_model_file(sbml_dir, test_id)
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     model_name = f"SBMLTest{test_id}"
     sbml_importer.sbml2amici(

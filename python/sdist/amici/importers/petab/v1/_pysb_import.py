@@ -27,7 +27,7 @@ from petab.v2.math import petab_math_str, sympify_petab
 from petab.v2.models.pysb_model import PySBModel
 
 import amici
-from amici import MeasurementChannel
+from amici.importers.utils import MeasurementChannel
 from amici.logging import get_logger, log_execution_time, set_log_level
 
 from . import PREEQ_INDICATOR_ID

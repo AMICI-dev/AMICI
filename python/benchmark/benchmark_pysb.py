@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pysb
 from amici.importers.pysb import pysb2amici
+from amici.importers.utils import MeasurementChannel
 from pysb.simulator import ScipyOdeSimulator
 
 sys.path.insert(0, os.path.join("..", "tests"))
@@ -76,9 +77,7 @@ for example in pysb_models:
                 outdir,
                 compute_conservation_laws=compute_conservation_laws,
                 observation_model=list(
-                    map(
-                        amici.MeasurementChannel, pysb_model.observables.keys()
-                    )
+                    map(MeasurementChannel, pysb_model.observables.keys())
                 ),
             )
 
