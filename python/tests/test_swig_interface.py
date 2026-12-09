@@ -1270,6 +1270,37 @@ def test_invalid_tolerances(setter, value):
         getattr(solver, setter)(value)
 
 
+def test_set_tolerances(pysb_example_presimulation_module):
+    """`Solver.set_tolerances` sets the given tolerances, or none of them."""
+    model = pysb_example_presimulation_module.get_model()
+    # SolverPtr and Solver
+    for solver in (model.create_solver(), CVodeSolver()):
+        solver.set_relative_tolerance_b(1e-5)
+        solver.set_tolerances(
+            rtol=1e-7, atol=1e-9, atol_fsa=1e-10, rtol_quad=1e-11
+        )
+        assert solver.get_relative_tolerance() == 1e-7
+        assert solver.get_absolute_tolerance() == 1e-9
+        assert solver.get_absolute_tolerance_fsa() == 1e-10
+        assert solver.get_relative_tolerance_quadratures() == 1e-11
+        # not passed: unchanged or still derived
+        assert solver.get_relative_tolerance_b() == 1e-5
+        assert np.isnan(solver._get_relative_tolerance_fsa_raw())
+        assert solver.get_relative_tolerance_fsa() == 1e-7
+
+        before = get_solver_settings(solver)
+        with pytest.raises(RuntimeError, match="non-negative number"):
+            solver.set_tolerances(rtol=1e-3, atol_b=-1.0)
+        # rtol_fsa must remain unset
+        with pytest.raises(RuntimeError, match="non-negative number"):
+            solver.set_tolerances(rtol_fsa=1e-4, atol_quad=-1.0)
+        with pytest.raises(ValueError, match="rtol_fsa must not be NaN"):
+            solver.set_tolerances(rtol=1e-3, rtol_fsa=nan)
+        with pytest.raises(TypeError):
+            solver.set_tolerances(1e-3)
+        assert get_solver_settings(solver) == before
+
+
 @skip_on_valgrind
 def test_fsa_settings_after_simulation_without_states(tmp_path):
     """Test changing sensitivity settings after a simulation of a model

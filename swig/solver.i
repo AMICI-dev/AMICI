@@ -119,6 +119,81 @@ def _solver_reduce(self: "Solver"):
         (self.__class__, self.get_class_name(), get_solver_settings(self)),
     )
 
+def _solver_set_tolerances(
+    self: "Solver",
+    *,
+    rtol: float | None = None,
+    atol: float | None = None,
+    rtol_fsa: float | None = None,
+    atol_fsa: float | None = None,
+    rtol_b: float | None = None,
+    atol_b: float | None = None,
+    rtol_quad: float | None = None,
+    atol_quad: float | None = None,
+):
+    """Set integration tolerances.
+
+    Tolerances that are not passed remain unchanged.
+    If any value is invalid, none of them is applied.
+
+    Unless set explicitly, the forward sensitivity, backward, and
+    steady-state tolerances are derived from ``rtol`` and ``atol``,
+    so changing those may also change the others, including the
+    steady-state convergence check.
+
+    :param rtol: Relative tolerance for the forward problem
+        (:meth:`Solver.set_relative_tolerance`).
+    :param atol: Absolute tolerance for the forward problem
+        (:meth:`Solver.set_absolute_tolerance`).
+    :param rtol_fsa: Relative tolerance for forward sensitivities
+        (:meth:`Solver.set_relative_tolerance_fsa`).
+    :param atol_fsa: Absolute tolerance for forward sensitivities
+        (:meth:`Solver.set_absolute_tolerance_fsa`).
+    :param rtol_b: Relative tolerance for the backward problem
+        (:meth:`Solver.set_relative_tolerance_b`).
+    :param atol_b: Absolute tolerance for the backward problem
+        (:meth:`Solver.set_absolute_tolerance_b`).
+    :param rtol_quad: Relative tolerance for the quadratures of the
+        backward problem (:meth:`Solver.set_relative_tolerance_quadratures`).
+    :param atol_quad: Absolute tolerance for the quadratures of the
+        backward problem (:meth:`Solver.set_absolute_tolerance_quadratures`).
+    """
+    import math
+
+    tolerances = {
+        "rtol": (rtol, "set_relative_tolerance"),
+        "atol": (atol, "set_absolute_tolerance"),
+        "rtol_fsa": (rtol_fsa, "set_relative_tolerance_fsa"),
+        "atol_fsa": (atol_fsa, "set_absolute_tolerance_fsa"),
+        "rtol_b": (rtol_b, "set_relative_tolerance_b"),
+        "atol_b": (atol_b, "set_absolute_tolerance_b"),
+        "rtol_quad": (rtol_quad, "set_relative_tolerance_quadratures"),
+        "atol_quad": (atol_quad, "set_absolute_tolerance_quadratures"),
+    }
+    setters = {}
+    for name, (value, setter) in tolerances.items():
+        if value is None:
+            continue
+        if math.isnan(value):
+            raise ValueError(f"{name} must not be NaN.")
+        setters[setter] = value
+
+    # previous values (NaN if not set), restored if any value is invalid
+    old_values = {}
+    for setter in setters:
+        name = setter.removeprefix("set_")
+        getter = getattr(self, f"_get_{name}_raw", None) or getattr(
+            self, f"get_{name}"
+        )
+        old_values[setter] = getter()
+    try:
+        for setter, value in setters.items():
+            getattr(self, setter)(value)
+    except Exception:
+        for setter, value in old_values.items():
+            getattr(self, setter)(value)
+        raise
+
 %}
 %extend amici::CVodeSolver {
 %pythoncode %{
@@ -162,9 +237,16 @@ def __deepcopy__(self, memo):
 def __reduce__(self):
     return _solver_reduce(self)
 
+set_tolerances = _solver_set_tolerances
+
 %}
 };
 
 %newobject amici::Solver::clone;
 // Process symbols in header
 %include "amici/solver.h"
+
+// SolverPtr is defined before _solver_set_tolerances
+%pythoncode %{
+SolverPtr.set_tolerances = _solver_set_tolerances
+%}
