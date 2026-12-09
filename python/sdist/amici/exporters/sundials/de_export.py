@@ -444,9 +444,9 @@ class DEExporter:
                     # used for events triggered by event assignments,
                     # even if `stau` is zero for all events
                     or (sym == "stau" and function == "deltasx")
-                    # even if all expressions are zero, they may be
+                    # even if all (static) expressions are zero, they may be
                     # referenced, e.g., in root functions
-                    or sym == "w"
+                    or sym in ("w", "ws")
                 )
             ):
                 continue
@@ -700,6 +700,42 @@ class DEExporter:
                     f"{function}[{index}] = "
                     f"{self._code_printer.doprint(formula)};"
                 )
+
+        elif function == "sws":
+            # Forward substitution in topological order: each entry refers to
+            #  the total derivatives of the preceding entries via the `dwsdp`
+            #  symbols, which are bound to the output.
+            dwsdp = self.model.sym("dwsdp")
+            cases = {}
+            for ipar in range(self.model.num_par()):
+                nonzero = []
+                for iws in range(dwsdp.shape[0]):
+                    if not dwsdp[iws, ipar].is_zero:
+                        nonzero.append(iws)
+                    elif not equations[iws, ipar].is_zero:
+                        raise AssertionError(
+                            "Structurally zero static expression sensitivity "
+                            f"{iws}, {ipar} has non-zero equation "
+                            f"{equations[iws, ipar]}."
+                        )
+                if not nonzero:
+                    continue
+                symbols = sp.Matrix([dwsdp[iws, ipar] for iws in nonzero])
+                cases[ipar] = [
+                    "{",
+                    *self._code_printer._get_output_declarations(
+                        symbols, function, 4, nonzero
+                    ),
+                    *self._code_printer._get_sym_lines_symbols(
+                        symbols,
+                        sp.Matrix([equations[iws, ipar] for iws in nonzero]),
+                        function,
+                        4,
+                        nonzero,
+                    ),
+                    "}",
+                ]
+            lines.extend(get_switch_statement("ip", cases, 1))
 
         elif function in event_functions:
             cases = {
@@ -1044,6 +1080,7 @@ class DEExporter:
             "NOBJECTIVE": "1",
             "NSPL": len(self.model._splines),
             "NW": len(self.model.sym("w")),
+            "NWS": len(self.model.sym("ws")),
             "NDWDP": len(
                 self.model.sparsesym(
                     "dwdp", force_generate=self.generate_sensitivity_code
@@ -1278,6 +1315,9 @@ class DEExporter:
                 for state in self.model.states()
                 if not state.has_conservation_law()
             ]
+        elif name == "w":
+            # `ReturnData::w` holds `w` followed by `ws`
+            names = self.model.name("w") + self.model.name("ws")
         else:
             names = self.model.name(name)
 
@@ -1304,6 +1344,9 @@ class DEExporter:
                 for state in self.model.states()
                 if not state.has_conservation_law()
             ]
+        elif name == "w":
+            # `ReturnData::w` holds `w` followed by `ws`
+            syms = list(self.model.sym("w")) + list(self.model.sym("ws"))
         else:
             syms = self.model.sym(name)
 

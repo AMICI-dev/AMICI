@@ -49,7 +49,7 @@ void dydx_rowvals_model_robertson_py(SUNMatrixWrapper &dydx){
 namespace amici {
 namespace model_model_robertson_py {
 
-void dydx_model_robertson_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
+void dydx_model_robertson_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *ws, const realtype *h, const realtype *w){
     switch(iy) {
         case 0:
         case 2:

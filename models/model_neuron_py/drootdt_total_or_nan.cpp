@@ -6,7 +6,7 @@
 namespace amici {
 namespace model_model_neuron_py {
 
-void drootdt_total_or_nan_model_neuron_py(realtype *drootdt_total_or_nan, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const realtype *spl){
+void drootdt_total_or_nan_model_neuron_py(realtype *drootdt_total_or_nan, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *ws, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const realtype *spl){
     const realtype v_ = x[0];
     const realtype u_ = x[1];
     const realtype I0_ = k[1];

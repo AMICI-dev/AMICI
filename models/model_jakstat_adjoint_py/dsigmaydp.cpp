@@ -49,7 +49,7 @@ void dsigmaydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &dsigmaydp){
 namespace amici {
 namespace model_model_jakstat_adjoint_py {
 
-void dsigmaydp_model_jakstat_adjoint_py(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *y){
+void dsigmaydp_model_jakstat_adjoint_py(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *ws, const realtype *dwsdp, const realtype *y){
     switch(iy) {
         case 0:
         case 1:
