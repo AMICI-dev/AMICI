@@ -1,5 +1,9 @@
 """Test amici.ReturnData(View)-related functionality"""
 
+import copy
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 from amici.sim.sundials import (
@@ -88,6 +92,19 @@ def test_rdata_by_id(rdata_by_id_fixture):
 
 
 @skip_on_valgrind
+def test_copy_xarray_factory(rdata_by_id_fixture):
+    """Shallow-copying `ReturnDataView.xr` works."""
+    pytest.importorskip("xarray")
+    model, rdata = rdata_by_id_fixture
+
+    xr_copy = copy.copy(rdata.xr)
+    assert_array_equal(xr_copy.x.values, rdata.x)
+    assert list(xr_copy.x.coords["state"].values) == list(
+        model.get_state_ids()
+    )
+
+
+@skip_on_valgrind
 def test_evaluate(rdata_by_id_fixture):
     # get IDs of model components
     model, rdata = rdata_by_id_fixture
@@ -114,3 +131,34 @@ def test_evaluate(rdata_by_id_fixture):
     # functions that numpy, but not sympy, would evaluate
     with pytest.raises(ValueError, match="unsupported functions: diff"):
         evaluate(f"diff({state1_id})", rdata=rdata)
+
+
+def _assert_not_imported(import_stmt: str, modules: list[str]):
+    """Check that `import_stmt` doesn't import any of `modules`."""
+    script = (
+        f"import sys\n{import_stmt}\n"
+        f"print(sorted(set({modules!r}) & set(sys.modules)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "[]"
+
+
+def test_simulation_imports_are_lazy():
+    """Simulation doesn't import packages it only needs for some features."""
+    _assert_not_imported(
+        "import amici.sim.sundials", ["pandas", "pysb", "sympy", "xarray"]
+    )
+
+
+def test_petab_imports_are_lazy():
+    """PEtab import and simulation only import pysb for PySB models."""
+    pytest.importorskip("petab")
+    _assert_not_imported(
+        "import amici.importers.petab.v1, amici.sim.sundials.petab.v1",
+        ["pysb"],
+    )
