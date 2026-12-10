@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 import sympy as sp
-from petab import v1 as v1
-from petab import v2 as v2
 from petab.v2 import ExperimentPeriod, Observable
 from petab.v2.converters import ExperimentsToSbmlConverter
 from petab.v2.math import petab_symbol
@@ -34,6 +32,8 @@ from amici.importers.utils import (
     symbol_with_assumptions,
 )
 from amici.logging import get_logger
+from petab import v1 as v1
+from petab import v2 as v2
 
 from .v1._sbml_import import _add_global_parameter
 
@@ -568,13 +568,7 @@ class PetabImporter:
         # All indicator variables, i.e., all remaining targets after
         #  experiments-to-event in the PEtab problem must be converted
         #  to fixed parameters
-        fixed_parameters = {
-            change.target_id
-            for experiment in self.petab_problem.experiments
-            for period in experiment.periods
-            for condition_id in period.condition_ids
-            for change in self.petab_problem[condition_id].changes
-        }
+        fixed_parameters = self._get_indicator_parameter_ids()
 
         from .v1._sbml_import import show_model_info
 
@@ -671,13 +665,7 @@ class PetabImporter:
         # All indicator variables, i.e., all remaining targets after
         #  experiments-to-event in the PEtab problem must be converted
         #  to fixed parameters
-        fixed_parameters = {
-            change.target_id
-            for experiment in self.petab_problem.experiments
-            for period in experiment.periods
-            for condition_id in period.condition_ids
-            for change in self.petab_problem[condition_id].changes
-        }
+        fixed_parameters = self._get_indicator_parameter_ids()
         # TODO: handle self._non_estimated_parameters_as_constants
 
         self._check_placeholders()
@@ -716,6 +704,30 @@ class PetabImporter:
                 **self._import_kwargs,
             )
         # TODO check_model(amici_model=model, petab_problem=petab_problem)
+
+    def _get_indicator_parameter_ids(self) -> set[str]:
+        """Get the targets of the conditions remaining after
+        experiments-to-events conversion.
+
+        These are the indicator variables, which must be converted to fixed
+        parameters.
+
+        Periods may also reference condition IDs that are not in any
+        condition table, but only select array data (PEtab SciML extension).
+        Those don't change any model entity and are skipped.
+        """
+        condition_ids = {
+            condition_id
+            for experiment in self.petab_problem.experiments
+            for period in experiment.periods
+            for condition_id in period.condition_ids
+        }
+        return {
+            change.target_id
+            for condition in self.petab_problem.conditions
+            if condition.id in condition_ids
+            for change in condition.changes
+        }
 
     def _check_placeholders(self):
         # check for time-point-specific placeholders
