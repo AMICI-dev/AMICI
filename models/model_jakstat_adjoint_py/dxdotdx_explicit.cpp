@@ -50,14 +50,14 @@ namespace amici {
 namespace model_model_jakstat_adjoint_py {
 
 void dxdotdx_explicit_model_jakstat_adjoint_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype pSTAT_ = x[1];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
-    const realtype p4_ = p[3];
-    const realtype Omega_cyt_ = k[0];
-    const realtype Omega_nuc_ = k[1];
-    const realtype u_ = w[0];
+    const realtype &pSTAT_ = x[1];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
+    const realtype &p4_ = p[3];
+    const realtype &Omega_cyt_ = k[0];
+    const realtype &Omega_nuc_ = k[1];
+    const realtype &u_ = w[0];
 
     realtype &ddSTATdt_dSTAT_ = dxdotdx_explicit[0];
     realtype &ddpSTATdt_dSTAT_ = dxdotdx_explicit[1];

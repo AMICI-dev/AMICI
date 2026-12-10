@@ -7,22 +7,22 @@ namespace amici {
 namespace model_model_jakstat_adjoint_py {
 
 void xdot_model_jakstat_adjoint_py(realtype *xdot, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype STAT_ = x[0];
-    const realtype pSTAT_ = x[1];
-    const realtype pSTAT_pSTAT_ = x[2];
-    const realtype npSTAT_npSTAT_ = x[3];
-    const realtype nSTAT1_ = x[4];
-    const realtype nSTAT2_ = x[5];
-    const realtype nSTAT3_ = x[6];
-    const realtype nSTAT4_ = x[7];
-    const realtype nSTAT5_ = x[8];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
-    const realtype p4_ = p[3];
-    const realtype Omega_cyt_ = k[0];
-    const realtype Omega_nuc_ = k[1];
-    const realtype u_ = w[0];
+    const realtype &STAT_ = x[0];
+    const realtype &pSTAT_ = x[1];
+    const realtype &pSTAT_pSTAT_ = x[2];
+    const realtype &npSTAT_npSTAT_ = x[3];
+    const realtype &nSTAT1_ = x[4];
+    const realtype &nSTAT2_ = x[5];
+    const realtype &nSTAT3_ = x[6];
+    const realtype &nSTAT4_ = x[7];
+    const realtype &nSTAT5_ = x[8];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
+    const realtype &p4_ = p[3];
+    const realtype &Omega_cyt_ = k[0];
+    const realtype &Omega_nuc_ = k[1];
+    const realtype &u_ = w[0];
 
     realtype &dSTATdt_ = xdot[0];
     realtype &dpSTATdt_ = xdot[1];

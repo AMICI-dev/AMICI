@@ -50,11 +50,11 @@ namespace amici {
 namespace model_model_robertson_py {
 
 void dxdotdx_explicit_model_robertson_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w){
-    const realtype x2_ = x[1];
-    const realtype x3_ = x[2];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
+    const realtype &x2_ = x[1];
+    const realtype &x3_ = x[2];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
 
     realtype &dde_0_dx1_ = dxdotdx_explicit[0];
     realtype &dde_1_dx1_ = dxdotdx_explicit[1];

@@ -50,24 +50,24 @@ namespace amici {
 namespace model_model_calvetti_py {
 
 void dwdx_model_calvetti_py(realtype *dwdx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static){
-    const realtype V1_ = x[0];
-    const realtype V2_ = x[1];
-    const realtype V3_ = x[2];
-    const realtype f1_ = x[3];
-    const realtype f2_ = x[4];
-    const realtype f3_ = x[5];
-    const realtype V1ss_ = k[0];
-    const realtype V2ss_ = k[2];
-    const realtype V3ss_ = k[4];
-    const realtype C1ss_ = w[0];
-    const realtype L1_ = w[1];
-    const realtype L2_ = w[2];
-    const realtype L3_ = w[3];
-    const realtype C2ss_ = w[7];
-    const realtype C3ss_ = w[8];
-    const realtype R1_ = w[9];
-    const realtype R2_ = w[10];
-    const realtype R3_ = w[11];
+    const realtype &V1_ = x[0];
+    const realtype &V2_ = x[1];
+    const realtype &V3_ = x[2];
+    const realtype &f1_ = x[3];
+    const realtype &f2_ = x[4];
+    const realtype &f3_ = x[5];
+    const realtype &V1ss_ = k[0];
+    const realtype &V2ss_ = k[2];
+    const realtype &V3ss_ = k[4];
+    const realtype &C1ss_ = w[0];
+    const realtype &L1_ = w[1];
+    const realtype &L2_ = w[2];
+    const realtype &L3_ = w[3];
+    const realtype &C2ss_ = w[7];
+    const realtype &C3ss_ = w[8];
+    const realtype &R1_ = w[9];
+    const realtype &R2_ = w[10];
+    const realtype &R3_ = w[11];
 
     realtype &dR1_dV1_ = dwdx[0];
     realtype &drate_of_V1_dV1_ = dwdx[1];
