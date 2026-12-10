@@ -679,3 +679,64 @@ def test_output_parameter_observables():
     # the remaining parameters enter via the dynamics, the initial
     #  conditions, or the event triggers and assignments
     assert len(par_ids) == 12
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize(
+    "formula, sigma, expected",
+    [
+        # the observable formula occurs as is (e.g., PEtab noise formulas
+        #  that repeat the observable formula)
+        ("o + s * (A + B)", "n1 + n2 * (o + s * (A + B))", "n1 + n2 * obs"),
+        # the states only cancel after simplification
+        ("o + s * (A + B)", "n1 + n2 * o + n2 * s * (A + B)", "n1 + n2 * obs"),
+        # ... in a rational function, without removable singularities
+        ("A / (A + B)", "n1 * (A + B) / A", "n1 / obs"),
+        # ... in a function argument
+        ("A / (A + B)", "sqrt(n1 * (A + B) / A)", "sqrt(n1 / obs)"),
+        # solving for the first state (A) is ambiguous, but B works
+        ("A**2 + B", "n1 * A**2 + n1 * B", "n1 * obs"),
+        # conservation law total (C + D)
+        ("C + D", "n1 * (C + D)", "n1 * obs"),
+        # Heaviside function
+        ("sw", "n1 * sw", "n1 * obs"),
+    ],
+)
+def test_sigma_expressed_by_observable(formula, sigma, expected, monkeypatch):
+    """Sigmas that depend on states, conservation law totals, or Heaviside
+    functions are expressed in terms of the respective observable."""
+    # (`piecewise` disables conservation laws)
+    piecewise = "sw := piecewise(n2, time > 5, 1)" if "sw" in formula else ""
+    ant_model = f"""
+    model sigma_model
+        species A = 1
+        species B = 2
+        species C = 3
+        species D = 0
+        k = 0.3; o = 1; s = 2; n1 = 0.1; n2 = 0.2
+        R1: A => ; k * A
+        R2: B => ; 2 * k * B
+        R3: C => D; k * C
+        {piecewise}
+    end
+    """
+    # conservation laws for non-constant species, independent of the
+    #  environment
+    monkeypatch.setenv("AMICI_EXPERIMENTAL_SBML_NONCONST_CLS", "1")
+    importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
+    model = importer._build_ode_model(
+        observation_model=[
+            MeasurementChannel(id_="obs", formula=formula, sigma=sigma)
+        ],
+        compute_conservation_laws=True,
+    )
+    assert len(model.sym("tcl")) == (0 if piecewise else 1)
+    (sigma_y,) = model.eq("sigmay")
+    # (model symbols have assumptions)
+    expected = sp.sympify(
+        expected,
+        locals={str(sym): sym for sym in sigma_y.free_symbols}
+        | {"obs": model.sym("y")[0]},
+    )
+    # exact comparison: equivalent forms may have removable singularities
+    assert sigma_y == expected
