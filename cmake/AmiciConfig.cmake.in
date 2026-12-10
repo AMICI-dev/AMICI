@@ -78,6 +78,9 @@ if(@HDF5_FOUND@)
     endif()
     set(HDF5_FOUND TRUE)
   else()
+    # Older FindHDF5 versions (e.g., CMake 3.22) need C, but model projects
+    # only enable CXX
+    enable_language(C)
     find_dependency(
       HDF5
       COMPONENTS C HL CXX
