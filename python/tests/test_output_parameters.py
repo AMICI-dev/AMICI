@@ -86,10 +86,9 @@ def _get_model_and_solver(model_module):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_fsa(1e-12)
-    solver.set_absolute_tolerance_fsa(1e-14)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-14, rtol_fsa=1e-12, atol_fsa=1e-14
+    )
     return model, solver
 
 
@@ -252,10 +251,9 @@ def test_forward_sensitivities_with_output_parameters_dae(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_fsa(1e-12)
-    solver.set_absolute_tolerance_fsa(1e-14)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-14, rtol_fsa=1e-12, atol_fsa=1e-14
+    )
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert {

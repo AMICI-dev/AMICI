@@ -30,7 +30,9 @@ def test_solver_hdf5_roundtrip(sbml_example_presimulation_module):
 
     # check that we changed everything
     for attr in dir(solver):
-        if not attr.startswith("set"):
+        if not attr.startswith("set") or not hasattr(
+            solver, attr.replace("set", "get")
+        ):
             continue
 
         assert (
@@ -42,7 +44,9 @@ def test_solver_hdf5_roundtrip(sbml_example_presimulation_module):
 
     # check that reading in settings worked
     for attr in dir(solver):
-        if not attr.startswith("set"):
+        if not attr.startswith("set") or not hasattr(
+            solver, attr.replace("set", "get")
+        ):
             continue
 
         assert getattr(solver, attr.replace("set", "get"))() == pytest.approx(

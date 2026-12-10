@@ -459,8 +459,7 @@ def test_aggregated_residual_sensitivities(residual_test_importer):
 
     problem = _residual_test_problem()
     ps = residual_test_importer.create_simulator()
-    ps.solver.set_absolute_tolerance(1e-14)
-    ps.solver.set_relative_tolerance(1e-12)
+    ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
 
     x_ids = problem.x_free_ids
     x = {"k_decay": 0.4, "scale": 1.5}
@@ -662,8 +661,7 @@ def test_fiddy_derivative_check_leaves_solver_unchanged(
     from fiddy import check_gradient
 
     ps = residual_test_importer.create_simulator()
-    ps.solver.set_absolute_tolerance(1e-14)
-    ps.solver.set_relative_tolerance(1e-12)
+    ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
     ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
     function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
@@ -1004,8 +1002,7 @@ def test_output_parameters_only_in_plist_of_affected_experiments():
         )
         pi.import_module(force_import=True)
         ps = pi.create_simulator()
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
         result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
@@ -1098,8 +1095,7 @@ def test_estimated_parameters_without_effect():
         )
         pi.import_module(force_import=True)
         ps = pi.create_simulator()
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
         result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
@@ -1232,8 +1228,7 @@ def parameter_scales_simulators(parameter_scales_test_importer):
     for ps in simulators:
         ps.solver.set_sensitivity_method(SensitivityMethod.forward)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
     return simulators
 
 
@@ -2106,8 +2101,7 @@ def test_pysb_parameter_targets(tmp_path):
         problem, output_dir=tmp_path / "model"
     ).create_simulator()
     ps.solver.set_sensitivity_order(SensitivityOrder.first)
-    ps.solver.set_relative_tolerance(1e-12)
-    ps.solver.set_absolute_tolerance(1e-14)
+    ps.solver.set_tolerances(rtol=1e-12, atol=1e-14)
     observable_ids = list(ps.model.get_observable_ids())
     free_parameter_ids = list(ps.model.get_free_parameter_ids())
     for sensi_method in (SensitivityMethod.forward, SensitivityMethod.adjoint):

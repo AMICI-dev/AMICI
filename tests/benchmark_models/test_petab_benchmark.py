@@ -231,8 +231,7 @@ def test_nominal_parameters_llh(benchmark_problem):
         pytest.skip("Excluded from log-likelihood check.")
 
     amici_solver = amici_model.create_solver()
-    amici_solver.set_absolute_tolerance(1e-8)
-    amici_solver.set_relative_tolerance(1e-8)
+    amici_solver.set_tolerances(atol=1e-8, rtol=1e-8)
     amici_solver.set_max_steps(10_000)
     if problem_id in ("Brannmark_JBC2010", "Isensee_JCB2018"):
         amici_model.set_steady_state_sensitivity_mode(
@@ -367,9 +366,9 @@ def test_benchmark_gradient(benchmark_problem, scale, sensitivity_method):
         output_dir=benchmark_outdir / problem_id,
     )
     amici_solver = amici_model.create_solver()
-    amici_solver.set_absolute_tolerance(cur_settings.atol_sim)
-    amici_solver.set_relative_tolerance(cur_settings.rtol_sim)
-    amici_solver.set_relative_tolerance_quadratures(1e-10)
+    amici_solver.set_tolerances(
+        atol=cur_settings.atol_sim, rtol=cur_settings.rtol_sim, rtol_quad=1e-10
+    )
     amici_solver.set_max_steps(2 * 10**5)
     amici_solver.set_sensitivity_method(sensitivity_method)
     # TODO: we should probably test all sensitivity modes
@@ -502,8 +501,7 @@ def test_nominal_parameters_llh_v2(problem_id):
     )
 
     ps = pi.create_simulator(force_import=True)
-    ps.solver.set_absolute_tolerance(1e-8)
-    ps.solver.set_relative_tolerance(1e-8)
+    ps.solver.set_tolerances(atol=1e-8, rtol=1e-8)
     ps.solver.set_max_steps(10_000)
     ps.num_threads = os.cpu_count()
 
@@ -580,8 +578,9 @@ def test_nominal_parameters_llh_v2(problem_id):
     scale = False
 
     cur_settings = settings[problem_id]
-    ps.solver.set_absolute_tolerance(cur_settings.atol_sim)
-    ps.solver.set_relative_tolerance(cur_settings.rtol_sim)
+    ps.solver.set_tolerances(
+        atol=cur_settings.atol_sim, rtol=cur_settings.rtol_sim
+    )
     ps.solver.set_max_steps(200_000)
 
     # TODO: ASA + FSA

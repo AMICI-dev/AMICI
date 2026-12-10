@@ -527,13 +527,15 @@ def _run_sensitivity_check(
         # solver fails for models without states (CV_ILL_INPUT).
         sensi_solver = model.create_solver()
         apply_settings(case.settings, sensi_solver, model, test_id)
-        sensi_solver.set_absolute_tolerance(1e-16 * multiplier)
-        sensi_solver.set_relative_tolerance(1e-15 * multiplier)
-        sensi_solver.set_absolute_tolerance_b(1e-16 * multiplier)
-        sensi_solver.set_relative_tolerance_b(1e-15 * multiplier)
-        # Looser quadrature tolerances may silently corrupt the gradient
-        sensi_solver.set_absolute_tolerance_quadratures(1e-16)
-        sensi_solver.set_relative_tolerance_quadratures(1e-15)
+        sensi_solver.set_tolerances(
+            atol=1e-16 * multiplier,
+            rtol=1e-15 * multiplier,
+            atol_b=1e-16 * multiplier,
+            rtol_b=1e-15 * multiplier,
+            # Looser quadrature tolerances may silently corrupt the gradient
+            atol_quad=1e-16,
+            rtol_quad=1e-15,
+        )
         sensi_solver.set_sensitivity_order(SensitivityOrder.first)
         # The default (100 * forward max steps) lets failing backward
         # integrations run for minutes.

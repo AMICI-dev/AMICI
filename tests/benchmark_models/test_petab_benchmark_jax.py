@@ -71,8 +71,7 @@ def test_jax_llh(benchmark_problem):
 
     amici_solver = amici_model.create_solver()
     cur_settings = settings[problem_id]
-    amici_solver.set_absolute_tolerance(1e-8)
-    amici_solver.set_relative_tolerance(1e-8)
+    amici_solver.set_tolerances(atol=1e-8, rtol=1e-8)
     amici_solver.set_max_steps(10_000)
 
     simulate_amici = partial(

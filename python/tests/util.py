@@ -45,8 +45,7 @@ def check_trajectories_without_sensitivities(
     (ideally an analytically calculated one).
     """
     solver = amici_model.create_solver()
-    solver.set_absolute_tolerance(1e-15)
-    solver.set_relative_tolerance(1e-12)
+    solver.set_tolerances(atol=1e-15, rtol=1e-12)
     rdata = run_simulation(amici_model, solver=solver)
     _check_close(
         rdata["x"], result_expected_x, field="x", rtol=5e-9, atol=1e-13
@@ -65,10 +64,9 @@ def check_trajectories_with_forward_sensitivities(
     solver = amici_model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_absolute_tolerance(1e-15)
-    solver.set_relative_tolerance(1e-13)
-    solver.set_absolute_tolerance_fsa(1e-15)
-    solver.set_relative_tolerance_fsa(1e-13)
+    solver.set_tolerances(
+        atol=1e-15, rtol=1e-13, atol_fsa=1e-15, rtol_fsa=1e-13
+    )
     rdata = run_simulation(amici_model, solver=solver)
     _check_close(
         rdata["x"], result_expected_x, field="x", rtol=1e-10, atol=1e-12
@@ -95,19 +93,20 @@ def check_trajectories_with_adjoint_sensitivities(amici_model: AmiciModel):
     # FSA
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_absolute_tolerance(1e-15)
-    solver.set_relative_tolerance(1e-13)
+    solver.set_tolerances(atol=1e-15, rtol=1e-13)
     rdata_fsa = run_simulation(amici_model, solver=solver, edata=edata)
     assert rdata_fsa.status == AMICI_SUCCESS
 
     # ASA
     solver.set_sensitivity_method(SensitivityMethod.adjoint)
-    solver.set_absolute_tolerance(1e-16)
-    solver.set_relative_tolerance(1e-14)
-    solver.set_absolute_tolerance_b(1e-16)
-    solver.set_relative_tolerance_b(1e-15)
-    solver.set_absolute_tolerance_quadratures(1e-14)
-    solver.set_relative_tolerance_quadratures(1e-10)
+    solver.set_tolerances(
+        atol=1e-16,
+        rtol=1e-14,
+        atol_b=1e-16,
+        rtol_b=1e-15,
+        atol_quad=1e-14,
+        rtol_quad=1e-10,
+    )
     rdata_asa = run_simulation(amici_model, solver=solver, edata=edata)
     assert rdata_asa.status == AMICI_SUCCESS
 
