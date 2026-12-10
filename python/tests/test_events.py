@@ -1840,6 +1840,57 @@ def test_adjoint_sensitivities_state_dependent_event(
 
 
 @skip_on_valgrind
+def test_sensitivity_settings_switch_same_solver(
+    state_dependent_event_model_module,
+):
+    """Changing sensitivity settings between simulations with the same
+    solver gives the same results as a new solver."""
+    model = state_dependent_event_model_module.get_model()
+    t = np.linspace(0.5, 5.0, 10)
+    model.set_timepoints(t)
+    edata = ExpData(model)
+    edata.set_measurements(np.full(len(t), 0.5))
+    edata.set_noise_scales(np.ones(len(t)))
+
+    fsa, asa = SensitivityMethod.forward, SensitivityMethod.adjoint
+    none, first = SensitivityOrder.none, SensitivityOrder.first
+    solver = model.create_solver()
+    for order, method, plist in [
+        (none, fsa, [0, 1]),
+        (first, fsa, [0, 1]),
+        (none, fsa, [0, 1]),
+        (first, asa, [0, 1]),
+        (first, fsa, [1]),
+        (none, asa, [1]),
+        (first, fsa, [1, 0]),
+    ]:
+        model.set_parameter_list(plist)
+        solver.set_sensitivity_order(order)
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        rdata_ref = run_simulation(model, solver.clone(), edata)
+        assert rdata.status == AMICI_SUCCESS
+        assert rdata_ref.status == AMICI_SUCCESS
+        # the event fired twice
+        assert rdata.by_id("x")[-1] > 1.0
+        if order == first:
+            assert np.all(np.abs(rdata.sllh) > 0.1)
+        if order == first and method == fsa:
+            assert np.all(np.abs(rdata.sx[-1]) > 0.1)
+        for field in ("x", "llh", "sllh", "sx", "sy", "sx0"):
+            if rdata[field] is None:
+                assert rdata_ref[field] is None
+                continue
+            assert_allclose(
+                rdata[field],
+                rdata_ref[field],
+                rtol=1e-12,
+                atol=1e-14,
+                err_msg=f"{field} {order} {method} {plist}",
+            )
+
+
+@skip_on_valgrind
 def test_posteq_events_are_handled(tempdir):
     """Test that events are handled during post-equilibration."""
 

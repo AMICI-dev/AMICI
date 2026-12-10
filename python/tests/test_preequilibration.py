@@ -432,6 +432,62 @@ def test_adjoint_posteq_solver_reuse(preeq_fixture):
         assert_equal(rdata1[field], rdata2[field], err_msg=field)
 
 
+def test_sensitivity_settings_switch_same_solver(preeq_fixture):
+    """Changing sensitivity settings between simulations with the same
+    solver gives the same results as a new solver.
+
+    With pre-equilibration, post-equilibration, and (for forward
+    sensitivities) presimulation.
+    """
+    model, solver, edata, *_ = preeq_fixture
+    y = edata.get_measurements()
+    stdy = edata.get_noise_scales()
+    edata.set_timepoints([*edata.get_timepoints(), np.inf])
+    edata.set_measurements(np.hstack([y, y[0]]))
+    edata.set_noise_scales(np.hstack([stdy, stdy[0]]))
+    # adjoint presimulation with reinitialization is not supported
+    edata_asa = ExpData(edata)
+    edata_asa.t_presim = 0.0
+    edata_asa.fixed_parameters_presimulation = ()
+
+    fsa, asa = SensitivityMethod.forward, SensitivityMethod.adjoint
+    none, first = SensitivityOrder.none, SensitivityOrder.first
+    all_pars = list(range(model.np()))
+    for order, method, plist in [
+        (none, fsa, all_pars),
+        (first, fsa, all_pars),
+        (none, fsa, all_pars),
+        (first, asa, all_pars),
+        (first, fsa, [1, 2]),
+        (none, asa, [1, 2]),
+        (first, fsa, [3, 1, 2, 4]),
+    ]:
+        model.set_parameter_list(plist)
+        solver.set_sensitivity_order(order)
+        solver.set_sensitivity_method(method)
+        ed = edata_asa if method == asa else edata
+        rdata = run_simulation(model, solver, ed)
+        rdata_ref = run_simulation(model, solver.clone(), ed)
+        assert rdata.status == AMICI_SUCCESS
+        assert rdata_ref.status == AMICI_SUCCESS
+        if order == first:
+            assert np.all(np.abs(rdata.sllh) > 1e-3)
+            assert np.any(np.abs(rdata.sx0) > 1e-3)
+        if order == first and method == fsa:
+            assert np.any(np.abs(rdata.sx_ss) > 1e-3)
+        for field in ("x", "llh", "sllh", "sx", "sy", "sx0", "sx_ss"):
+            if rdata[field] is None:
+                assert rdata_ref[field] is None
+                continue
+            assert_allclose(
+                rdata[field],
+                rdata_ref[field],
+                rtol=1e-12,
+                atol=1e-14,
+                err_msg=f"{field} {order} {method} {plist}",
+            )
+
+
 def test_newton_solver_equilibration(preeq_fixture):
     """Test newton solver for equilibration"""
 
