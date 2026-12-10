@@ -3,6 +3,7 @@
 import importlib.metadata
 import os
 import sys
+import sysconfig
 from pathlib import Path
 
 from amici import _get_amici_path
@@ -45,6 +46,9 @@ def get_extension() -> CMakeExtension:
     if openblas_cmake_dir.exists():
         cmake_prefix_path.append(str(openblas_cmake_dir))
 
+    python_include_dir = Path(sysconfig.get_path("include")).as_posix()
+    python_ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or ""
+
     return CMakeExtension(
         name="model_ext",
         source_dir=os.getcwd(),
@@ -54,6 +58,9 @@ def get_extension() -> CMakeExtension:
             f"-DCMAKE_PREFIX_PATH='{';'.join(cmake_prefix_path)}'",
             "-DAMICI_PYTHON_BUILD_EXT_ONLY=ON",
             f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}",
+            # Allows skipping the slow FindPython3 (see swig/CMakeLists.txt)
+            f"-DAMICI_PYTHON_INCLUDE_DIR={python_include_dir}",
+            f"-DAMICI_PYTHON_EXT_SUFFIX={python_ext_suffix}",
             # Avoid exceeding the Windows path length limit with long model
             #  names (CMake>=4.2, ignored otherwise)
             *(
