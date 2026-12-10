@@ -7,16 +7,16 @@ namespace amici {
 namespace model_model_calvetti_py {
 
 void xdot_model_calvetti_py(realtype *xdot, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w){
-    const realtype f1_ = x[3];
-    const realtype f2_ = x[4];
-    const realtype f3_ = x[5];
-    const realtype dV1dt_ = dx[0];
-    const realtype dV2dt_ = dx[1];
-    const realtype dV3dt_ = dx[2];
-    const realtype f0_ = w[12];
-    const realtype rate_of_V1_ = w[13];
-    const realtype rate_of_V2_ = w[14];
-    const realtype rate_of_V3_ = w[15];
+    const realtype &f1_ = x[3];
+    const realtype &f2_ = x[4];
+    const realtype &f3_ = x[5];
+    const realtype &dV1dt_ = dx[0];
+    const realtype &dV2dt_ = dx[1];
+    const realtype &dV3dt_ = dx[2];
+    const realtype &f0_ = w[12];
+    const realtype &rate_of_V1_ = w[13];
+    const realtype &rate_of_V2_ = w[14];
+    const realtype &rate_of_V3_ = w[15];
 
     realtype &de_0_ = xdot[0];
     realtype &de_1_ = xdot[1];

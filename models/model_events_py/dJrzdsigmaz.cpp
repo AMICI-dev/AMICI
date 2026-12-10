@@ -7,10 +7,10 @@ namespace amici {
 namespace model_model_events_py {
 
 void dJrzdsigmaz_model_events_py(realtype *dJrzdsigmaz, const int iz, const realtype *p, const realtype *k, const realtype *rz, const realtype *sigmaz){
-    const realtype rz1_ = rz[0];
-    const realtype rz2_ = rz[1];
-    const realtype sigma_z1_ = sigmaz[0];
-    const realtype sigma_z2_ = sigmaz[1];
+    const realtype &rz1_ = rz[0];
+    const realtype &rz2_ = rz[1];
+    const realtype &sigma_z1_ = sigmaz[0];
+    const realtype &sigma_z2_ = sigmaz[1];
 
     switch(iz) {
         case 0:

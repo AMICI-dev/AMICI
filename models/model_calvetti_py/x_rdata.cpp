@@ -7,12 +7,12 @@ namespace amici {
 namespace model_model_calvetti_py {
 
 void x_rdata_model_calvetti_py(realtype *x_rdata, const realtype *x, const realtype *tcl, const realtype *p, const realtype *k){
-    const realtype V1_ = x[0];
-    const realtype V2_ = x[1];
-    const realtype V3_ = x[2];
-    const realtype f1_ = x[3];
-    const realtype f2_ = x[4];
-    const realtype f3_ = x[5];
+    const realtype &V1_ = x[0];
+    const realtype &V2_ = x[1];
+    const realtype &V3_ = x[2];
+    const realtype &f1_ = x[3];
+    const realtype &f2_ = x[4];
+    const realtype &f3_ = x[5];
 
     x_rdata[0] = V1_;
     x_rdata[1] = V2_;

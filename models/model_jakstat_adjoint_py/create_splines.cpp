@@ -9,11 +9,11 @@ namespace amici {
 namespace model_model_jakstat_adjoint_py {
 
 std::vector<HermiteSpline> create_splines_model_jakstat_adjoint_py(const realtype *p, const realtype *k){
-    const realtype sp1_ = p[5];
-    const realtype sp2_ = p[6];
-    const realtype sp3_ = p[7];
-    const realtype sp4_ = p[8];
-    const realtype sp5_ = p[9];
+    const realtype &sp1_ = p[5];
+    const realtype &sp2_ = p[6];
+    const realtype &sp3_ = p[7];
+    const realtype &sp4_ = p[8];
+    const realtype &sp5_ = p[9];
 
     return {
         HermiteSpline(

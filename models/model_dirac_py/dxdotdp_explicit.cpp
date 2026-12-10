@@ -50,8 +50,8 @@ namespace amici {
 namespace model_model_dirac_py {
 
 void dxdotdp_explicit_model_dirac_py(realtype *dxdotdp_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype x1_ = x[0];
-    const realtype x2_ = x[1];
+    const realtype &x1_ = x[0];
+    const realtype &x2_ = x[1];
 
     realtype &ddx1dt_dp1_ = dxdotdp_explicit[0];
     realtype &ddx2dt_dp3_ = dxdotdp_explicit[1];

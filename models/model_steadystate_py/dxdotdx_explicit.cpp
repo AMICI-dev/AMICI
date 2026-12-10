@@ -50,13 +50,13 @@ namespace amici {
 namespace model_model_steadystate_py {
 
 void dxdotdx_explicit_model_steadystate_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype x1_ = x[0];
-    const realtype x2_ = x[1];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
-    const realtype p4_ = p[3];
-    const realtype k4_ = k[3];
+    const realtype &x1_ = x[0];
+    const realtype &x2_ = x[1];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
+    const realtype &p4_ = p[3];
+    const realtype &k4_ = k[3];
 
     realtype &ddx1dt_dx1_ = dxdotdx_explicit[0];
     realtype &ddx2dt_dx1_ = dxdotdx_explicit[1];

@@ -7,11 +7,11 @@ namespace amici {
 namespace model_model_nested_events_py {
 
 void stau_model_nested_events_py(realtype *stau, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const realtype *dtcldp, const realtype *sx, const int ip, const int ie){
-    const realtype Virus_ = x[0];
-    const realtype rho_V_ = p[3];
-    const realtype delta_V_ = p[4];
-    const realtype Heaviside_1_ = h[0];
-    const realtype sx0_ = sx[0];
+    const realtype &Virus_ = x[0];
+    const realtype &rho_V_ = p[3];
+    const realtype &delta_V_ = p[4];
+    const realtype &Heaviside_1_ = h[0];
+    const realtype &sx0_ = sx[0];
 
     switch(ie) {
         case 0:

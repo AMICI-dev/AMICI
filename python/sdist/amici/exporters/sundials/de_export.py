@@ -350,7 +350,10 @@ class DEExporter:
             mangled = self._code_printer.mangle_identifier(symbol)
             if is_used is not None and not is_used(mangled):
                 continue
-            lines.append(f"    const realtype {mangled} = {name}[{index}];")
+            # A reference, not a copy: copies of thousands of inputs make
+            # GCC's register allocation very slow for large functions.
+            # Requires that no input array aliases the output array.
+            lines.append(f"    const realtype &{mangled} = {name}[{index}];")
 
         return lines
 

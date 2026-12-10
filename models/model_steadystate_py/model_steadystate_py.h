@@ -613,7 +613,7 @@ class Model_model_steadystate_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "edf71e057c8baf12cd8f06a32700f0d73ec3beea";
+        return "fb4f5f52cee07fb3f6a121e1de64d2a8d301c096";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

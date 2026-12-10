@@ -7,14 +7,14 @@ namespace amici {
 namespace model_model_events_py {
 
 void xdot_model_events_py(realtype *xdot, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype x1_ = x[0];
-    const realtype x2_ = x[1];
-    const realtype x3_ = x[2];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
-    const realtype Heaviside_2_ = h[2];
-    const realtype Heaviside_4_ = h[4];
+    const realtype &x1_ = x[0];
+    const realtype &x2_ = x[1];
+    const realtype &x3_ = x[2];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
+    const realtype &Heaviside_2_ = h[2];
+    const realtype &Heaviside_4_ = h[4];
 
     realtype &dx1dt_ = xdot[0];
     realtype &dx2dt_ = xdot[1];

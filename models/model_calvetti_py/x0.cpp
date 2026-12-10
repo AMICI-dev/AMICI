@@ -7,9 +7,9 @@ namespace amici {
 namespace model_model_calvetti_py {
 
 void x0_model_calvetti_py(realtype *x0, const realtype t, const realtype *p, const realtype *k){
-    const realtype V1ss_ = k[0];
-    const realtype V2ss_ = k[2];
-    const realtype V3ss_ = k[4];
+    const realtype &V1ss_ = k[0];
+    const realtype &V2ss_ = k[2];
+    const realtype &V3ss_ = k[4];
 
     x0[0] = V1ss_;
     x0[1] = V2ss_;

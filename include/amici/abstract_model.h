@@ -21,6 +21,9 @@ class AmiVector;
  *
  * Some functions have empty default implementations or throw.
  * This class shall not have any data members.
+ *
+ * Output arrays passed to the model functions must not overlap any of their
+ * input arrays: the generated code reads inputs while writing outputs.
  */
 class AbstractModel {
   public:
