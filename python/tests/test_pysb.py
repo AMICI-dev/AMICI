@@ -1183,7 +1183,10 @@ def test_pysb_custom_noise_distribution() -> None:
 
 
 def test_pysb_observation_model_time() -> None:
-    """`pysb.time` and `time` in the observation model are the model time."""
+    """`pysb.time` and `time` in the observation model are the model time.
+
+    Symbols named `t` are not.
+    """
     from amici.importers.pysb import ode_model_from_pysb_importer
 
     model = _observation_model_test_model()
@@ -1204,6 +1207,8 @@ def test_pysb_observation_model_time() -> None:
             MeasurementChannel(
                 "y_sym", formula=k * pysb.time * obs_a, sigma=pysb.time * k
             ),
+            # sympy symbols are resolved by name: `t` is the parameter
+            MeasurementChannel("y_t", formula=amici_time_symbol * k),
         ],
         compute_conservation_laws=False,
     )
@@ -1221,11 +1226,13 @@ def test_pysb_observation_model_time() -> None:
         sym("obs_t"),
         sym("obs_a"),
         sym("k") * amici_time_symbol * sym("obs_a"),
+        t_par * sym("k"),
     ]
     assert list(ode.eq("sigmay")) == [
         sp.Float(1.0),
         0.1 * amici_time_symbol * y_a,
         sym("k") * amici_time_symbol,
+        sp.Float(1.0),
     ]
 
 

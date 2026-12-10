@@ -3,6 +3,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import petab
 import pytest
 from amici.importers.petab import (
     PetabImporter,
@@ -14,6 +15,7 @@ from amici.importers.petab._petab_importer import ExperimentsToPySBConverter
 from amici.importers.utils import symbol_with_assumptions
 from amici.sim.sundials import SensitivityOrder
 from amici.testing import TemporaryDirectoryWinSafe
+from packaging.version import Version
 from petab.v2 import C, Problem
 from petab.v2.models.sbml_model import SbmlModel
 
@@ -1924,21 +1926,20 @@ def test_pysb_no_events_without_changes(pysb_targets_model):
     assert events == []
 
 
-def test_pysb_observation_model_time():
-    """PEtab's `time` in observable/noise formulas maps to `pysb.time`.
+def test_pysb_observation_model(tmp_path, monkeypatch):
+    """The PEtab observation model of PySB problems.
 
-    An output parameter `t` must not be confused with the AMICI time symbol.
+    Observable and noise formulas are passed to the PySB importer, without
+    adding them to the PySB model. PEtab's `time` is the simulation time,
+    an output parameter `t` is not. Noise formulas may refer to their own
+    observable. Output parameters are added in a deterministic order.
     """
     pysb = pytest.importorskip("pysb")
-    from amici import MeasurementChannel
-    from amici.importers.petab._petab_importer import (
-        _add_observation_model_pysb,
-    )
-    from amici.importers.pysb import ode_model_from_pysb_importer
+    import amici.importers.pysb
     from amici.importers.utils import amici_time_symbol
     from petab.v2.models.pysb_model import PySBModel
 
-    model = pysb.Model("pysb_time_petab", _export=False)
+    model = pysb.Model("pysb_observation_model_petab", _export=False)
     a = pysb.Monomer("A", _export=False)
     model.add_component(a)
     a0 = pysb.Parameter("a0", 1.0, _export=False)
@@ -1952,39 +1953,63 @@ def test_pysb_observation_model_time():
     problem = Problem()
     problem.models = [PySBModel(model=model, model_id=model.name)]
     problem.add_observable("obs_t", "time * a_obs + t", "sd * time + t")
+    problem.add_observable("obs_self", "k * a_obs", "b_sd * obs_self + a_sd")
+    for par_id in ("k", "t", "sd", "b_sd", "a_sd"):
+        problem.add_parameter(par_id, estimate=True, lb=0, ub=10)
+    for obs_id in ("obs_t", "obs_self"):
+        problem.add_measurement(obs_id, time=1, measurement=1)
 
-    _add_observation_model_pysb(problem)
+    ode_models = []
+    orig = amici.importers.pysb.ode_model_from_pysb_importer
 
-    assert "time" not in model.parameters.keys()
-    assert {"sd", "t"} <= set(model.parameters.keys())
-    for expr_id in ("obs_t", "obs_t_sigma"):
-        assert pysb.core.time in model.expressions[expr_id].expr.free_symbols
+    def capture(*args, **kwargs):
+        ode_models.append(orig(*args, **kwargs))
+        return ode_models[-1]
 
-    ode = ode_model_from_pysb_importer(
-        model,
-        observation_model=[
-            MeasurementChannel(
-                # as in `_do_import_pysb`, reference the expressions added
-                #  by `_add_observation_model_pysb`
-                id_=obs.id,
-                noise_distribution=obs.noise_distribution,
-                sigma=obs.noise_formula,
-            )
-            for obs in problem.observables
-        ],
-        compute_conservation_laws=False,
+    monkeypatch.setattr(
+        amici.importers.pysb, "ode_model_from_pysb_importer", capture
     )
+    importer = PetabImporter(
+        problem,
+        compile_=False,
+        output_dir=tmp_path,
+        module_name="pysb_om",
+        # libpetab<=0.10.0 reports `time` as a missing parameter for PySB
+        #  models (libpetab#588)
+        validate=Version(petab.__version__) > Version("0.10.0"),
+    )
+    importer._do_import_pysb()
+    (ode,) = ode_models
+
+    pysb_model = importer.petab_problem.model.model
+    # no expressions are added to the PySB model, and output parameters are
+    #  added in a deterministic order
+    assert not pysb_model.expressions
+    assert pysb_model.parameters.keys()[:6] == [
+        "a0",
+        "k",
+        "a_sd",
+        "b_sd",
+        "sd",
+        "t",
+    ]
+
+    sym = symbol_with_assumptions
     # the output parameter `t` is renamed to avoid the clash with time
-    amici_t_par = next(
+    t_par = next(
         p.get_sym() for p in ode.free_parameters() if p.get_name() == "t"
     )
-    assert amici_t_par != amici_time_symbol
-    w = {str(x.get_sym()): x.get_val() for x in ode.expressions()}
-    assert str(ode.observables()[0].get_val()) == "obs_t"
-    assert str(ode.sigma_ys()[0].get_val()) == "obs_t_sigma"
-    for expr in (w["obs_t"], w["obs_t_sigma"]):
-        assert amici_time_symbol in expr.free_symbols
-        assert amici_t_par in expr.free_symbols
+    assert t_par != amici_time_symbol
+    assert [str(w.get_sym()) for w in ode.expressions()] == ["a_obs"]
+    y_t, y_self = (y.get_sym() for y in ode.observables())
+    assert [y.get_val() for y in ode.observables()] == [
+        amici_time_symbol * sym("a_obs") + t_par,
+        sym("k") * sym("a_obs"),
+    ]
+    assert list(ode.eq("sigmay")) == [
+        sym("sd") * amici_time_symbol + t_par,
+        sym("b_sd") * y_self + sym("a_sd"),
+    ]
 
 
 def test_pysb_first_period_target_value_refers_to_target(pysb_targets_model):
