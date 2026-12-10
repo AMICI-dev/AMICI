@@ -12,7 +12,6 @@ import jax.random as jr
 import numpy as np
 import optimistix
 import sympy as sp
-from amici import MeasurementChannel as MC
 from amici import import_model_module
 from amici.exporters.jax.jaxcodeprinter import (
     AmiciJaxCodePrinter,
@@ -20,6 +19,7 @@ from amici.exporters.jax.jaxcodeprinter import (
 )
 from amici.importers.petab.v1 import import_petab_problem
 from amici.importers.pysb import pysb2amici, pysb2jax
+from amici.importers.utils import MeasurementChannel as MC
 from amici.sim.jax import JAXProblem, ReturnValue, run_simulations
 from amici.sim.sundials import (
     ExpData,

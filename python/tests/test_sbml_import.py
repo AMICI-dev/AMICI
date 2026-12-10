@@ -16,7 +16,13 @@ import pytest
 import sympy as sp
 from amici import import_model_module
 from amici.importers.antimony import antimony2amici, antimony2sbml
-from amici.importers.sbml import SBMLException, SbmlImporter, SymbolId, splines
+from amici.importers.sbml import (
+    SBMLException,
+    SbmlImporter,
+    SymbolId,
+    assignment_rules_to_observables,
+    splines,
+)
 from amici.importers.utils import (
     MeasurementChannel as MC,
 )
@@ -935,9 +941,9 @@ def test_model_module_is_set(observable_dependent_error_model):
 @pytest.fixture(scope="session")
 def model_steadystate_module():
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
-    observables = amici.assignment_rules_to_observables(
+    observables = assignment_rules_to_observables(
         sbml_importer.sbml_model,
         filter_function=lambda variable: (
             variable.getId().startswith("observable_")
@@ -1303,7 +1309,7 @@ def model_test_likelihoods(tmp_path_factory):
     """Test model for various likelihood functions."""
     # load sbml model
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     # define observation model
     observation_model = [
@@ -1511,7 +1517,7 @@ def test_likelihoods_residuals(model_test_likelihoods):
 def test_likelihoods_error():
     """Test whether wrong inputs lead to expected errors."""
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     module_name = "test_likelihoods_error"
     outdir = "test_likelihoods_error"
@@ -1571,7 +1577,7 @@ def test_sympy_exp_monkeypatch(tempdir):
             pytest.skip(f"BioModels temporarily unavailable/rate-limited: {e}")
         raise
 
-    importer = amici.SbmlImporter(model_file)
+    importer = SbmlImporter(model_file)
     module_name = "BIOMD0000000529"
 
     importer.sbml2amici(module_name, tempdir)
@@ -1680,7 +1686,7 @@ def test_code_gen_uses_cse(extract_cse, tempdir):
     old_environ = os.environ.copy()
     try:
         os.environ["AMICI_EXTRACT_CSE"] = str(extract_cse)
-        sbml_importer = amici.SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
+        sbml_importer = SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
         model_name = "test_code_gen_uses_cse"
         sbml_importer.sbml2amici(
             model_name=model_name,
@@ -1698,7 +1704,7 @@ def test_code_gen_uses_cse(extract_cse, tempdir):
 def test_code_gen_uses_lhs_symbol_ids(tempdir):
     """Check that code generation uses symbol IDs instead of plain array
     indices"""
-    sbml_importer = amici.SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
+    sbml_importer = SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
     model_name = "test_code_gen_uses_lhs_symbol_ids"
     sbml_importer.sbml2amici(
         model_name=model_name,
@@ -2020,7 +2026,7 @@ def test_model_name_of_generated_file(tempdir, model_name):
 @skip_on_valgrind
 def test_regression_2642(tempdir):
     sbml_file = Path(__file__).parent / "sbml_models" / "regression_2642.xml"
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
     model_name = "regression_2642"
     sbml_importer.sbml2amici(
         model_name=model_name,

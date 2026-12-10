@@ -1930,12 +1930,11 @@ def test_pysb_observation_model_time():
     An output parameter `t` must not be confused with the AMICI time symbol.
     """
     pysb = pytest.importorskip("pysb")
-    from amici import MeasurementChannel
     from amici.importers.petab._petab_importer import (
         _add_observation_model_pysb,
     )
     from amici.importers.pysb import ode_model_from_pysb_importer
-    from amici.importers.utils import amici_time_symbol
+    from amici.importers.utils import MeasurementChannel, amici_time_symbol
     from petab.v2.models.pysb_model import PySBModel
 
     model = pysb.Model("pysb_time_petab", _export=False)

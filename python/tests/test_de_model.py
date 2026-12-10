@@ -1,11 +1,12 @@
 import libsbml
 import pytest
 import sympy as sp
-from amici import MeasurementChannel, SbmlImporter
 from amici._symbolic.de_model_components import Event, FreeParameter
 from amici.importers.antimony import antimony2sbml
+from amici.importers.sbml import SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
 from amici.importers.utils import (
+    MeasurementChannel,
     amici_time_symbol,
     canonicalize_noise_distribution,
 )

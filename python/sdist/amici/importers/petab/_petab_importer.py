@@ -25,6 +25,7 @@ import amici
 from amici import get_model_dir
 from amici._model_dir import is_model_dir_complete
 from amici._symbolic import DEModel, Event
+from amici.importers.sbml import SbmlImporter
 from amici.importers.utils import (
     RESERVED_SYMBOLS,
     MeasurementChannel,
@@ -480,9 +481,7 @@ class PetabImporter:
         """Get the model import function for the model type and backend."""
         if self.petab_problem.model.type_id == MODEL_TYPE_SBML:
             return (
-                amici.SbmlImporter.sbml2jax
-                if self._jax
-                else amici.SbmlImporter.sbml2amici
+                SbmlImporter.sbml2jax if self._jax else SbmlImporter.sbml2amici
             )
 
         from amici.importers.pysb import pysb2amici, pysb2jax
@@ -573,7 +572,7 @@ class PetabImporter:
         from .v1._sbml_import import show_model_info
 
         show_model_info(self.petab_problem.model.sbml_model)
-        sbml_importer = amici.SbmlImporter(
+        sbml_importer = SbmlImporter(
             self.petab_problem.model.sbml_model, jax=self._jax
         )
 

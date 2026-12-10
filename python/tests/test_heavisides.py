@@ -421,7 +421,7 @@ def test_nested_piecewise_in_condition(tempdir):
 def test_adjoint_sensitivities_heaviside_dependent_observable(tempdir):
     """Test adjoint sensitivities for an observable that depends on a
     Heaviside function that changes during the simulation."""
-    from amici import MeasurementChannel as MC
+    from amici.importers.utils import MeasurementChannel as MC
     from amici.sim.sundials import (
         ExpData,
         ParameterScaling,
@@ -475,7 +475,7 @@ def test_adjoint_sensitivities_heaviside_dependent_observable(tempdir):
 def test_piecewise_sensitivities_with_conservation_law(tempdir):
     """Sensitivities at a switch of a condition on a model expression,
     for a model with a conservation law."""
-    from amici import MeasurementChannel as MC
+    from amici.importers.utils import MeasurementChannel as MC
     from amici.sim.sundials import (
         ExpData,
         SensitivityMethod,

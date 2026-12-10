@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING
 import libsbml
 import sympy as sp
 
-from amici import MeasurementChannel, SbmlImporter, import_model_module
+from amici import import_model_module
 from amici.importers.antimony import antimony2amici, antimony2sbml
+from amici.importers.sbml import SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
-from amici.importers.utils import amici_time_symbol
+from amici.importers.utils import MeasurementChannel, amici_time_symbol
 
 if TYPE_CHECKING:
     from amici.sim.sundials import AmiciModel, Model
