@@ -644,7 +644,7 @@ def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     #  is the conservation law total. Enable conservation laws for
     #  non-constant species, so that this is independent of the environment.
     monkeypatch.setenv("AMICI_EXPERIMENTAL_SBML_NONCONST_CLS", "1")
-    for compute_cls, unavailable in ((False, "A"), (True, "tcl_A")):
+    for compute_cls, unavailable in ((False, "A"), (True, "B, tcl_A")):
         # a state-dependent sigma that cannot be expressed in terms of the
         #  respective observable is rejected at import
         sbml_importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
