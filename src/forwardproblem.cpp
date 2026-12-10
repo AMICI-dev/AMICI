@@ -1542,7 +1542,7 @@ void EventHandlingSimulator::handle_datapoint(realtype t) {
     // We only store the simulation state if it's not the initial state, as the
     // initial state is stored anyway, and we want to avoid storing it twice
     if (t != t0_ && !result.timepoint_states_.contains(t))
-        result.timepoint_states_[t] = get_simulation_state();
+        result.timepoint_states_.emplace(t, get_simulation_state());
 }
 
 std::vector<realtype>

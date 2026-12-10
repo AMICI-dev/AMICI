@@ -11,6 +11,17 @@ AmiVector& AmiVector::operator=(AmiVector const& other) {
     return *this;
 }
 
+AmiVector& AmiVector::operator=(AmiVector&& other) noexcept {
+    if (this == &other)
+        return *this;
+    if (nvec_)
+        N_VDestroy_Serial(nvec_);
+    // the data buffer is moved, so the N_Vector stays valid
+    vec_ = std::move(other.vec_);
+    nvec_ = std::exchange(other.nvec_, nullptr);
+    return *this;
+}
+
 realtype* AmiVector::data() { return vec_.data(); }
 
 realtype const* AmiVector::data() const { return vec_.data(); }
