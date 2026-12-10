@@ -214,3 +214,84 @@ def test_observable_formula_petab_math(simple_sbml_model, tempdir):
     for x1_val, expected in [(-1, p2), (1, p1), (3, p2)]:
         assert observables["obs1"].subs(x1, x1_val) == expected
     assert observables["obs2"] == sp.oo
+
+
+def test_v1_mapping_table(simple_sbml_model, tempdir):
+    """Deprecated mapping tables of PEtab v1 problems (libpetab <= 0.11)."""
+    from amici.importers.petab.v1._petab_import import import_model_sbml
+    from amici.importers.petab.v1._util import (
+        _resolve_mapping,
+        get_states_in_condition_table,
+    )
+    from amici.sim.sundials.petab.v1._parameter_mapping import (
+        create_parameter_mapping,
+    )
+    from petab.v1.models.sbml_model import SbmlModel
+
+    document, sbml_model = simple_sbml_model
+    sbml_model.getSpecies("x1").setConstant(False)
+    problem = petab.Problem(
+        model=SbmlModel(sbml_model, sbml_document=document),
+        condition_df=petab.get_condition_df(
+            pd.DataFrame({petab.CONDITION_ID: ["c0"], "x1_alias": [2.0]})
+        ),
+        parameter_df=petab.get_parameter_df(
+            pd.DataFrame({petab.PARAMETER_ID: [], petab.ESTIMATE: []})
+        ),
+        observable_df=petab.get_observable_df(
+            pd.DataFrame(
+                {
+                    petab.OBSERVABLE_ID: ["obs1"],
+                    petab.OBSERVABLE_FORMULA: ["x1"],
+                    petab.NOISE_FORMULA: [1],
+                }
+            )
+        ),
+        measurement_df=petab.get_measurement_df(
+            pd.DataFrame(
+                {
+                    petab.OBSERVABLE_ID: ["obs1"],
+                    petab.SIMULATION_CONDITION_ID: ["c0"],
+                    petab.TIME: [1.0],
+                    petab.MEASUREMENT: [1.0],
+                }
+            )
+        ),
+    )
+    assert get_states_in_condition_table(problem) == {}
+
+    # as set by libpetab-python <= 0.11 for v2 YAML files
+    problem.mapping_df = pd.DataFrame(
+        {"petabEntityId": ["x1_alias"], "modelEntityId": ["x1"]}
+    ).set_index("petabEntityId")
+
+    if _resolve_mapping is None:
+        # libpetab-python > 0.11 never sets `mapping_df`
+        with pytest.raises(NotImplementedError, match="libpetab-python"):
+            get_states_in_condition_table(problem)
+        with pytest.raises(NotImplementedError, match="libpetab-python"):
+            create_parameter_mapping(problem, None, scaled_parameters=False)
+        return
+
+    assert get_states_in_condition_table(problem) == {"x1": (None, None)}
+    with pytest.warns(DeprecationWarning, match="mapping tables"):
+        import_model_sbml(
+            petab_problem=problem, compile=False, output_dir=tempdir
+        )
+    with pytest.warns(DeprecationWarning, match="mapping tables"):
+        (mapping,) = create_parameter_mapping(
+            problem, None, scaled_parameters=False
+        )
+    assert mapping.map_sim_var["initial_x1_sim"] == 2.0
+
+
+def test_v1_sciml_rejected():
+    """PEtab SciML is only supported for PEtab v2 problems."""
+    from amici.sim.sundials.petab.v1._parameter_mapping import (
+        create_parameter_mapping,
+    )
+
+    problem = petab.Problem()
+    problem.extensions_config = {"sciml": {}}
+    with pytest.raises(NotImplementedError, match="SciML"):
+        create_parameter_mapping(problem, None, scaled_parameters=False)
