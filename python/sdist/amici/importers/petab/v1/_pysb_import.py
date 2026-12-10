@@ -35,7 +35,11 @@ from ._import_helpers import (
     get_fixed_parameters,
     petab_noise_distribution_to_amici,
 )
-from ._util import get_states_in_condition_table
+from ._util import (
+    _resolve_mapping_v1,
+    _warn_if_mapping_df,
+    get_states_in_condition_table,
+)
 
 logger = get_logger(__name__, logging.WARNING)
 
@@ -251,6 +255,7 @@ def import_model_pysb(
         PEtab v1 does not support PySB models. Use the PEtab v2 importer
         (:class:`amici.importers.petab.PetabImporter`) instead.
     """
+    _warn_if_mapping_df(petab_problem)
     warnings.warn(
         "Importing PySB-based PEtab v1 problems is deprecated, since PEtab "
         "v1 does not support PySB models. Use the PEtab v2 importer "
@@ -291,7 +296,7 @@ def import_model_pysb(
         if x == CONDITION_NAME:
             continue
 
-        x = petab.mapping.resolve_mapping(petab_problem.mapping_df, x)
+        x = _resolve_mapping_v1(petab_problem, x)
 
         # parameters
         if x in model_parameters:

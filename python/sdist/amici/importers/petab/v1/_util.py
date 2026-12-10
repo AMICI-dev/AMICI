@@ -1,17 +1,65 @@
 """Various helper functions for working with PEtab problems."""
 
+import os
 import re
+import warnings
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import libsbml
 import pandas as pd
 import petab.v1 as petab
 from petab.v1.C import PREEQUILIBRATION_CONDITION_ID, SIMULATION_CONDITION_ID
-from petab.v1.mapping import resolve_mapping
 from petab.v1.models import MODEL_TYPE_PYSB, MODEL_TYPE_SBML
+
+try:
+    # TODO: remove together with support for libpetab-python <= 0.11
+    #  (removed in https://github.com/PEtab-dev/libpetab-python/pull/524)
+    from petab.v1.mapping import resolve_mapping as _resolve_mapping
+except ImportError:
+    _resolve_mapping = None
 
 if TYPE_CHECKING:
     pysb = None
+
+
+def _get_mapping_df(petab_problem: petab.Problem) -> pd.DataFrame | None:
+    """Get the mapping table of a PEtab v1 problem, if any.
+
+    Only libpetab-python <= 0.11 sets :attr:`petab.v1.Problem.mapping_df`,
+    when loading a PEtab v2 YAML file into a :class:`petab.v1.Problem`.
+    Mapping tables are not part of PEtab v1, and their support is deprecated.
+    """
+    mapping_df = getattr(petab_problem, "mapping_df", None)
+    if mapping_df is None:
+        return None
+    if _resolve_mapping is None:
+        raise NotImplementedError(
+            "Mapping tables are not supported for PEtab v1 problems with "
+            "this libpetab-python version. Use the PEtab v2 import."
+        )
+    return mapping_df
+
+
+def _warn_if_mapping_df(petab_problem: petab.Problem) -> None:
+    """Warn about the deprecated mapping table support for PEtab v1."""
+    if _get_mapping_df(petab_problem) is not None:
+        warnings.warn(
+            "Support for mapping tables in PEtab v1 problems is deprecated "
+            "and will be removed in a future AMICI version, together with "
+            "support for libpetab-python <= 0.11. "
+            "Use the PEtab v2 import instead.",
+            DeprecationWarning,
+            # attribute the warning to the first caller outside of amici
+            skip_file_prefixes=(str(Path(__file__).parents[3]) + os.sep,),
+        )
+
+
+def _resolve_mapping_v1(petab_problem: petab.Problem, element_id: str) -> str:
+    """Resolve a PEtab entity ID via the problem's mapping table, if any."""
+    if (mapping_df := _get_mapping_df(petab_problem)) is None:
+        return element_id
+    return _resolve_mapping(mapping_df, element_id)
 
 
 def get_states_in_condition_table(
@@ -36,7 +84,7 @@ def get_states_in_condition_table(
     }[petab_problem.model.type_id]
 
     states = {
-        resolve_mapping(petab_problem.mapping_df, col): (None, None)
+        _resolve_mapping_v1(petab_problem, col): (None, None)
         if condition is None
         else (
             petab_problem.condition_df.loc[
@@ -49,7 +97,7 @@ def get_states_in_condition_table(
             else None,
         )
         for col in petab_problem.condition_df.columns
-        if species_check_fun(resolve_mapping(petab_problem.mapping_df, col))
+        if species_check_fun(_resolve_mapping_v1(petab_problem, col))
     }
 
     if petab_problem.model.type_id == MODEL_TYPE_PYSB:

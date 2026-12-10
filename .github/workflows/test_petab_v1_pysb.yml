@@ -1,0 +1,81 @@
+# PEtab v1 PySB tests on the pre-v2 PEtab test suite.
+# These cases use PEtab v2 YAML files with PEtab v1 tables, which only
+# libpetab-python <= 0.11 can load into a `petab.v1.Problem`.
+# TODO: remove together with PEtab v1 PySB support (#3541) and support for
+#  libpetab-python <= 0.11
+name: PEtab v1 PySB
+on:
+  push:
+    branches:
+      - main
+      - 'release*'
+  pull_request:
+    branches:
+      - main
+  merge_group:
+  workflow_dispatch:
+
+jobs:
+  petab_v1_pysb:
+    name: PEtab v1 PySB
+
+    runs-on: ubuntu-26.04
+
+    strategy:
+      matrix:
+        python-version: ["3.14"]
+
+    steps:
+      - uses: dweindl/gha-runner-diagnostics@v1
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+
+      - name: Install apt dependencies
+        uses: ./.github/actions/install-apt-dependencies
+
+      - name: apt
+        run: |
+          sudo apt-get update \
+            && sudo apt-get install -y python3-venv
+
+      - name: Set up BioNetGen
+        uses: ./.github/actions/setup-bionetgen
+
+      - run: |
+          echo "${HOME}/.local/bin/" >> $GITHUB_PATH
+
+      - name: Install python package
+        run: scripts/installAmiciSource.sh
+
+      - name: Install test dependencies
+        run: |
+          source ./venv/bin/activate \
+            && pip3 install --group python/sdist/pyproject.toml:test \
+            && pip3 install --group python/sdist/pyproject.toml:petab-test-suite-v1-pysb \
+            && pip3 install --force-reinstall --no-deps "petab==0.11.0"
+
+      - name: Run PEtab v1 PySB tests (pre-v2 PEtab test suite)
+        run: |
+          source ./venv/bin/activate \
+          && AMICI_PARALLEL_COMPILE="" pytest -rxXs -v \
+            --cov-report=xml:coverage.xml \
+            --cov=amici \
+            --legacy-pysb \
+            tests/petab_test_suite/test_petab_suite.py \
+            python/tests/test_petab_import.py
+
+      - name: Codecov
+        if: (github.event_name == 'pull_request' || github.repository_owner == 'AMICI-dev') && github.actor != 'dependabot[bot]'
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          flags: petab
+          fail_ci_if_error: true

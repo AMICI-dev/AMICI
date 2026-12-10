@@ -22,7 +22,7 @@ from ._import_helpers import (
     get_fixed_parameters,
     get_observation_model,
 )
-from ._util import get_states_in_condition_table
+from ._util import _warn_if_mapping_df, get_states_in_condition_table
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +305,7 @@ def import_model_sbml(
     """
     from petab.v1.models.sbml_model import SbmlModel
 
+    _warn_if_mapping_df(petab_problem)
     set_log_level(logger, verbose)
 
     logger.info("Importing model ...")
