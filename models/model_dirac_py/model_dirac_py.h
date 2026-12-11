@@ -621,7 +621,7 @@ class Model_model_dirac_py : public amici::Model_ODE {
      * @return AMICI version string
      */
     std::string get_amici_version() const override {
-        return "1.2.0";
+        return "1.3.0";
     }
 
     /**
@@ -629,7 +629,7 @@ class Model_model_dirac_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "fb4f5f52cee07fb3f6a121e1de64d2a8d301c096";
+        return "6613e11b8c6d957341afa2a7749ada70b4f581cf";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

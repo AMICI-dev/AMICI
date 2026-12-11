@@ -47,7 +47,7 @@ if(DEFINED ENV{AMICI_LDFLAGS})
                         INTERFACE "$ENV{AMICI_LDFLAGS}")
 endif()
 
-find_package(Amici 1.2.0 REQUIRED HINTS
+find_package(Amici 1.3.0 REQUIRED HINTS
              ${CMAKE_CURRENT_LIST_DIR}/../../build)
 message(STATUS "Found AMICI ${Amici_DIR}")
 set_target_properties(
