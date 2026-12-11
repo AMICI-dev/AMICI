@@ -1750,7 +1750,8 @@ def pysb_targets_model():
     a species that is not part of the reaction network (`Z`), and
     a monomer with a binding site (`L`).
     """
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     model = pysb.Model("invalid_targets", _export=False)
     model.add_component(pysb.Parameter("V", 2.0, _export=False))
@@ -1999,7 +2000,8 @@ def test_pysb_parameter_targets(tmp_path):
     from amici.sim.sundials import SensitivityMethod
     from petab.v2.models.pysb_model import PySBModel
 
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     # A -> B -> 0
     model = pysb.Model("pysb_parameter_targets", _export=False)
@@ -2137,7 +2139,8 @@ def test_pysb_parameter_targets_conservation_laws():
     from amici.importers.pysb import ode_model_from_pysb_importer
     from petab.v2.models.pysb_model import PySBModel
 
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     # A + B <-> AB
     model = pysb.Model("pysb_cl_targets", _export=False)

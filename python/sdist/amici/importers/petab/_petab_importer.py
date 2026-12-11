@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 import sympy as sp
+from petab import v1 as v1
+from petab import v2 as v2
 from petab.v2 import ExperimentPeriod, Observable
 from petab.v2.converters import ExperimentsToSbmlConverter
 from petab.v2.math import petab_symbol
@@ -33,8 +35,6 @@ from amici.importers.utils import (
     symbol_with_assumptions,
 )
 from amici.logging import get_logger
-from petab import v1 as v1
-from petab import v2 as v2
 
 from .v1._sbml_import import _add_global_parameter
 
@@ -423,7 +423,7 @@ class PetabImporter:
     def _preprocess_pysb(self):
         """Pre-process the PySB-based PEtab problem to make it
         amici-compatible."""
-        import pysb
+        import pysb.bng
         from petab.v2.models.pysb_model import PySBModel
 
         if not isinstance(self.petab_problem.model, PySBModel):
@@ -1888,7 +1888,7 @@ class ExperimentsToPySBConverter:
         :returns:
             The index of the species in ``model.species``.
         """
-        import pysb
+        import pysb.pattern
         from petab.v2.models.pysb_model import pattern_from_string
 
         if (ix := self._species_indices.get(target_id)) is not None:
@@ -1939,7 +1939,7 @@ class ExperimentsToPySBConverter:
         :param target_id: The target ID of the changes.
         :param changes: ``[(experiment_indicator, target_value), ...]``
         """
-        import pysb
+        import pysb.pattern
 
         model = self._new_problem.model.model
 

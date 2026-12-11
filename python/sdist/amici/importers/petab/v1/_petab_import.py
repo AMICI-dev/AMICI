@@ -21,13 +21,6 @@ from ._import_helpers import (
 )
 from ._sbml_import import import_model_sbml
 
-try:
-    from ._pysb_import import import_model_pysb
-except ModuleNotFoundError:
-    # pysb not available
-    import_model_pysb = None
-
-
 __all__ = ["import_petab_problem"]
 
 logger = get_logger(__name__, logging.WARNING)
@@ -110,6 +103,9 @@ def import_petab_problem(
 
         # compile the model
         if petab_problem.model.type_id == MODEL_TYPE_PYSB:
+            # imported here to avoid importing pysb for SBML models
+            from ._pysb_import import import_model_pysb
+
             import_model_pysb(
                 petab_problem,
                 model_name=model_name,

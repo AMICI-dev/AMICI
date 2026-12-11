@@ -11,11 +11,9 @@ import copy
 import itertools
 from collections.abc import Callable, Iterator
 from numbers import Number
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, Union
 
 import numpy as np
-import sympy as sp
-import xarray as xr
 
 from . import (
     ExpData,
@@ -32,7 +30,13 @@ __all__ = [
     "evaluate",
 ]
 
-StrOrExpr = str | sp.Expr
+if TYPE_CHECKING:
+    import sympy as sp
+    import xarray as xr
+
+# SymPy and xarray are imported only when needed,
+# to keep `import amici.sim.sundials` cheap.
+StrOrExpr = Union[str, "sp.Expr"]
 
 
 class XArrayFactory:
@@ -59,7 +63,14 @@ class XArrayFactory:
 
         :returns: xarray DataArray
         """
+        if name.startswith("__") or "_svp" not in self.__dict__:
+            # e.g., `copy` probing `__setstate__` on an uninitialized instance
+            raise AttributeError(name)
+
         data = getattr(self._svp, name)
+
+        import xarray as xr
+
         if data is None:
             return xr.DataArray(name=name)
 
@@ -688,6 +699,7 @@ def evaluate(expr: StrOrExpr, rdata: ReturnDataView) -> np.ndarray:
     :return:
         The evaluated expression for the simulation output timepoints.
     """
+    import sympy as sp
     from sympy.utilities.lambdify import lambdify
 
     from amici.importers.utils import sympify_str

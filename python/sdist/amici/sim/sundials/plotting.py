@@ -5,6 +5,7 @@ Plotting related functions
 """
 
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,6 +15,10 @@ from matplotlib.axes import Axes
 
 from . import ExpData, ExpDataView, ReturnDataView
 from ._numpy import StrOrExpr, evaluate
+
+if TYPE_CHECKING:
+    # for resolving the forward reference in `StrOrExpr`
+    import sympy as sp  # noqa: F401
 
 __all__ = [
     "plot_state_trajectories",
