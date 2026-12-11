@@ -151,6 +151,8 @@ struct ModelStateDerived {
         , dJydx_observable_(other.dJydx_observable_)
         , dJydp_observable_(other.dJydp_observable_)
         , observable_rows_(other.observable_rows_)
+        , my_(other.my_)
+        , my_observables_(other.my_observables_)
         , plist_index_(other.plist_index_)
         , plist_index_for_(other.plist_index_for_)
         , all_observables_(other.all_observables_)
@@ -506,6 +508,15 @@ struct ModelStateDerived {
      * `dsigmaydp` to evaluate
      */
     std::vector<sunindextype> observable_rows_;
+
+    /**
+     * Measurements of one time point (dimension: `nytrue`), NaN except for
+     * `my_observables_`; see `Model::measurements_at`
+     */
+    std::vector<realtype> my_;
+
+    /** Observables with measurements in `my_` */
+    std::vector<int> my_observables_;
 
     /**
      * Position of each model parameter in the parameter list, or -1

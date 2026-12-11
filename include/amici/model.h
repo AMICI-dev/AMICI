@@ -2324,6 +2324,17 @@ class Model : public AbstractModel, public ModelDimensions {
     SUNMatrixWrapper const& total_dJydy(int iyt);
 
     /**
+     * @brief Measurements of all observables at an output time point, for
+     * the generated functions
+     *
+     * @param it time index
+     * @param edata experimental data
+     * @return measurements (dimension: `nytrue`, NaN for observables without
+     * a measurement), valid until the next call
+     */
+    realtype const* measurements_at(int it, ExpData const& edata);
+
+    /**
      * @brief Sensitivity of time-resolved measurement negative log-likelihood
      * Jy w.r.t. standard deviation sigmay.
      *

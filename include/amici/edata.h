@@ -5,6 +5,8 @@
 #include "amici/misc.h"
 #include "amici/simulation_parameters.h"
 
+#include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,9 @@ class ReturnData;
 /**
  * @brief ExpData carries all information about experimental or
  * condition-specific data.
+ *
+ * Measurements and their noise scales are stored sparsely: for each time
+ * point, only those of the observables with a measurement or a noise scale.
  */
 class ExpData : public SimulationParameters {
 
@@ -194,7 +199,8 @@ class ExpData : public SimulationParameters {
     /**
      * @brief Set all measurements.
      *
-     * @param my measurements (dimension: nt x nytrue, row-major)
+     * @param my measurements (dimension: nt x nytrue, row-major; NaN for
+     * missing measurements), or empty to clear all measurements
      */
     void set_measurements(std::vector<realtype> const& my);
 
@@ -217,30 +223,27 @@ class ExpData : public SimulationParameters {
     bool is_set_measurement(int it, int iy) const;
 
     /**
-     * @brief Get all measurements.
+     * @brief Get all measurements as a dense array.
      *
-     * @return measurements (dimension: nt x nytrue, row-major)
+     * @return measurements (dimension: nt x nytrue, row-major; NaN for
+     * missing measurements), or empty if the measurements were cleared with
+     * an empty `set_measurements` input
      */
-    std::vector<realtype> const& get_measurements() const;
-
-    /**
-     * @brief Get measurements for a specific timepoint.
-     *
-     * @param it timepoint index
-     *
-     * @return pointer to measurements at index (dimension: nytrue)
-     */
-    realtype const* get_measurements_ptr(int it) const;
+    std::vector<realtype> get_measurements() const;
 
     /**
      * @brief Set noise scales for all measurements.
      *
-     * @param sigma noise scales (dimension: nt x nytrue, row-major)
+     * @param sigma noise scales (dimension: nt x nytrue, row-major; NaN for
+     * noise scales not given), or empty to clear all noise scales
      */
     void set_noise_scales(std::vector<realtype> const& sigma);
 
     /**
-     * @brief Set identical noise scales for all measurements.
+     * @brief Set identical noise scales for all observables at all time
+     * points, also for those without a measurement.
+     *
+     * This stores a noise scale for each observable at each time point.
      *
      * @param sigma noise scale (dimension: scalar)
      */
@@ -273,19 +276,75 @@ class ExpData : public SimulationParameters {
     bool is_set_noise_scale(int it, int iy) const;
 
     /**
-     * @brief Get measurement noise scales.
+     * @brief Get measurement noise scales as a dense array.
      *
-     * @return noise scales of measurements
+     * @return noise scales of measurements (dimension: nt x nytrue,
+     * row-major; NaN for noise scales not given), or empty if the noise
+     * scales were cleared with an empty `set_noise_scales` input
      */
-    std::vector<realtype> const& get_noise_scales() const;
+    std::vector<realtype> get_noise_scales() const;
 
     /**
-     * @brief Get pointer to measurement noise scales.
+     * @brief Set all measurements and noise scales from coordinate lists.
      *
-     * @param it timepoint index
-     * @return pointer to noise scales of measurements at index
+     * Replaces all measurements and noise scales; those not given are unset.
+     * Entry `i` is the measurement and the noise scale of observable
+     * `observable_indices[i]` at time index `time_indices[i]`.
+     *
+     * @param time_indices time indices
+     * @param observable_indices observable indices
+     * @param measurements measurements (NaN: no measurement)
+     * @param noise_scales noise scales (NaN: no noise scale given)
      */
-    realtype const* get_noise_scales_ptr(int it) const;
+    void set_sparse_data(
+        std::vector<int> const& time_indices,
+        std::vector<int> const& observable_indices,
+        std::vector<realtype> const& measurements,
+        std::vector<realtype> const& noise_scales
+    );
+
+    /**
+     * @brief Get the observables with a measurement or a noise scale at a
+     * time point.
+     *
+     * @param it time index
+     * @return observable indices, in increasing order
+     */
+    gsl::span<int const> get_data_observables(int it) const;
+
+    /**
+     * @brief Get the measurements of the observables returned by
+     * `get_data_observables`.
+     *
+     * @param it time index
+     * @return measurements (NaN: no measurement)
+     */
+    gsl::span<realtype const> get_sparse_measurements(int it) const;
+
+    /**
+     * @brief Get the noise scales of the observables returned by
+     * `get_data_observables`.
+     *
+     * @param it time index
+     * @return noise scales (NaN: no noise scale given)
+     */
+    gsl::span<realtype const> get_sparse_noise_scales(int it) const;
+
+    /**
+     * @brief Call `f(iy, measurement)` for each observable `iy` with a
+     * measurement at a time point, in increasing order of `iy`.
+     *
+     * @param it time index
+     * @param f function
+     */
+    template <typename F> void for_each_measurement(int it, F&& f) const {
+        auto const observables = get_data_observables(it);
+        auto const measurements = get_sparse_measurements(it);
+        for (std::size_t k = 0; k < observables.size(); ++k) {
+            if (!std::isnan(measurements[k]))
+                f(observables[k], measurements[k]);
+        }
+    }
 
     /**
      * @brief Set event measurements.
@@ -402,15 +461,50 @@ class ExpData : public SimulationParameters {
 
   protected:
     /**
-     * @brief resizes measurements_, noise_scales_, event_measurements_ and
-     * event_noise_scales_
+     * @brief adapts the storage of measurements and noise scales to `nt`,
+     * and resizes event_measurements_ and event_noise_scales_
      */
     void apply_dimensions();
 
     /**
-     * @brief resizes measurements_ and noise_scales_
+     * @brief adapts the storage of measurements and noise scales to `nt`:
+     * removes the data of dropped time points and adds time points without
+     * data
      */
     void apply_data_dimension();
+
+    /**
+     * @brief Position of the data of an observable at a time point in
+     * `data_observables_`, `measurements_` and `noise_scales_`.
+     *
+     * @param it time index
+     * @param iy observable index
+     * @return position, or -1 if there is neither a measurement nor a noise
+     * scale
+     */
+    std::ptrdiff_t data_position(int it, int iy) const;
+
+    /**
+     * @brief Replace the measurements or the noise scales of all
+     * observables, or of one observable, at all time points.
+     *
+     * @param noise_scales replace the noise scales (`true`) or the
+     * measurements (`false`)
+     * @param iy observable index, or -1 for all observables
+     * @param value_at new value for a time index and an observable index
+     * (NaN: unset)
+     */
+    void replace_data(
+        bool noise_scales, int iy,
+        std::function<realtype(int, int)> const& value_at
+    );
+
+    /**
+     * @brief Throw if an observable index is out of range.
+     *
+     * @param iy observable index
+     */
+    void check_observable_index(int iy) const;
 
     /**
      * @brief resizes event_measurements_ and event_noise_scales_
@@ -447,14 +541,29 @@ class ExpData : public SimulationParameters {
     /** @brief maximal number of event occurrences */
     int nmaxevent_{0};
 
-    /** @brief observed data (dimension: nt x nytrue, row-major) */
-    std::vector<realtype> measurements_;
+    /**
+     * @brief Start of the data of each time point in `data_observables_`,
+     * `measurements_` and `noise_scales_` (dimension: nt + 1)
+     */
+    std::vector<int> data_indexptrs_{0};
 
     /**
-     * @brief noise scale of observed data (dimension: nt x nytrue,
-     * row-major)
+     * @brief Observables with a measurement or a noise scale, in increasing
+     * order for each time point
      */
+    std::vector<int> data_observables_;
+
+    /** @brief Measurements of `data_observables_` (NaN: not set) */
+    std::vector<realtype> measurements_;
+
+    /** @brief Noise scales of `data_observables_` (NaN: not set) */
     std::vector<realtype> noise_scales_;
+
+    /** @brief Whether the measurements were cleared by an empty input */
+    bool measurements_cleared_{false};
+
+    /** @brief Whether the noise scales were cleared by an empty input */
+    bool noise_scales_cleared_{false};
 
     /**
      * @brief observed events (dimension: nmaxevents x nztrue, row-major)
@@ -480,8 +589,12 @@ inline bool operator==(ExpData const& lhs, ExpData const& rhs) {
                == *dynamic_cast<SimulationParameters const*>(&rhs)
            && lhs.id == rhs.id && lhs.nytrue_ == rhs.nytrue_
            && lhs.nztrue_ == rhs.nztrue_ && lhs.nmaxevent_ == rhs.nmaxevent_
+           && lhs.data_indexptrs_ == rhs.data_indexptrs_
+           && lhs.data_observables_ == rhs.data_observables_
            && is_equal(lhs.measurements_, rhs.measurements_)
            && is_equal(lhs.noise_scales_, rhs.noise_scales_)
+           && lhs.measurements_cleared_ == rhs.measurements_cleared_
+           && lhs.noise_scales_cleared_ == rhs.noise_scales_cleared_
            && is_equal(lhs.event_measurements_, rhs.event_measurements_)
            && is_equal(lhs.event_noise_scales_, rhs.event_noise_scales_);
 }
