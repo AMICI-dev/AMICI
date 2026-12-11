@@ -520,3 +520,91 @@ def test_from_annotation_substitutes_local_symbols():
     )
     assert parsed.values_at_nodes[0] == kinetic_law
     assert float(parsed.values_at_nodes[1]) == 2.0
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize(
+    "bc,extrapolate,nodes",
+    [
+        (None, None, [0, 0.3, 1.0, 1.5]),
+        (None, "linear", [0, 0.3, 1.0, 1.5]),
+        ("zeroderivative", "constant", UniformGrid(0, 1.5, number_of_nodes=4)),
+        (None, "polynomial", UniformGrid(0, 1.5, number_of_nodes=4)),
+        ("periodic", "periodic", UniformGrid(0, 1.5, number_of_nodes=4)),
+        (
+            "periodic",
+            ("periodic", None),
+            UniformGrid(0, 1.5, number_of_nodes=4),
+        ),
+    ],
+)
+def test_spline_integrate(bc, extrapolate, nodes):
+    """Compare `AbstractSpline.integrate` against numerical quadrature."""
+    import numpy as np
+
+    p = sp.Symbol("p")
+    params = {p: 2.5}
+    spline = CubicHermiteSpline(
+        "y",
+        nodes=nodes,
+        values_at_nodes=[1, p, -1, 1],
+        bc=bc,
+        extrapolate=extrapolate,
+    )
+    x = sp.Dummy("x")
+    formula = spline._formula(x=x, cache=False)
+    breakpoints = sorted(
+        {float(n) + 1.5 * k for n in spline.nodes for k in (-1, 0, 1, 2)}
+    )
+    # Gauss-Legendre quadrature, exact for the polynomial pieces
+    gl_x, gl_w = np.polynomial.legendre.leggauss(4)
+
+    def quad(expr, a, b):
+        pts = [a] + [c for c in breakpoints if a < c < b] + [b]
+        res = 0.0
+        for lo, hi in zip(pts[:-1], pts[1:]):
+            for xi, wi in zip(gl_x, gl_w):
+                xx = (hi - lo) / 2 * xi + (hi + lo) / 2
+                res += wi * (hi - lo) / 2 * float(expr.subs(x, xx))
+        return res
+
+    # the analytical antiderivatives are used, not the symbolic fallback
+    assert (
+        spline._antiderivatives(periodic="periodic" in spline.extrapolate)
+        is not None
+    )
+
+    f = formula.subs(params)
+    dfdp = formula.diff(p).subs(params)
+    any_nonzero_deriv = False
+    for x0, x1 in [
+        (0, sp.Rational(3, 4)),
+        (sp.Rational(1, 5), sp.Rational(13, 10)),
+        (sp.Rational(-1, 2), sp.Rational(1, 10)),
+        (sp.Rational(-1, 1), sp.Rational(-1, 2)),
+        (sp.Rational(6, 5), sp.Rational(37, 10)),
+        (sp.Rational(-1, 1), sp.Rational(37, 10)),
+        (sp.Rational(1, 5), sp.pi),
+    ]:
+        if "periodic" not in spline.extrapolate:
+            if spline.extrapolate[0] is None and x0 < 0:
+                continue
+            if spline.extrapolate[1] is None and x1 > 1.5:
+                continue
+        integral = spline.integrate(x0, x1)
+        assert math.isclose(
+            float(integral.subs(params)),
+            quad(f, float(x0), float(x1)),
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        ), (x0, x1)
+        # parameter dependence is captured
+        expected_deriv = quad(dfdp, float(x0), float(x1))
+        any_nonzero_deriv |= expected_deriv != 0
+        assert math.isclose(
+            float(integral.diff(p).subs(params)),
+            expected_deriv,
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        ), (x0, x1)
+    assert any_nonzero_deriv

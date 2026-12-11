@@ -68,4 +68,4 @@ jobs:
             -n logical --dist=worksteal \
             --durations=10 \
             --ignore-glob=*petab* \
-            --ignore-glob=*test_splines.py ${AMICI_DIR}/python/tests
+            ${AMICI_DIR}/python/tests
