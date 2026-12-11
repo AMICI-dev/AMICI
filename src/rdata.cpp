@@ -593,7 +593,7 @@ void ReturnData::process_backward_problem(
     if (sllh.empty())
         return;
 
-    auto simulation_state = fwd.get_initial_simulation_state();
+    auto const& simulation_state = fwd.get_initial_simulation_state();
     model.set_model_state(simulation_state.mod);
 
     std::vector<realtype> llhS0(model.nJ * model.nplist(), 0.0);
