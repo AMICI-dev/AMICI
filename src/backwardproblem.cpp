@@ -3,6 +3,7 @@
 #include "amici/edata.h"
 #include "amici/exception.h"
 #include "amici/forwardproblem.h"
+#include "amici/misc.h"
 #include "amici/model.h"
 #include "amici/solver.h"
 #include "amici/steadystateproblem.h"
@@ -352,11 +353,35 @@ void EventHandlingBwdSimulator::run(
     std::vector<realtype> const& timepoints, std::vector<realtype> const* dJydx,
     std::vector<realtype> const* dJzdx
 ) {
-    Expects(t_start >= t_end);
-    Expects(it < 0 || t_start >= timepoints[it]);
-    Expects(it < 0 || t_end <= timepoints.front());
+    // As in the forward simulation, stop times that are too close to the
+    // current time to integrate to are treated as the current time.
+    auto const reached = [this](realtype const t) {
+        return t >= t_ || is_next_t_too_close(t_, t);
+    };
+    // Integrate backwards to `t`. If `t` is too close, only the time is
+    // updated, so that a subsequent reinitialization happens at `t`, i.e.,
+    // on the same side of a discontinuity at `t` as the forward solution.
+    auto const advance_to = [this](realtype const t) {
+        if (t >= t_)
+            return;
+        if (is_next_t_too_close(t_, t)) {
+            t_ = t;
+            return;
+        }
+        solver_->run_b(t);
+        solver_->write_solution_b(
+            t_, ws_->xB_, ws_->dxB_, ws_->xQB_, ws_->which
+        );
+    };
 
     t_ = t_start;
+
+    Expects(t_start >= t_end);
+    Expects(
+        it < 0 || t_start >= timepoints[it]
+        || is_next_t_too_close(t_start, timepoints[it])
+    );
+    Expects(it < 0 || t_end <= timepoints.front());
 
     // If there is nothing to integrate, only the updates at `t_start` are
     // applied. The backward solver is not set up in this case, as IDAS
@@ -364,12 +389,11 @@ void EventHandlingBwdSimulator::run(
     bool const integrate = t_start > t_end;
 
     // datapoint at t_start?
-    if (it >= 0 && timepoints[it] == t_start) {
+    if (it >= 0 && reached(timepoints[it])) {
         handle_datapoint_b(it, dJydx);
         if (integrate)
             solver_->setup_b(
-                &ws_->which, timepoints[it], model_, ws_->xB_, ws_->dxB_,
-                ws_->xQB_
+                &ws_->which, t_start, model_, ws_->xB_, ws_->dxB_, ws_->xQB_
             );
         // for the initial datapoint, diagnosis needs to be stored after setup
         // as it is not called in handleDataPointB
@@ -389,7 +413,7 @@ void EventHandlingBwdSimulator::run(
     auto const calc_ic_b = [&]() {
         auto const tout1
             = (it >= 0 || !ws_->discs_.empty()) ? get_next_t(it) : t_end;
-        if (tout1 < t_)
+        if (!reached(tout1))
             solver_->calc_ic_b(ws_->which, tout1);
     };
     calc_ic_b();
@@ -397,13 +421,7 @@ void EventHandlingBwdSimulator::run(
     while (it >= 0 || !ws_->discs_.empty()) {
         // check if next timepoint is a discontinuity or a data-point
         double const tnext = get_next_t(it);
-
-        if (tnext < t_) {
-            solver_->run_b(tnext);
-            solver_->write_solution_b(
-                t_, ws_->xB_, ws_->dxB_, ws_->xQB_, ws_->which
-            );
-        }
+        advance_to(tnext);
 
         // handle data-point
         if (it >= 0 && tnext == timepoints[it]) {
@@ -426,12 +444,7 @@ void EventHandlingBwdSimulator::run(
     }
 
     // we still need to integrate from first datapoint to t_start
-    if (t_ > t_end) {
-        solver_->run_b(t_end);
-        solver_->write_solution_b(
-            t_, ws_->xB_, ws_->dxB_, ws_->xQB_, ws_->which
-        );
-    }
+    advance_to(t_end);
 }
 
 /**

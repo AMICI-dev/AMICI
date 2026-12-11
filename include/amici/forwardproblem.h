@@ -601,8 +601,9 @@ class EventHandlingSimulator {
      *
      * @param t_end Trigger timepoints after this time are not handled.
      * @param edata experimental data
+     * @return Whether any events were handled.
      */
-    void handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
+    bool handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
 
     /**
      * @brief Collect the roots found at the current time in
@@ -644,11 +645,14 @@ class EventHandlingSimulator {
      * (post-equilibration), nor during pre-equilibration, presimulation or
      * post-equilibration.
      *
+     * The current time may be slightly below that timepoint if it was too
+     * close to integrate to (see `is_next_t_too_close`).
+     *
      * @return `true` if at the last output timepoint of the main simulation.
      */
     [[nodiscard]] bool at_last_output_timepoint() const {
-        return is_main_simulation_ && model_->nt() > 0
-               && ws_->sol.t == model_->get_timepoint(model_->nt() - 1);
+        // all output timepoints were handled, and none is infinite
+        return is_main_simulation_ && model_->nt() > 0 && it_ == model_->nt();
     }
 
     /**
@@ -1100,6 +1104,23 @@ class ForwardProblem {
         );
         Ensures(map_iter != main_simulator_.result.timepoint_states_.end());
         return map_iter->second;
+    }
+
+    /**
+     * @brief Whether the main simulation recorded the state at the specified
+     * output timepoint.
+     *
+     * This is the case if the simulation reached it, or stopped too close
+     * before it to integrate to it (see `is_next_t_too_close`).
+     * The initial state is not included.
+     *
+     * @param it timepoint index
+     * @return `true` if recorded.
+     */
+    [[nodiscard]] bool has_simulation_state_timepoint(int const it) const {
+        return main_simulator_.result.timepoint_states_.contains(
+            model->get_timepoint(it)
+        );
     }
 
     /**

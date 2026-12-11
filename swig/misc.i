@@ -6,6 +6,7 @@
 // ContextManager is already ignored globally in amici.i
 %ignore amici::scale_parameters;
 %ignore amici::unscale_parameters;
+%ignore amici::is_next_t_too_close;
 
 // Add necessary symbols to generated header
 %{
