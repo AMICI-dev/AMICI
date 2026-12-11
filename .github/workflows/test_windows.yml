@@ -1,6 +1,9 @@
 name: Windows Tests
 on:
   push:
+    branches:
+      - main
+      - 'release*'
   merge_group:
   workflow_dispatch:
   schedule:
@@ -43,6 +46,51 @@ jobs:
 
     # Developer Command Prompt for Microsoft Visual C++
     - uses: ilammy/msvc-dev-cmd@v1
+
+    # hendrikmuhs/ccache-action would install ccache 4.9.1, which doesn't
+    #  support all MSVC options used here
+    - name: Install ccache
+      shell: bash
+      env:
+        CCACHE_VERSION: "4.14.4"
+        CCACHE_SHA256: "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e"
+      run: |
+        name=ccache-${CCACHE_VERSION}-windows-x86_64
+        curl -fsSL -o "$RUNNER_TEMP/$name.zip" \
+          "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/$name.zip"
+        echo "$CCACHE_SHA256 $RUNNER_TEMP/$name.zip" | sha256sum -c -
+        zip=$(cygpath -w "$RUNNER_TEMP/$name.zip")
+        dest=$(cygpath -w "$RUNNER_TEMP")
+        pwsh -Command "Expand-Archive -Path '$zip' -DestinationPath '$dest'"
+        cygpath -w "$RUNNER_TEMP/$name" >> $GITHUB_PATH
+
+    - name: Set up ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        install: "no"
+        key: ${{ github.job }}
+        restore-keys: ${{ github.job }}
+        max-size: 500M
+        # Save only on main: PR caches can only be restored by the same PR,
+        #  and the repository's cache quota is limited
+        save: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Set ccache environment variables
+      shell: bash
+      run: |
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> $GITHUB_ENV
+        echo "CCACHE_COMPILERCHECK=content" >> $GITHUB_ENV
+        # Test models are often built in temporary directories. TEMP uses the
+        #  8.3 short form (RUNNER~1), MSVC reports the long form.
+        echo "CCACHE_BASEDIR=$(python -c 'import os, tempfile; d = tempfile.gettempdir(); print(f"{d};{os.path.realpath(d)}")')" >> $GITHUB_ENV
+        echo "CCACHE_NOHASHDIR=1" >> $GITHUB_ENV
+        # Direct mode returns wrong results here: with the mixed short/long
+        #  paths, manifests record headers in the model directory relative to
+        #  the user directory (..\..\..\runneradmin\...\model_1\model.h), so
+        #  a model with the same name in another directory gets the first
+        #  model's objects (test_import_same_model_name).
+        echo "CCACHE_NODIRECT=1" >> $GITHUB_ENV
 
     - name: Install deps
       shell: bash
@@ -88,6 +136,10 @@ jobs:
           --ignore-glob=*special* \
           --ignore-glob=*test_splines.py \
           python/tests
+
+    - name: ccache statistics
+      if: always()
+      run: ccache -s -v
 
     - name: Python tests splines
       if: ${{ github.base_ref == 'master' || github.event.merge_group.base_ref == 'master'}}
