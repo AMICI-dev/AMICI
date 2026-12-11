@@ -34,7 +34,7 @@ from amici.testing import (
 from fiddy import check_gradient, check_jacobian
 from numpy.testing import assert_allclose, assert_equal
 from test_pysb import get_data
-from util import check_sensitivity_settings_switch
+from util import check_solver_reuse_across_sensitivity_settings
 
 
 @pytest.fixture
@@ -433,7 +433,7 @@ def test_adjoint_posteq_solver_reuse(preeq_fixture):
         assert_equal(rdata1[field], rdata2[field], err_msg=field)
 
 
-def test_sensitivity_settings_switch_same_solver(preeq_fixture):
+def test_solver_reuse_across_sensitivity_settings(preeq_fixture):
     """Changing sensitivity settings between simulations with the same
     solver gives the same results as a new solver.
 
@@ -451,7 +451,7 @@ def test_sensitivity_settings_switch_same_solver(preeq_fixture):
     edata_asa.t_presim = 0.0
     edata_asa.fixed_parameters_presimulation = ()
 
-    check_sensitivity_settings_switch(
+    check_solver_reuse_across_sensitivity_settings(
         model,
         solver,
         edatas={

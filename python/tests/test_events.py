@@ -31,7 +31,7 @@ from fiddy import check_gradient
 from numpy.testing import assert_allclose
 from scipy.optimize import brentq
 from util import (
-    check_sensitivity_settings_switch,
+    check_solver_reuse_across_sensitivity_settings,
     check_trajectories_with_adjoint_sensitivities,
     check_trajectories_with_forward_sensitivities,
     check_trajectories_without_sensitivities,
@@ -1841,7 +1841,7 @@ def test_adjoint_sensitivities_state_dependent_event(
 
 
 @skip_on_valgrind
-def test_sensitivity_settings_switch_same_solver(
+def test_solver_reuse_across_sensitivity_settings(
     state_dependent_event_model_module,
 ):
     """Changing sensitivity settings between simulations with the same
@@ -1855,7 +1855,7 @@ def test_sensitivity_settings_switch_same_solver(
     # the event fires twice
     assert run_simulation(model, model.create_solver()).by_id("x")[-1] > 1.0
 
-    check_sensitivity_settings_switch(
+    check_solver_reuse_across_sensitivity_settings(
         model,
         model.create_solver(),
         edatas={

@@ -211,7 +211,7 @@ def modify_solver_attrs(solver):
         getattr(solver, attr)(cval)
 
 
-def check_sensitivity_settings_switch(
+def check_solver_reuse_across_sensitivity_settings(
     model: AmiciModel,
     solver: Solver,
     edatas: dict[SensitivityMethod, ExpData],
