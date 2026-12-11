@@ -75,12 +75,18 @@ static void CVAhermiteFree(CVodeMem cv_mem);
 static int CVAhermiteGetY(CVodeMem cv_mem, sunrealtype t, N_Vector y,
                           N_Vector* yS);
 static int CVAhermiteStorePnt(CVodeMem cv_mem, CVdtpntMem d);
+/* AMICI: allocate the data of a data point on first use */
+static int CVAhermiteAllocPnt(CVodeMem cv_mem, CVdtpntMem d);
+static void CVAhermiteFreePnt(CVodeMem cv_mem, CVdtpntMem d);
 
 static sunbooleantype CVApolynomialMalloc(CVodeMem cv_mem);
 static void CVApolynomialFree(CVodeMem cv_mem);
 static int CVApolynomialGetY(CVodeMem cv_mem, sunrealtype t, N_Vector y,
                              N_Vector* yS);
 static int CVApolynomialStorePnt(CVodeMem cv_mem, CVdtpntMem d);
+/* AMICI: allocate the data of a data point on first use */
+static int CVApolynomialAllocPnt(CVodeMem cv_mem, CVdtpntMem d);
+static void CVApolynomialFreePnt(CVodeMem cv_mem, CVdtpntMem d);
 
 /* Wrappers */
 
@@ -406,7 +412,7 @@ int CVodeF(void* cvode_mem, sunrealtype tout, N_Vector yout, sunrealtype* tret,
   CVckpntMem tmp;
   CVdtpntMem* dt_mem;
   long int nstloc;
-  int flag, i;
+  int flag, i, storeFlag;
   sunbooleantype allocOK, earlyret;
   sunrealtype ttest;
 
@@ -514,7 +520,14 @@ int CVodeF(void* cvode_mem, sunrealtype tout, N_Vector yout, sunrealtype* tret,
     }
 
     dt_mem[0]->t = ca_mem->ck_mem->ck_t0;
-    ca_mem->ca_IMstore(cv_mem, dt_mem[0]);
+    /* AMICI: data points are allocated on first use */
+    if (ca_mem->ca_IMstore(cv_mem, dt_mem[0]) != CV_SUCCESS)
+    {
+      cvProcessError(cv_mem, CV_MEM_FAIL, __LINE__, __func__, __FILE__,
+                     MSGCV_MEM_FAIL);
+      SUNDIALS_MARK_FUNCTION_END(CV_PROFILER);
+      return (CV_MEM_FAIL);
+    }
 
     ca_mem->ca_firstCVodeFcall = SUNFALSE;
   }
@@ -603,13 +616,23 @@ int CVodeF(void* cvode_mem, sunrealtype tout, N_Vector yout, sunrealtype* tret,
 
       /* Reset i=0 and load dt_mem[0] */
       dt_mem[0]->t = ca_mem->ck_mem->ck_t0;
-      ca_mem->ca_IMstore(cv_mem, dt_mem[0]);
+      storeFlag    = ca_mem->ca_IMstore(cv_mem, dt_mem[0]);
     }
     else
     {
       /* Load next point in dt_mem */
       dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]->t = cv_mem->cv_tn;
-      ca_mem->ca_IMstore(cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]);
+      storeFlag =
+        ca_mem->ca_IMstore(cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]);
+    }
+
+    /* AMICI: data points are allocated on first use */
+    if (storeFlag != CV_SUCCESS)
+    {
+      cvProcessError(cv_mem, CV_MEM_FAIL, __LINE__, __func__, __FILE__,
+                     MSGCV_MEM_FAIL);
+      flag = CV_MEM_FAIL;
+      break;
     }
 
     /* Set t1 field of the current check point structure
@@ -2353,7 +2376,11 @@ static int CVAdataStore(CVodeMem cv_mem, CVckpntMem ck_mem)
 
   /* Set first structure in dt_mem[0] */
   dt_mem[0]->t = ck_mem->ck_t0;
-  ca_mem->ca_IMstore(cv_mem, dt_mem[0]);
+  /* AMICI: data points are allocated on first use */
+  if (ca_mem->ca_IMstore(cv_mem, dt_mem[0]) != CV_SUCCESS)
+  {
+    return (CV_REIFWD_FAIL);
+  }
 
   /* Decide whether TSTOP must be activated */
   if (ca_mem->ca_tstopCVodeFcall)
@@ -2370,7 +2397,11 @@ static int CVAdataStore(CVodeMem cv_mem, CVckpntMem ck_mem)
     if (flag < 0) { return (CV_FWD_FAIL); }
 
     dt_mem[i]->t = t;
-    ca_mem->ca_IMstore(cv_mem, dt_mem[i]);
+    /* AMICI: data points are allocated on first use */
+    if (ca_mem->ca_IMstore(cv_mem, dt_mem[i]) != CV_SUCCESS)
+    {
+      return (CV_FWD_FAIL);
+    }
     i++;
   }
   while (sign * (ck_mem->ck_t1 - t) > ZERO);
@@ -2663,6 +2694,22 @@ int CVodeGetAdjY(void* cvode_mem, sunrealtype t, N_Vector y)
 }
 
 /*
+ * cvAllocAdjDataPnt
+ *
+ * AMICI: Allocates the data of the data point d if not done yet, for the
+ * current interpolation type (see CVAhermiteMalloc).
+ */
+
+int cvAllocAdjDataPnt(CVodeMem cv_mem, CVdtpntMem d)
+{
+  if (cv_mem->cv_adj_mem->ca_IMtype == CV_HERMITE)
+  {
+    return (CVAhermiteAllocPnt(cv_mem, d));
+  }
+  return (CVApolynomialAllocPnt(cv_mem, d));
+}
+
+/*
  * -----------------------------------------------------------------
  * Functions specific to cubic Hermite interpolation
  * -----------------------------------------------------------------
@@ -2681,11 +2728,7 @@ static sunbooleantype CVAhermiteMalloc(CVodeMem cv_mem)
 {
   CVadjMem ca_mem;
   CVdtpntMem* dt_mem;
-  CVhermiteDataMem content;
-  long int i, ii = 0;
-  sunbooleantype allocOK;
-
-  allocOK = SUNTRUE;
+  long int i;
 
   ca_mem = cv_mem->cv_adj_mem;
 
@@ -2704,100 +2747,16 @@ static sunbooleantype CVAhermiteMalloc(CVodeMem cv_mem)
     }
   }
 
-  /* Allocate space for the content field of the dt structures */
-
+  /* AMICI: The data of a data point are allocated when the point is stored
+   * for the first time (see CVAhermiteAllocPnt), instead of for all
+   * ca_nsteps + 1 data points here. AMICI keeps all forward data in a single
+   * check point, i.e., ca_nsteps is the maximum number of steps, of which
+   * typically only a small fraction is taken. Allocating and freeing the
+   * data of all points took a considerable part of the simulation time. */
   dt_mem = ca_mem->dt_mem;
+  for (i = 0; i <= ca_mem->ca_nsteps; i++) { dt_mem[i]->content = NULL; }
 
-  for (i = 0; i <= ca_mem->ca_nsteps; i++)
-  {
-    content = NULL;
-    content = (CVhermiteDataMem)malloc(sizeof(struct CVhermiteDataMemRec));
-    if (content == NULL)
-    {
-      ii      = i;
-      allocOK = SUNFALSE;
-      break;
-    }
-
-    content->y = N_VClone(cv_mem->cv_tempv);
-    if (content->y == NULL)
-    {
-      free(content);
-      content = NULL;
-      ii      = i;
-      allocOK = SUNFALSE;
-      break;
-    }
-
-    content->yd = N_VClone(cv_mem->cv_tempv);
-    if (content->yd == NULL)
-    {
-      N_VDestroy(content->y);
-      free(content);
-      content = NULL;
-      ii      = i;
-      allocOK = SUNFALSE;
-      break;
-    }
-
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      content->yS = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
-      if (content->yS == NULL)
-      {
-        N_VDestroy(content->y);
-        N_VDestroy(content->yd);
-        free(content);
-        content = NULL;
-        ii      = i;
-        allocOK = SUNFALSE;
-        break;
-      }
-
-      content->ySd = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
-      if (content->ySd == NULL)
-      {
-        N_VDestroy(content->y);
-        N_VDestroy(content->yd);
-        N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
-        free(content);
-        content = NULL;
-        ii      = i;
-        allocOK = SUNFALSE;
-        break;
-      }
-    }
-
-    dt_mem[i]->content = content;
-  }
-
-  /* If an error occurred, deallocate and return */
-
-  if (!allocOK)
-  {
-    N_VDestroy(ca_mem->ca_ytmp);
-
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      N_VDestroyVectorArray(ca_mem->ca_yStmp, cv_mem->cv_Ns);
-    }
-
-    for (i = 0; i < ii; i++)
-    {
-      content = (CVhermiteDataMem)(dt_mem[i]->content);
-      N_VDestroy(content->y);
-      N_VDestroy(content->yd);
-      if (ca_mem->ca_IMstoreSensi)
-      {
-        N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
-        N_VDestroyVectorArray(content->ySd, cv_mem->cv_Ns);
-      }
-      free(dt_mem[i]->content);
-      dt_mem[i]->content = NULL;
-    }
-  }
-
-  return (allocOK);
+  return (SUNTRUE);
 }
 
 /*
@@ -2810,7 +2769,6 @@ static void CVAhermiteFree(CVodeMem cv_mem)
 {
   CVadjMem ca_mem;
   CVdtpntMem* dt_mem;
-  CVhermiteDataMem content;
   long int i;
 
   ca_mem = cv_mem->cv_adj_mem;
@@ -2826,17 +2784,81 @@ static void CVAhermiteFree(CVodeMem cv_mem)
 
   for (i = 0; i <= ca_mem->ca_nsteps; i++)
   {
-    content = (CVhermiteDataMem)(dt_mem[i]->content);
-    N_VDestroy(content->y);
-    N_VDestroy(content->yd);
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
-      N_VDestroyVectorArray(content->ySd, cv_mem->cv_Ns);
-    }
-    free(dt_mem[i]->content);
-    dt_mem[i]->content = NULL;
+    CVAhermiteFreePnt(cv_mem, dt_mem[i]);
   }
+}
+
+/*
+ * CVAhermiteAllocPnt
+ *
+ * AMICI: This routine allocates the data of the data point d, if not done
+ * yet (see CVAhermiteMalloc).
+ */
+
+static int CVAhermiteAllocPnt(CVodeMem cv_mem, CVdtpntMem d)
+{
+  CVadjMem ca_mem;
+  CVhermiteDataMem content;
+
+  if (d->content != NULL) { return (CV_SUCCESS); }
+
+  ca_mem = cv_mem->cv_adj_mem;
+
+  content = (CVhermiteDataMem)malloc(sizeof(struct CVhermiteDataMemRec));
+  if (content == NULL) { return (CV_MEM_FAIL); }
+  content->y   = NULL;
+  content->yd  = NULL;
+  content->yS  = NULL;
+  content->ySd = NULL;
+  d->content   = content;
+
+  content->y  = N_VClone(cv_mem->cv_tempv);
+  content->yd = N_VClone(cv_mem->cv_tempv);
+  if (content->y == NULL || content->yd == NULL)
+  {
+    CVAhermiteFreePnt(cv_mem, d);
+    return (CV_MEM_FAIL);
+  }
+
+  if (ca_mem->ca_IMstoreSensi)
+  {
+    content->yS  = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+    content->ySd = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+    if (content->yS == NULL || content->ySd == NULL)
+    {
+      CVAhermiteFreePnt(cv_mem, d);
+      return (CV_MEM_FAIL);
+    }
+  }
+
+  return (CV_SUCCESS);
+}
+
+/*
+ * CVAhermiteFreePnt
+ *
+ * AMICI: This routine frees the data of the data point d, if allocated.
+ */
+
+static void CVAhermiteFreePnt(CVodeMem cv_mem, CVdtpntMem d)
+{
+  CVhermiteDataMem content;
+
+  content = (CVhermiteDataMem)d->content;
+  if (content == NULL) { return; }
+
+  if (content->y != NULL) { N_VDestroy(content->y); }
+  if (content->yd != NULL) { N_VDestroy(content->yd); }
+  if (content->yS != NULL)
+  {
+    N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
+  }
+  if (content->ySd != NULL)
+  {
+    N_VDestroyVectorArray(content->ySd, cv_mem->cv_Ns);
+  }
+  free(content);
+  d->content = NULL;
 }
 
 /*
@@ -2854,6 +2876,10 @@ static int CVAhermiteStorePnt(CVodeMem cv_mem, CVdtpntMem d)
   int is, retval;
 
   ca_mem = cv_mem->cv_adj_mem;
+
+  /* AMICI: allocate on first use */
+  retval = CVAhermiteAllocPnt(cv_mem, d);
+  if (retval != CV_SUCCESS) { return (retval); }
 
   content = (CVhermiteDataMem)d->content;
 
@@ -3107,11 +3133,7 @@ static sunbooleantype CVApolynomialMalloc(CVodeMem cv_mem)
 {
   CVadjMem ca_mem;
   CVdtpntMem* dt_mem;
-  CVpolynomialDataMem content;
-  long int i, ii = 0;
-  sunbooleantype allocOK;
-
-  allocOK = SUNTRUE;
+  long int i;
 
   ca_mem = cv_mem->cv_adj_mem;
 
@@ -3130,73 +3152,16 @@ static sunbooleantype CVApolynomialMalloc(CVodeMem cv_mem)
     }
   }
 
-  /* Allocate space for the content field of the dt structures */
-
+  /* AMICI: The data of a data point are allocated when the point is stored
+   * for the first time (see CVApolynomialAllocPnt), instead of for all
+   * ca_nsteps + 1 data points here. AMICI keeps all forward data in a single
+   * check point, i.e., ca_nsteps is the maximum number of steps, of which
+   * typically only a small fraction is taken. Allocating and freeing the
+   * data of all points took a considerable part of the simulation time. */
   dt_mem = ca_mem->dt_mem;
+  for (i = 0; i <= ca_mem->ca_nsteps; i++) { dt_mem[i]->content = NULL; }
 
-  for (i = 0; i <= ca_mem->ca_nsteps; i++)
-  {
-    content = NULL;
-    content = (CVpolynomialDataMem)malloc(sizeof(struct CVpolynomialDataMemRec));
-    if (content == NULL)
-    {
-      ii      = i;
-      allocOK = SUNFALSE;
-      break;
-    }
-
-    content->y = N_VClone(cv_mem->cv_tempv);
-    if (content->y == NULL)
-    {
-      free(content);
-      content = NULL;
-      ii      = i;
-      allocOK = SUNFALSE;
-      break;
-    }
-
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      content->yS = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
-      if (content->yS == NULL)
-      {
-        N_VDestroy(content->y);
-        free(content);
-        content = NULL;
-        ii      = i;
-        allocOK = SUNFALSE;
-        break;
-      }
-    }
-
-    dt_mem[i]->content = content;
-  }
-
-  /* If an error occurred, deallocate and return */
-
-  if (!allocOK)
-  {
-    N_VDestroy(ca_mem->ca_ytmp);
-
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      N_VDestroyVectorArray(ca_mem->ca_yStmp, cv_mem->cv_Ns);
-    }
-
-    for (i = 0; i < ii; i++)
-    {
-      content = (CVpolynomialDataMem)(dt_mem[i]->content);
-      N_VDestroy(content->y);
-      if (ca_mem->ca_IMstoreSensi)
-      {
-        N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
-      }
-      free(dt_mem[i]->content);
-      dt_mem[i]->content = NULL;
-    }
-  }
-
-  return (allocOK);
+  return (SUNTRUE);
 }
 
 /*
@@ -3209,7 +3174,6 @@ static void CVApolynomialFree(CVodeMem cv_mem)
 {
   CVadjMem ca_mem;
   CVdtpntMem* dt_mem;
-  CVpolynomialDataMem content;
   long int i;
 
   ca_mem = cv_mem->cv_adj_mem;
@@ -3225,15 +3189,74 @@ static void CVApolynomialFree(CVodeMem cv_mem)
 
   for (i = 0; i <= ca_mem->ca_nsteps; i++)
   {
-    content = (CVpolynomialDataMem)(dt_mem[i]->content);
-    N_VDestroy(content->y);
-    if (ca_mem->ca_IMstoreSensi)
-    {
-      N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
-    }
-    free(dt_mem[i]->content);
-    dt_mem[i]->content = NULL;
+    CVApolynomialFreePnt(cv_mem, dt_mem[i]);
   }
+}
+
+/*
+ * CVApolynomialAllocPnt
+ *
+ * AMICI: This routine allocates the data of the data point d, if not done
+ * yet (see CVApolynomialMalloc).
+ */
+
+static int CVApolynomialAllocPnt(CVodeMem cv_mem, CVdtpntMem d)
+{
+  CVadjMem ca_mem;
+  CVpolynomialDataMem content;
+
+  if (d->content != NULL) { return (CV_SUCCESS); }
+
+  ca_mem = cv_mem->cv_adj_mem;
+
+  content =
+    (CVpolynomialDataMem)malloc(sizeof(struct CVpolynomialDataMemRec));
+  if (content == NULL) { return (CV_MEM_FAIL); }
+  content->y     = NULL;
+  content->yS    = NULL;
+  content->order = 0;
+  d->content     = content;
+
+  content->y = N_VClone(cv_mem->cv_tempv);
+  if (content->y == NULL)
+  {
+    CVApolynomialFreePnt(cv_mem, d);
+    return (CV_MEM_FAIL);
+  }
+
+  if (ca_mem->ca_IMstoreSensi)
+  {
+    content->yS = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+    if (content->yS == NULL)
+    {
+      CVApolynomialFreePnt(cv_mem, d);
+      return (CV_MEM_FAIL);
+    }
+  }
+
+  return (CV_SUCCESS);
+}
+
+/*
+ * CVApolynomialFreePnt
+ *
+ * AMICI: This routine frees the data of the data point d, if allocated.
+ */
+
+static void CVApolynomialFreePnt(CVodeMem cv_mem, CVdtpntMem d)
+{
+  CVpolynomialDataMem content;
+
+  content = (CVpolynomialDataMem)d->content;
+  if (content == NULL) { return; }
+
+  if (content->y != NULL) { N_VDestroy(content->y); }
+  if (content->yS != NULL)
+  {
+    N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
+  }
+  free(content);
+  d->content = NULL;
 }
 
 /*
@@ -3251,6 +3274,10 @@ static int CVApolynomialStorePnt(CVodeMem cv_mem, CVdtpntMem d)
   int is, retval;
 
   ca_mem = cv_mem->cv_adj_mem;
+
+  /* AMICI: allocate on first use */
+  retval = CVApolynomialAllocPnt(cv_mem, d);
+  if (retval != CV_SUCCESS) { return (retval); }
 
   content = (CVpolynomialDataMem)d->content;
 

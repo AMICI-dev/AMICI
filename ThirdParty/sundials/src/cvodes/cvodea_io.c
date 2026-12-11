@@ -757,6 +757,14 @@ int CVodeGetAdjDataPointHermite(void* cvode_mem, int which, sunrealtype* t,
 
   content = (CVhermiteDataMem)(dt_mem[which]->content);
 
+  /* AMICI: data points are allocated when they are stored */
+  if (content == NULL)
+  {
+    cvProcessError(cv_mem, CV_ILL_INPUT, __LINE__, __func__, __FILE__,
+                   "No data stored at this data point.");
+    return (CV_ILL_INPUT);
+  }
+
   if (y != NULL) { N_VScale(ONE, content->y, y); }
 
   if (yd != NULL) { N_VScale(ONE, content->yd, yd); }
@@ -807,6 +815,14 @@ int CVodeGetAdjDataPointPolynomial(void* cvode_mem, int which, sunrealtype* t,
   *t = dt_mem[which]->t;
 
   content = (CVpolynomialDataMem)(dt_mem[which]->content);
+
+  /* AMICI: data points are allocated when they are stored */
+  if (content == NULL)
+  {
+    cvProcessError(cv_mem, CV_ILL_INPUT, __LINE__, __func__, __FILE__,
+                   "No data stored at this data point.");
+    return (CV_ILL_INPUT);
+  }
 
   if (y != NULL) { N_VScale(ONE, content->y, y); }
 
