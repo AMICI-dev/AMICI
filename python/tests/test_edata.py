@@ -54,3 +54,32 @@ def test_edata_sensi_unscaling(model_units_module):  # noqa: F811
     # The initial state sensitivities are as specified.
     assert_allclose(rdata0.sx0.flatten(), sx0)
     assert_allclose(rdata1.sx0.flatten(), sx0)
+
+
+def test_set_sparse_data():
+    """Measurements and noise scales from coordinate lists."""
+    nan = np.nan
+    edata = ExpData(2, 0, 0, [0.0, 1.0, 2.0])
+    edata.set_sparse_data(
+        [2, 0, 2], [1, 0, 0], [3.0, 1.0, nan], [0.5, nan, 0.2]
+    )
+    assert_allclose(
+        np.asarray(edata.get_measurements()).reshape(3, 2),
+        [[1.0, nan], [nan, nan], [nan, 3.0]],
+    )
+    assert_allclose(
+        np.asarray(edata.get_noise_scales()).reshape(3, 2),
+        [[nan, nan], [nan, nan], [0.2, 0.5]],
+    )
+    assert edata.is_set_measurement(0, 0)
+    assert not edata.is_set_measurement(2, 0)
+    assert edata.is_set_noise_scale(2, 0)
+
+    # same as the dense setters
+    dense = ExpData(2, 0, 0, [0.0, 1.0, 2.0])
+    dense.set_measurements(edata.get_measurements())
+    dense.set_noise_scales(edata.get_noise_scales())
+    assert dense == edata
+
+    with pytest.raises(RuntimeError, match="Duplicate"):
+        edata.set_sparse_data([0, 0], [1, 1], [1.0, 2.0], [nan, nan])
