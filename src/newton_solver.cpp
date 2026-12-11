@@ -61,12 +61,10 @@ void NewtonSolver::compute_newton_sensis(
     prepare_linear_system(model, state);
     model.fdxdotdp(state.t, state.x, state.dx);
 
-    if (model.get_logger() && is_singular(model, state)) {
-        model.get_logger()->log(
-            LogSeverity::warning, "NEWTON_JAC_SINGULAR",
-            "Jacobian is singular at steadystate, "
-            "sensitivities may be inaccurate."
-        );
+    // KLU only fails for exactly zero pivots; reject numerically singular
+    // Jacobians, for which the solution would be meaningless
+    if (is_singular(model, state)) {
+        throw NewtonFailure(AMICI_SINGULAR_JACOBIAN, "is_singular");
     }
 
     for (int ip = 0; ip < model.nplist(); ip++) {
@@ -158,7 +156,11 @@ bool NewtonSolver::is_singular(Model& model, DEStateView const& state) const {
         return false;
 
     if (auto s = dynamic_cast<SUNLinSolKLU const*>(linsol_.get())) {
-        return s->is_singular();
+        try {
+            return s->is_singular();
+        } catch (AmiException const& e) {
+            throw NewtonFailure(AMICI_ERROR, e.what());
+        }
     }
 
     // dense solver doesn't have any implementation for rcond/condest, so use

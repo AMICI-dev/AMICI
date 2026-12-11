@@ -1747,15 +1747,15 @@ void SteadyStateProblem::run(Solver& solver, int it, realtype t0) {
     if ((needForwardSensisPreeq || needForwardSensisPosteq)
         && !simulationStartedInSteadystate) {
         try {
-            // This might still fail, if the Jacobian is singular and
-            // simulation did not find a steady state.
+            // This fails if the Jacobian is singular
             newton_solver_.compute_newton_sensis(
                 ws_->sol.sx, *model_, {ws_->sol}
             );
-        } catch (NewtonFailure const&) {
+        } catch (NewtonFailure const& e) {
             throw AmiException(
                 "Steady state sensitivity computation failed due "
-                "to unsuccessful factorization of RHS Jacobian"
+                "to unsuccessful factorization of RHS Jacobian: %s",
+                e.what()
             );
         }
     }
