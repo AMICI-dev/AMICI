@@ -31,6 +31,7 @@ from fiddy import check_gradient
 from numpy.testing import assert_allclose
 from scipy.optimize import brentq
 from util import (
+    check_solver_reuse_across_sensitivity_settings,
     check_trajectories_with_adjoint_sensitivities,
     check_trajectories_with_forward_sensitivities,
     check_trajectories_without_sensitivities,
@@ -1836,6 +1837,34 @@ def test_adjoint_sensitivities_state_dependent_event(
         sllh[SensitivityMethod.adjoint],
         sllh[SensitivityMethod.forward],
         rtol=1e-6,
+    )
+
+
+@skip_on_valgrind
+def test_solver_reuse_across_sensitivity_settings(
+    state_dependent_event_model_module,
+):
+    """Changing sensitivity settings between simulations with the same
+    solver gives the same results as a new solver."""
+    model = state_dependent_event_model_module.get_model()
+    t = np.linspace(0.5, 5.0, 10)
+    model.set_timepoints(t)
+    edata = ExpData(model)
+    edata.set_measurements(np.full(len(t), 0.5))
+    edata.set_noise_scales(np.ones(len(t)))
+    # the event fires twice
+    assert run_simulation(model, model.create_solver()).by_id("x")[-1] > 1.0
+
+    check_solver_reuse_across_sensitivity_settings(
+        model,
+        model.create_solver(),
+        edatas={
+            SensitivityMethod.forward: edata,
+            SensitivityMethod.adjoint: edata,
+        },
+        plists=([0, 1], [1], [1, 0]),
+        fields=("x", "llh", "sllh", "sx", "sy", "sx0"),
+        nonzero_fsa_fields=("sx",),
     )
 
 

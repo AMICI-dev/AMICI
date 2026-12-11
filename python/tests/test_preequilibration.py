@@ -34,6 +34,7 @@ from amici.testing import (
 from fiddy import check_gradient, check_jacobian
 from numpy.testing import assert_allclose, assert_equal
 from test_pysb import get_data
+from util import check_solver_reuse_across_sensitivity_settings
 
 
 @pytest.fixture
@@ -430,6 +431,38 @@ def test_adjoint_posteq_solver_reuse(preeq_fixture):
         "posteq_numsteps_b",
     ):
         assert_equal(rdata1[field], rdata2[field], err_msg=field)
+
+
+def test_solver_reuse_across_sensitivity_settings(preeq_fixture):
+    """Changing sensitivity settings between simulations with the same
+    solver gives the same results as a new solver.
+
+    With pre-equilibration, post-equilibration, and (for forward
+    sensitivities) presimulation.
+    """
+    model, solver, edata, *_ = preeq_fixture
+    y = edata.get_measurements()
+    stdy = edata.get_noise_scales()
+    edata.set_timepoints([*edata.get_timepoints(), np.inf])
+    edata.set_measurements(np.hstack([y, y[0]]))
+    edata.set_noise_scales(np.hstack([stdy, stdy[0]]))
+    # adjoint presimulation with reinitialization is not supported
+    edata_asa = ExpData(edata)
+    edata_asa.t_presim = 0.0
+    edata_asa.fixed_parameters_presimulation = ()
+
+    check_solver_reuse_across_sensitivity_settings(
+        model,
+        solver,
+        edatas={
+            SensitivityMethod.forward: edata,
+            SensitivityMethod.adjoint: edata_asa,
+        },
+        plists=(list(range(model.np())), [1, 2], [3, 1, 2, 4]),
+        fields=("x", "llh", "sllh", "sx", "sy", "sx0", "sx_ss"),
+        nonzero_fields=("sx0",),
+        nonzero_fsa_fields=("sx_ss",),
+    )
 
 
 def test_newton_solver_equilibration(preeq_fixture):
