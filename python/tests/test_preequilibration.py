@@ -34,6 +34,7 @@ from amici.testing import (
 from fiddy import check_gradient, check_jacobian
 from numpy.testing import assert_allclose, assert_equal
 from test_pysb import get_data
+from util import check_sensitivity_settings_switch
 
 
 @pytest.fixture
@@ -450,42 +451,18 @@ def test_sensitivity_settings_switch_same_solver(preeq_fixture):
     edata_asa.t_presim = 0.0
     edata_asa.fixed_parameters_presimulation = ()
 
-    fsa, asa = SensitivityMethod.forward, SensitivityMethod.adjoint
-    none, first = SensitivityOrder.none, SensitivityOrder.first
-    all_pars = list(range(model.np()))
-    for order, method, plist in [
-        (none, fsa, all_pars),
-        (first, fsa, all_pars),
-        (none, fsa, all_pars),
-        (first, asa, all_pars),
-        (first, fsa, [1, 2]),
-        (none, asa, [1, 2]),
-        (first, fsa, [3, 1, 2, 4]),
-    ]:
-        model.set_parameter_list(plist)
-        solver.set_sensitivity_order(order)
-        solver.set_sensitivity_method(method)
-        ed = edata_asa if method == asa else edata
-        rdata = run_simulation(model, solver, ed)
-        rdata_ref = run_simulation(model, solver.clone(), ed)
-        assert rdata.status == AMICI_SUCCESS
-        assert rdata_ref.status == AMICI_SUCCESS
-        if order == first:
-            assert np.all(np.abs(rdata.sllh) > 1e-3)
-            assert np.any(np.abs(rdata.sx0) > 1e-3)
-        if order == first and method == fsa:
-            assert np.any(np.abs(rdata.sx_ss) > 1e-3)
-        for field in ("x", "llh", "sllh", "sx", "sy", "sx0", "sx_ss"):
-            if rdata[field] is None:
-                assert rdata_ref[field] is None
-                continue
-            assert_allclose(
-                rdata[field],
-                rdata_ref[field],
-                rtol=1e-12,
-                atol=1e-14,
-                err_msg=f"{field} {order} {method} {plist}",
-            )
+    check_sensitivity_settings_switch(
+        model,
+        solver,
+        edatas={
+            SensitivityMethod.forward: edata,
+            SensitivityMethod.adjoint: edata_asa,
+        },
+        plists=(list(range(model.np())), [1, 2], [3, 1, 2, 4]),
+        fields=("x", "llh", "sllh", "sx", "sy", "sx0", "sx_ss"),
+        nonzero_fields=("sx0",),
+        nonzero_fsa_fields=("sx_ss",),
+    )
 
 
 def test_newton_solver_equilibration(preeq_fixture):

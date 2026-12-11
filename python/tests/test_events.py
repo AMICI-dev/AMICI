@@ -31,6 +31,7 @@ from fiddy import check_gradient
 from numpy.testing import assert_allclose
 from scipy.optimize import brentq
 from util import (
+    check_sensitivity_settings_switch,
     check_trajectories_with_adjoint_sensitivities,
     check_trajectories_with_forward_sensitivities,
     check_trajectories_without_sensitivities,
@@ -1851,43 +1852,20 @@ def test_sensitivity_settings_switch_same_solver(
     edata = ExpData(model)
     edata.set_measurements(np.full(len(t), 0.5))
     edata.set_noise_scales(np.ones(len(t)))
+    # the event fires twice
+    assert run_simulation(model, model.create_solver()).by_id("x")[-1] > 1.0
 
-    fsa, asa = SensitivityMethod.forward, SensitivityMethod.adjoint
-    none, first = SensitivityOrder.none, SensitivityOrder.first
-    solver = model.create_solver()
-    for order, method, plist in [
-        (none, fsa, [0, 1]),
-        (first, fsa, [0, 1]),
-        (none, fsa, [0, 1]),
-        (first, asa, [0, 1]),
-        (first, fsa, [1]),
-        (none, asa, [1]),
-        (first, fsa, [1, 0]),
-    ]:
-        model.set_parameter_list(plist)
-        solver.set_sensitivity_order(order)
-        solver.set_sensitivity_method(method)
-        rdata = run_simulation(model, solver, edata)
-        rdata_ref = run_simulation(model, solver.clone(), edata)
-        assert rdata.status == AMICI_SUCCESS
-        assert rdata_ref.status == AMICI_SUCCESS
-        # the event fired twice
-        assert rdata.by_id("x")[-1] > 1.0
-        if order == first:
-            assert np.all(np.abs(rdata.sllh) > 0.1)
-        if order == first and method == fsa:
-            assert np.all(np.abs(rdata.sx[-1]) > 0.1)
-        for field in ("x", "llh", "sllh", "sx", "sy", "sx0"):
-            if rdata[field] is None:
-                assert rdata_ref[field] is None
-                continue
-            assert_allclose(
-                rdata[field],
-                rdata_ref[field],
-                rtol=1e-12,
-                atol=1e-14,
-                err_msg=f"{field} {order} {method} {plist}",
-            )
+    check_sensitivity_settings_switch(
+        model,
+        model.create_solver(),
+        edatas={
+            SensitivityMethod.forward: edata,
+            SensitivityMethod.adjoint: edata,
+        },
+        plists=([0, 1], [1], [1, 0]),
+        fields=("x", "llh", "sllh", "sx", "sy", "sx0"),
+        nonzero_fsa_fields=("sx",),
+    )
 
 
 @skip_on_valgrind
