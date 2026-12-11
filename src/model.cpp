@@ -127,6 +127,19 @@ static gsl::span<realtype> compressed_vector(SUNMatrixWrapper& matrix, int i) {
 }
 
 /**
+ * @brief Append the indices of the nonzero entries of the compressed vectors
+ * (column indices for CSR, row indices for CSC) of a sparse matrix
+ * @param indices indices to append to
+ * @param matrix sparse matrix
+ */
+static void append_indexvals(
+    std::vector<sunindextype>& indices, SUNMatrixWrapper const& matrix
+) {
+    for (sunindextype idx = 0; idx < matrix.num_nonzeros(); ++idx)
+        indices.push_back(matrix.get_indexval(idx));
+}
+
+/**
  * @brief local helper function to get parameters
  * @param ids span of name/ids of (fixed)Parameters
  * @param values values of the (fixed)Parameters
@@ -1383,8 +1396,8 @@ void Model::get_observable_sensitivity(
     if (!ny)
         return;
 
-    fdydx(t, x);
-    fdydp(t, x);
+    fdydx(t, x, derived_state_.all_observables_);
+    fdydp(t, x, derived_state_.all_observables_);
 
     derived_state_.sx_.resize(nx_solver * nplist());
     sx.flatten_to_vector(derived_state_.sx_);
@@ -1415,7 +1428,7 @@ void Model::get_observable_sigma_sensitivity(
     gsl::span<realtype> ssigmay, gsl::span<realtype const> sy, int const it,
     ExpData const* edata
 ) {
-    fdsigmaydp(it, edata);
+    fdsigmaydp(it, edata, derived_state_.all_observables_);
     std::ranges::fill(ssigmay, 0.0);
     derived_state_.dsigmaydp_.add_to_dense(ssigmay, plist_index());
 
@@ -2613,7 +2626,10 @@ void Model::fy(realtype const t, AmiVector const& x) {
     }
 }
 
-void Model::fdydp(realtype const t, AmiVector const& x) {
+void Model::fdydp(
+    realtype const t, AmiVector const& x,
+    gsl::span<sunindextype const> observables
+) {
     auto& dydp = derived_state_.dydp_;
     if (!ny || !dydp.capacity())
         return;
@@ -2628,12 +2644,12 @@ void Model::fdydp(realtype const t, AmiVector const& x) {
     fw(t, x_pos, false);
     fsspl(t);
 
-    for (int iy = 0; iy < ny; ++iy) {
-        auto row = compressed_vector(dydp, iy);
+    for (auto const iy : observables) {
+        auto row = compressed_vector(dydp, gsl::narrow<int>(iy));
         fdydp(
-            row.data(), iy, t, x_pos, state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
-            derived_state_.w_.data(), state_.total_cl.data(),
+            row.data(), gsl::narrow<int>(iy), t, x_pos,
+            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            state_.h.data(), derived_state_.w_.data(), state_.total_cl.data(),
             state_.stotal_cl.data(), derived_state_.spl_.data(),
             derived_state_.sspl_.data()
         );
@@ -2642,7 +2658,10 @@ void Model::fdydp(realtype const t, AmiVector const& x) {
     }
 }
 
-void Model::fdydx(realtype const t, AmiVector const& x) {
+void Model::fdydx(
+    realtype const t, AmiVector const& x,
+    gsl::span<sunindextype const> observables
+) {
     auto& dydx = derived_state_.dydx_;
     if (!ny || !dydx.capacity())
         return;
@@ -2656,12 +2675,12 @@ void Model::fdydx(realtype const t, AmiVector const& x) {
     auto x_pos = compute_x_pos(x);
     fw(t, x_pos, false);
 
-    for (int iy = 0; iy < ny; ++iy) {
-        auto row = compressed_vector(dydx, iy);
+    for (auto const iy : observables) {
+        auto row = compressed_vector(dydx, gsl::narrow<int>(iy));
         fdydx(
-            row.data(), iy, t, x_pos, state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
-            derived_state_.w_.data()
+            row.data(), gsl::narrow<int>(iy), t, x_pos,
+            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            state_.h.data(), derived_state_.w_.data()
         );
         if (always_check_finite_)
             check_finite(row, ModelQuantity::dydx, t);
@@ -2710,7 +2729,10 @@ void Model::fsigmay(int const it, ExpData const* edata) {
     }
 }
 
-void Model::fdsigmaydp(int const it, ExpData const* edata) {
+void Model::fdsigmaydp(
+    int const it, ExpData const* edata,
+    gsl::span<sunindextype const> observables
+) {
     auto& dsigmaydp = derived_state_.dsigmaydp_;
     if (!ny || !dsigmaydp.capacity())
         return;
@@ -2721,17 +2743,17 @@ void Model::fdsigmaydp(int const it, ExpData const* edata) {
         fdsigmaydp_rowvals(dsigmaydp);
     }
 
-    for (int isigmay = 0; isigmay < ny; ++isigmay) {
-        auto row = compressed_vector(dsigmaydp, isigmay);
+    for (auto const isigmay : observables) {
+        auto row = compressed_vector(dsigmaydp, gsl::narrow<int>(isigmay));
         // sigmas in edata override model-sigma -> for those sigmas,
         // dsigmaydp is zero
         if (edata && isigmay < nytrue
-            && edata->is_set_noise_scale(it, isigmay)) {
+            && edata->is_set_noise_scale(it, gsl::narrow<int>(isigmay))) {
             std::ranges::fill(row, 0.0);
             continue;
         }
         fdsigmaydp(
-            row.data(), isigmay, get_timepoint(it),
+            row.data(), gsl::narrow<int>(isigmay), get_timepoint(it),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
             derived_state_.y_.data()
         );
@@ -2861,9 +2883,26 @@ void Model::fdJydp(int const it, AmiVector const& x, ExpData const& edata) {
     // also evaluates dJydsigmay and dsigmaydy
     fdJydy(it, x, edata);
 
-    fdydp(edata.get_timepoint(it), x);
-    fdsigmaydp(it, &edata);
-    set_nan_to_zero(gsl::make_span(derived_state_.dsigmaydp_.get()));
+    // the rows of dydp and dsigmaydp that the objective functions of the
+    // measured observables depend on
+    auto& rows = derived_state_.observable_rows_;
+    rows.clear();
+    for (int iyt = 0; iyt < nytrue; ++iyt) {
+        if (edata.is_set_measurement(it, iyt))
+            append_indexvals(rows, total_dJydy(iyt));
+    }
+    fdydp(edata.get_timepoint(it), x, rows);
+    rows.clear();
+    for (int iyt = 0; iyt < nytrue; ++iyt) {
+        if (edata.is_set_measurement(it, iyt))
+            append_indexvals(rows, derived_state_.dJydsigmay_.at(iyt));
+    }
+    fdsigmaydp(it, &edata, rows);
+    for (auto const isigmay : rows) {
+        set_nan_to_zero(compressed_vector(
+            derived_state_.dsigmaydp_, gsl::narrow<int>(isigmay)
+        ));
+    }
 
     auto const index = plist_index();
     auto& dJydp_observable = derived_state_.dJydp_observable_;
@@ -2890,7 +2929,15 @@ void Model::fdJydx(int const it, AmiVector const& x, ExpData const& edata) {
 
     fdJydy(it, x, edata);
 
-    fdydx(edata.get_timepoint(it), x);
+    // the rows of dydx that the objective functions of the measured
+    // observables depend on
+    auto& rows = derived_state_.observable_rows_;
+    rows.clear();
+    for (int iyt = 0; iyt < nytrue; ++iyt) {
+        if (edata.is_set_measurement(it, iyt))
+            append_indexvals(rows, total_dJydy(iyt));
+    }
+    fdydx(edata.get_timepoint(it), x, rows);
 
     auto& dJydx_observable = derived_state_.dJydx_observable_;
     for (int iyt = 0; iyt < nytrue; ++iyt) {
