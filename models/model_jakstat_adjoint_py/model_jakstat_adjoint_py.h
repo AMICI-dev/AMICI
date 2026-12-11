@@ -8,6 +8,7 @@
 
 #include "amici/model_ode.h"
 #include "amici/splinefunctions.h"
+#include "amici/sundials_matrix_wrapper.h"
 #include "amici/event.h"
 
 namespace amici {
@@ -35,11 +36,11 @@ extern const std::array<int, 7> output_parameter_idxs;
 
 extern void Jy_model_jakstat_adjoint_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_jakstat_adjoint_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydsigmay_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydsigmay_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_model_jakstat_adjoint_py;
+extern const std::array<std::array<sunindextype, 1>, 3> dJydsigmay_rowvals_model_jakstat_adjoint_py;
 extern void dJydy_model_jakstat_adjoint_py(realtype *dJydy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydy_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydy_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 3> dJydy_colptrs_model_jakstat_adjoint_py;
+extern const std::array<std::array<sunindextype, 1>, 3> dJydy_rowvals_model_jakstat_adjoint_py;
 
 
 
@@ -50,8 +51,8 @@ extern void dJydy_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals, in
 
 
 extern void dwdp_model_jakstat_adjoint_py(realtype *dwdp, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl, bool include_static);
-extern void dwdp_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dwdp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 18> dwdp_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 5> dwdp_rowvals_model_jakstat_adjoint_py;
 
 
 
@@ -59,22 +60,22 @@ extern void dwdp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
 
 
 extern void dxdotdw_model_jakstat_adjoint_py(realtype *dxdotdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dxdotdw_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdw_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 2> dxdotdw_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 2> dxdotdw_rowvals_model_jakstat_adjoint_py;
 extern void dxdotdp_explicit_model_jakstat_adjoint_py(realtype *dxdotdp_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dxdotdp_explicit_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdp_explicit_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 18> dxdotdp_explicit_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 13> dxdotdp_explicit_rowvals_model_jakstat_adjoint_py;
 
 
 extern void dxdotdx_explicit_model_jakstat_adjoint_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dxdotdx_explicit_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdx_explicit_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 10> dxdotdx_explicit_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 18> dxdotdx_explicit_rowvals_model_jakstat_adjoint_py;
 extern void dydx_model_jakstat_adjoint_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dydx_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dydx_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 4> dydx_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 5> dydx_rowvals_model_jakstat_adjoint_py;
 extern void dydp_model_jakstat_adjoint_py(realtype *dydp, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl);
-extern void dydp_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 4> dydp_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 11> dydp_rowvals_model_jakstat_adjoint_py;
 
 
 
@@ -83,8 +84,8 @@ extern void dydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
 extern void sigmay_model_jakstat_adjoint_py(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y);
 
 extern void dsigmaydp_model_jakstat_adjoint_py(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *y);
-extern void dsigmaydp_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
-extern void dsigmaydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 4> dsigmaydp_colptrs_model_jakstat_adjoint_py;
+extern const std::array<sunindextype, 3> dsigmaydp_rowvals_model_jakstat_adjoint_py;
 
 
 
@@ -214,11 +215,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdJydsigmay_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydsigmay_colptrs_model_jakstat_adjoint_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_jakstat_adjoint_py[index]));
     }
 
     void fdJydsigmay_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydsigmay_rowvals_model_jakstat_adjoint_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_jakstat_adjoint_py[index]));
     }
 
 
@@ -263,11 +264,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdsigmaydp_colptrs(SUNMatrixWrapper &colptrs) override {
-        dsigmaydp_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dsigmaydp_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdsigmaydp_rowvals(SUNMatrixWrapper &rowvals) override {
-        dsigmaydp_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dsigmaydp_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -286,11 +287,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdJydy_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydy_colptrs_model_jakstat_adjoint_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydy_colptrs_model_jakstat_adjoint_py[index]));
     }
 
     void fdJydy_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydy_rowvals_model_jakstat_adjoint_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydy_rowvals_model_jakstat_adjoint_py[index]));
     }
 
 
@@ -310,11 +311,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdwdp_colptrs(SUNMatrixWrapper &colptrs) override {
-        dwdp_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dwdp_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdwdp_rowvals(SUNMatrixWrapper &rowvals) override {
-        dwdp_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dwdp_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -337,11 +338,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdxdotdw_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdw_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdw_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdxdotdw_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdw_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdw_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -350,11 +351,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdxdotdp_explicit_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdp_explicit_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdp_explicit_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdxdotdp_explicit_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdp_explicit_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdp_explicit_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -369,11 +370,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdxdotdx_explicit_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdx_explicit_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdx_explicit_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdxdotdx_explicit_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdx_explicit_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdx_explicit_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -382,11 +383,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdydx_colptrs(SUNMatrixWrapper &colptrs) override {
-        dydx_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dydx_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdydx_rowvals(SUNMatrixWrapper &rowvals) override {
-        dydx_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dydx_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -395,11 +396,11 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     void fdydp_colptrs(SUNMatrixWrapper &colptrs) override {
-        dydp_colptrs_model_jakstat_adjoint_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dydp_colptrs_model_jakstat_adjoint_py));
     }
 
     void fdydp_rowvals(SUNMatrixWrapper &rowvals) override {
-        dydp_rowvals_model_jakstat_adjoint_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dydp_rowvals_model_jakstat_adjoint_py));
     }
 
 
@@ -639,7 +640,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "cb92f8c637f20d47e06c00b0534995b10e67c89e";
+        return "84032155127e9155294d6710fa1195b4eb596166";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

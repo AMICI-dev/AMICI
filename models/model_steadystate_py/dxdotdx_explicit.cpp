@@ -1,50 +1,7 @@
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_steadystate_py {
-
-static constexpr std::array<sunindextype, 4> dxdotdx_explicit_colptrs_model_steadystate_py_ = {
-    0, 3, 6, 9
-};
-
-void dxdotdx_explicit_colptrs_model_steadystate_py(SUNMatrixWrapper &dxdotdx_explicit){
-    dxdotdx_explicit.set_indexptrs(gsl::make_span(dxdotdx_explicit_colptrs_model_steadystate_py_));
-}
-} // namespace model_model_steadystate_py
-} // namespace amici
-
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_steadystate_py {
-
-static constexpr std::array<sunindextype, 9> dxdotdx_explicit_rowvals_model_steadystate_py_ = {
-    0, 1, 2, 0, 1, 2, 0, 1, 2
-};
-
-void dxdotdx_explicit_rowvals_model_steadystate_py(SUNMatrixWrapper &dxdotdx_explicit){
-    dxdotdx_explicit.set_indexvals(gsl::make_span(dxdotdx_explicit_rowvals_model_steadystate_py_));
-}
-} // namespace model_model_steadystate_py
-} // namespace amici
-
-
-
-
 #include "amici/symbolic_functions.h"
 #include "amici/defines.h"
 
 #include <algorithm>
-#include <sundials/sundials_types.h>
-#include <gsl/gsl-lite.hpp>
 
 namespace amici {
 namespace model_model_steadystate_py {

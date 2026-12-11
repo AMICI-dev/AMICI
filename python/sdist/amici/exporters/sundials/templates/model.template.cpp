@@ -1,4 +1,5 @@
 #include <amici/defines.h>
+#include <sundials/sundials_types.h>
 #include <array>
 #include <string_view>
 
@@ -70,6 +71,8 @@ std::array<int, TPL_NX_SOLVER> state_idxs_solver = {
 extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs = {
     TPL_OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST
 };
+
+TPL_SPARSE_INDEX_ARRAYS
 
 // clang-format on
 

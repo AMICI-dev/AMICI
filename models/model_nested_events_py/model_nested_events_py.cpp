@@ -1,4 +1,5 @@
 #include <amici/defines.h>
+#include <sundials/sundials_types.h>
 #include <array>
 #include <string_view>
 
@@ -77,6 +78,46 @@ std::array<int, 1> state_idxs_solver = {
 // sorted in ascending order
 extern const std::array<int, 0> output_parameter_idxs = {
     
+};
+
+extern const std::array<std::array<sunindextype, 2>, 1> dJydsigmay_colptrs_model_nested_events_py = {{
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 1> dJydsigmay_rowvals_model_nested_events_py = {{
+    {0},
+}};
+
+extern const std::array<std::array<sunindextype, 2>, 1> dJydy_colptrs_model_nested_events_py = {{
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 1> dJydy_rowvals_model_nested_events_py = {{
+    {0},
+}};
+
+extern const std::array<sunindextype, 2> dxdotdx_explicit_colptrs_model_nested_events_py = {
+    0, 1
+};
+
+extern const std::array<sunindextype, 1> dxdotdx_explicit_rowvals_model_nested_events_py = {
+    0
+};
+
+extern const std::array<sunindextype, 6> dxdotdp_explicit_colptrs_model_nested_events_py = {
+    0, 0, 0, 0, 1, 2
+};
+
+extern const std::array<sunindextype, 2> dxdotdp_explicit_rowvals_model_nested_events_py = {
+    0, 0
+};
+
+extern const std::array<sunindextype, 2> dydx_colptrs_model_nested_events_py = {
+    0, 1
+};
+
+extern const std::array<sunindextype, 1> dydx_rowvals_model_nested_events_py = {
+    0
 };
 
 // clang-format on

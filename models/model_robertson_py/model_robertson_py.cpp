@@ -1,4 +1,5 @@
 #include <amici/defines.h>
+#include <sundials/sundials_types.h>
 #include <array>
 #include <string_view>
 
@@ -87,6 +88,54 @@ std::array<int, 3> state_idxs_solver = {
 // sorted in ascending order
 extern const std::array<int, 0> output_parameter_idxs = {
     
+};
+
+extern const std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_model_robertson_py = {{
+    {0, 1},
+    {0, 1},
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 3> dJydsigmay_rowvals_model_robertson_py = {{
+    {0},
+    {1},
+    {2},
+}};
+
+extern const std::array<std::array<sunindextype, 2>, 3> dJydy_colptrs_model_robertson_py = {{
+    {0, 1},
+    {0, 1},
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 3> dJydy_rowvals_model_robertson_py = {{
+    {0},
+    {1},
+    {2},
+}};
+
+extern const std::array<sunindextype, 4> dxdotdx_explicit_colptrs_model_robertson_py = {
+    0, 3, 6, 9
+};
+
+extern const std::array<sunindextype, 9> dxdotdx_explicit_rowvals_model_robertson_py = {
+    0, 1, 2, 0, 1, 2, 0, 1, 2
+};
+
+extern const std::array<sunindextype, 4> dxdotdp_explicit_colptrs_model_robertson_py = {
+    0, 2, 4, 5
+};
+
+extern const std::array<sunindextype, 5> dxdotdp_explicit_rowvals_model_robertson_py = {
+    0, 1, 0, 1, 1
+};
+
+extern const std::array<sunindextype, 4> dydx_colptrs_model_robertson_py = {
+    0, 1, 2, 3
+};
+
+extern const std::array<sunindextype, 3> dydx_rowvals_model_robertson_py = {
+    0, 1, 2
 };
 
 // clang-format on

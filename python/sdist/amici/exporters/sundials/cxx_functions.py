@@ -53,9 +53,6 @@ class _FunctionInfo:
             # std::{min,find}
             "#include <algorithm>",
         ]
-        if self.sparse:
-            common_header.append("#include <sundials/sundials_types.h>")
-            common_header.append("#include <gsl/gsl-lite.hpp>")
 
         self.header = common_header + self.header
 

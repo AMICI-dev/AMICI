@@ -1,4 +1,5 @@
 #include <amici/defines.h>
+#include <sundials/sundials_types.h>
 #include <array>
 #include <string_view>
 
@@ -81,6 +82,46 @@ std::array<int, 2> state_idxs_solver = {
 // sorted in ascending order
 extern const std::array<int, 0> output_parameter_idxs = {
     
+};
+
+extern const std::array<std::array<sunindextype, 2>, 1> dJydsigmay_colptrs_model_neuron_py = {{
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 1> dJydsigmay_rowvals_model_neuron_py = {{
+    {0},
+}};
+
+extern const std::array<std::array<sunindextype, 2>, 1> dJydy_colptrs_model_neuron_py = {{
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 1> dJydy_rowvals_model_neuron_py = {{
+    {0},
+}};
+
+extern const std::array<sunindextype, 3> dxdotdx_explicit_colptrs_model_neuron_py = {
+    0, 2, 4
+};
+
+extern const std::array<sunindextype, 4> dxdotdx_explicit_rowvals_model_neuron_py = {
+    0, 1, 0, 1
+};
+
+extern const std::array<sunindextype, 5> dxdotdp_explicit_colptrs_model_neuron_py = {
+    0, 1, 2, 2, 2
+};
+
+extern const std::array<sunindextype, 2> dxdotdp_explicit_rowvals_model_neuron_py = {
+    1, 1
+};
+
+extern const std::array<sunindextype, 2> dydx_colptrs_model_neuron_py = {
+    0, 1
+};
+
+extern const std::array<sunindextype, 1> dydx_rowvals_model_neuron_py = {
+    0
 };
 
 // clang-format on

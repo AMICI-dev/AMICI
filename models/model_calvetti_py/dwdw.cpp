@@ -1,50 +1,7 @@
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_calvetti_py {
-
-static constexpr std::array<sunindextype, 17> dwdw_colptrs_model_calvetti_py_ = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 14, 18, 18, 18, 18, 18
-};
-
-void dwdw_colptrs_model_calvetti_py(SUNMatrixWrapper &dwdw){
-    dwdw.set_indexptrs(gsl::make_span(dwdw_colptrs_model_calvetti_py_));
-}
-} // namespace model_model_calvetti_py
-} // namespace amici
-
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_calvetti_py {
-
-static constexpr std::array<sunindextype, 18> dwdw_rowvals_model_calvetti_py_ = {
-    13, 9, 10, 11, 7, 8, 13, 14, 15, 12, 13, 12, 13, 14, 12, 13, 14, 15
-};
-
-void dwdw_rowvals_model_calvetti_py(SUNMatrixWrapper &dwdw){
-    dwdw.set_indexvals(gsl::make_span(dwdw_rowvals_model_calvetti_py_));
-}
-} // namespace model_model_calvetti_py
-} // namespace amici
-
-
-
-
 #include "amici/symbolic_functions.h"
 #include "amici/defines.h"
 
 #include <algorithm>
-#include <sundials/sundials_types.h>
-#include <gsl/gsl-lite.hpp>
 
 namespace amici {
 namespace model_model_calvetti_py {

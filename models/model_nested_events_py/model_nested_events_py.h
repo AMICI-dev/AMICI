@@ -8,6 +8,7 @@
 
 #include "amici/model_ode.h"
 #include "amici/splinefunctions.h"
+#include "amici/sundials_matrix_wrapper.h"
 #include "amici/event.h"
 
 namespace amici {
@@ -35,11 +36,11 @@ extern const std::array<int, 0> output_parameter_idxs;
 
 extern void Jy_model_nested_events_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_nested_events_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydsigmay_colptrs_model_nested_events_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydsigmay_rowvals_model_nested_events_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 1> dJydsigmay_colptrs_model_nested_events_py;
+extern const std::array<std::array<sunindextype, 1>, 1> dJydsigmay_rowvals_model_nested_events_py;
 extern void dJydy_model_nested_events_py(realtype *dJydy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydy_colptrs_model_nested_events_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydy_rowvals_model_nested_events_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 1> dJydy_colptrs_model_nested_events_py;
+extern const std::array<std::array<sunindextype, 1>, 1> dJydy_rowvals_model_nested_events_py;
 
 
 
@@ -62,16 +63,16 @@ extern void drootdx_model_nested_events_py(realtype *drootdx, const realtype t, 
 
 
 extern void dxdotdp_explicit_model_nested_events_py(realtype *dxdotdp_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dxdotdp_explicit_colptrs_model_nested_events_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdp_explicit_rowvals_model_nested_events_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 6> dxdotdp_explicit_colptrs_model_nested_events_py;
+extern const std::array<sunindextype, 2> dxdotdp_explicit_rowvals_model_nested_events_py;
 
 
 extern void dxdotdx_explicit_model_nested_events_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dxdotdx_explicit_colptrs_model_nested_events_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdx_explicit_rowvals_model_nested_events_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 2> dxdotdx_explicit_colptrs_model_nested_events_py;
+extern const std::array<sunindextype, 1> dxdotdx_explicit_rowvals_model_nested_events_py;
 extern void dydx_model_nested_events_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dydx_colptrs_model_nested_events_py(SUNMatrixWrapper &colptrs);
-extern void dydx_rowvals_model_nested_events_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 2> dydx_colptrs_model_nested_events_py;
+extern const std::array<sunindextype, 1> dydx_rowvals_model_nested_events_py;
 
 
 
@@ -218,11 +219,11 @@ class Model_model_nested_events_py : public amici::Model_ODE {
     }
 
     void fdJydsigmay_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydsigmay_colptrs_model_nested_events_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_nested_events_py[index]));
     }
 
     void fdJydsigmay_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydsigmay_rowvals_model_nested_events_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_nested_events_py[index]));
     }
 
 
@@ -300,11 +301,11 @@ class Model_model_nested_events_py : public amici::Model_ODE {
     }
 
     void fdJydy_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydy_colptrs_model_nested_events_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydy_colptrs_model_nested_events_py[index]));
     }
 
     void fdJydy_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydy_rowvals_model_nested_events_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydy_rowvals_model_nested_events_py[index]));
     }
 
 
@@ -350,11 +351,11 @@ class Model_model_nested_events_py : public amici::Model_ODE {
     }
 
     void fdxdotdp_explicit_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdp_explicit_colptrs_model_nested_events_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdp_explicit_colptrs_model_nested_events_py));
     }
 
     void fdxdotdp_explicit_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdp_explicit_rowvals_model_nested_events_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdp_explicit_rowvals_model_nested_events_py));
     }
 
 
@@ -369,11 +370,11 @@ class Model_model_nested_events_py : public amici::Model_ODE {
     }
 
     void fdxdotdx_explicit_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdx_explicit_colptrs_model_nested_events_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdx_explicit_colptrs_model_nested_events_py));
     }
 
     void fdxdotdx_explicit_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdx_explicit_rowvals_model_nested_events_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdx_explicit_rowvals_model_nested_events_py));
     }
 
 
@@ -382,11 +383,11 @@ class Model_model_nested_events_py : public amici::Model_ODE {
     }
 
     void fdydx_colptrs(SUNMatrixWrapper &colptrs) override {
-        dydx_colptrs_model_nested_events_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dydx_colptrs_model_nested_events_py));
     }
 
     void fdydx_rowvals(SUNMatrixWrapper &rowvals) override {
-        dydx_rowvals_model_nested_events_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dydx_rowvals_model_nested_events_py));
     }
 
 
@@ -641,7 +642,7 @@ class Model_model_nested_events_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "cb92f8c637f20d47e06c00b0534995b10e67c89e";
+        return "84032155127e9155294d6710fa1195b4eb596166";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {
