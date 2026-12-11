@@ -68,6 +68,31 @@ inline bool operator==(ModelState const& a, ModelState const& b) {
 }
 
 /**
+ * @brief Inputs for which `ModelStateDerived::w_` was last evaluated.
+ *
+ * `w` depends on the time, the state, and the constants of the model only.
+ * Solvers evaluate it repeatedly for the same inputs, e.g., in each
+ * nonlinear-solver iteration of the backward problem, where the forward state
+ * is the same, and for the quadratures. See `Model::fw`.
+ */
+struct WInputs {
+    /** whether `ModelStateDerived::w_` was evaluated for these inputs */
+    bool valid{false};
+    /** time */
+    realtype t{0.0};
+    /** state (dimension: `nx_solver`) */
+    std::vector<realtype> x;
+    /** unscaled parameters (dimension: `np`) */
+    std::vector<realtype> p;
+    /** fixed parameters (dimension: `nk`) */
+    std::vector<realtype> k;
+    /** Heaviside variables (dimension: `ne`) */
+    std::vector<realtype> h;
+    /** total quantities of conservation laws (dimension: `ncl`) */
+    std::vector<realtype> tcl;
+};
+
+/**
  * @brief Storage for `amici::Model` quantities computed based on
  * `amici::ModelState` for a specific timepoint.
  *
@@ -124,6 +149,7 @@ struct ModelStateDerived {
         , dydp_(other.dydp_)
         , dydx_(other.dydx_)
         , w_(other.w_)
+        , w_inputs_(other.w_inputs_)
         , sx_(other.sx_)
         , sy_(other.sy_)
         , x_rdata_(other.x_rdata_)
@@ -151,6 +177,8 @@ struct ModelStateDerived {
         , dJydx_observable_(other.dJydx_observable_)
         , dJydp_observable_(other.dJydp_observable_)
         , observable_rows_(other.observable_rows_)
+        , my_(other.my_)
+        , my_observables_(other.my_observables_)
         , plist_index_(other.plist_index_)
         , plist_index_for_(other.plist_index_for_)
         , all_observables_(other.all_observables_)
@@ -391,6 +419,9 @@ struct ModelStateDerived {
     /** temporary storage of w data across functions (dimension: nw) */
     std::vector<realtype> w_;
 
+    /** inputs for which `w_` was last evaluated */
+    WInputs w_inputs_;
+
     /** temporary storage for flattened sx,
      * (dimension: `nx_solver` x `nplist`, row-major)
      */
@@ -506,6 +537,15 @@ struct ModelStateDerived {
      * `dsigmaydp` to evaluate
      */
     std::vector<sunindextype> observable_rows_;
+
+    /**
+     * Measurements of one time point (dimension: `nytrue`), NaN except for
+     * `my_observables_`; see `Model::measurements_at`
+     */
+    std::vector<realtype> my_;
+
+    /** Observables with measurements in `my_` */
+    std::vector<int> my_observables_;
 
     /**
      * Position of each model parameter in the parameter list, or -1

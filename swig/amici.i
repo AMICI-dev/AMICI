@@ -272,6 +272,7 @@ wrap_unique_ptr(ExpDataPtr, amici::ExpData)
 %ignore amici::SimulationState;
 %ignore amici::BLASLayout;
 %ignore amici::SolutionState;
+%ignore amici::WInputs;
 %ignore amici::ModelQuantity;
 
 %ignore amici::has_quadratic_residual_llh;

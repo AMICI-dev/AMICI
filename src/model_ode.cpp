@@ -34,18 +34,8 @@ void Model_ODE::fJSparse(realtype const t, const_N_Vector x, SUNMatrix J) {
     fdwdx(t, N_VGetArrayPointerConst(x_pos), false);
     auto JSparse = SUNMatrixWrapper(J);
     // python generated
-    derived_state_.dxdotdx_explicit.zero();
+    fdxdotdx_explicit(t, x_pos);
     derived_state_.dxdotdx_implicit.zero();
-    if (derived_state_.dxdotdx_explicit.capacity()) {
-        fdxdotdx_explicit_colptrs(derived_state_.dxdotdx_explicit);
-        fdxdotdx_explicit_rowvals(derived_state_.dxdotdx_explicit);
-        fdxdotdx_explicit(
-            derived_state_.dxdotdx_explicit.data(), t,
-            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
-            state_.fixed_parameters.data(), state_.h.data(),
-            derived_state_.w_.data()
-        );
-    }
     fdxdotdw(t, x_pos);
     /* Sparse matrix multiplication
      dxdotdx_implicit += dxdotdw * dwdx */
@@ -149,6 +139,20 @@ void Model_ODE::fdxdotdp_explicit(realtype const t, const_N_Vector x_pos) {
         fdxdotdp_explicit_rowvals(derived_state_.dxdotdp_explicit);
         fdxdotdp_explicit(
             derived_state_.dxdotdp_explicit.data(), t,
+            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
+            state_.fixed_parameters.data(), state_.h.data(),
+            derived_state_.w_.data()
+        );
+    }
+}
+
+void Model_ODE::fdxdotdx_explicit(realtype const t, const_N_Vector x_pos) {
+    derived_state_.dxdotdx_explicit.zero();
+    if (derived_state_.dxdotdx_explicit.capacity()) {
+        fdxdotdx_explicit_colptrs(derived_state_.dxdotdx_explicit);
+        fdxdotdx_explicit_rowvals(derived_state_.dxdotdx_explicit);
+        fdxdotdx_explicit(
+            derived_state_.dxdotdx_explicit.data(), t,
             N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data()
@@ -354,19 +358,47 @@ void Model_ODE::fJDiag(realtype t, N_Vector JDiag, const_N_Vector x) {
 
 void Model_ODE::fJvB(
     const_N_Vector vB, N_Vector JvB, realtype t, const_N_Vector x,
-    const_N_Vector xB
+    const_N_Vector /*xB*/
 ) {
-    N_VConst(0.0, JvB);
-    fJSparseB(t, x, xB, nullptr, derived_state_.JB_);
-    derived_state_.JB_.refresh();
-    derived_state_.JB_.multiply(JvB, vB);
+    fJBv(t, x, vB, JvB);
 }
 
 void Model_ODE::fxBdot(realtype t, N_Vector x, N_Vector xB, N_Vector xBdot) {
-    N_VConst(0.0, xBdot);
-    fJSparseB(t, x, xB, nullptr, derived_state_.JB_);
-    derived_state_.JB_.refresh();
-    derived_state_.JB_.multiply(xBdot, xB);
+    fJBv(t, x, xB, xBdot);
+}
+
+void Model_ODE::fJBv(
+    realtype const t, const_N_Vector x, const_N_Vector v, N_Vector JBv
+) {
+    N_VConst(0.0, JBv);
+    if (nxtrue_solver != nx_solver) {
+        // augmented model: JB is a block-wise transpose of J
+        fJSparseB(t, x, nullptr, nullptr, derived_state_.JB_);
+        derived_state_.JB_.refresh();
+        derived_state_.JB_.multiply(JBv, v);
+        return;
+    }
+
+    // JBv = -J^T * v with J = dxdotdx_explicit + dxdotdw * dwdx, evaluated as
+    //  vector-matrix products, without forming J or dwdx.
+    auto const x_pos = compute_x_pos(x);
+    fdwdx_partial(t, N_VGetArrayPointerConst(x_pos), false);
+    auto const v_span = gsl::span<realtype const>(
+        N_VGetArrayPointerConst(v), gsl::narrow<std::size_t>(nx_solver)
+    );
+    auto const JBv_span = gsl::make_span(JBv);
+
+    fdxdotdx_explicit(t, x_pos);
+    derived_state_.dxdotdx_explicit.transpose_multiply(JBv_span, v_span);
+
+    if (nw > 0) {
+        fdxdotdw(t, x_pos);
+        auto& v_dxdotdw = derived_state_.w_vector_;
+        std::ranges::fill(v_dxdotdw, 0.0);
+        derived_state_.dxdotdw_.transpose_multiply(v_dxdotdw, v_span);
+        add_vector_dwdx_product(JBv_span, v_dxdotdw);
+    }
+    N_VScale(-1.0, JBv, JBv);
 }
 
 void Model_ODE::fqBdot(
