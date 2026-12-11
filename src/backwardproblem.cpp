@@ -4,14 +4,165 @@
 #include "amici/exception.h"
 #include "amici/forwardproblem.h"
 #include "amici/model.h"
+#include "amici/model_dae.h"
 #include "amici/solver.h"
 #include "amici/steadystateproblem.h"
 
 #include <cmath>
+#include <limits>
 #include <ranges>
 
 namespace amici {
 constexpr realtype conv_thresh = 1.0;
+
+namespace {
+
+/** Conditioning of the Jacobian */
+struct JacobianConditioning {
+    /** Estimate of the 1-norm condition number */
+    realtype condition_number;
+    /**
+     * Estimate of ||J^{-1}||_1, an upper bound for the slowest time scale of
+     * the linearized dynamics
+     */
+    realtype timescale;
+};
+
+/**
+ * @brief Estimate the conditioning of the Jacobian at the given state.
+ *
+ * @return Estimates of the condition number and of the slowest time scale,
+ * both infinite if the Jacobian is singular.
+ */
+JacobianConditioning estimate_jacobian_conditioning(
+    Model& model, Solver const& solver, DEStateView const& state
+) {
+    constexpr auto inf = std::numeric_limits<realtype>::infinity();
+    try {
+        NewtonSolver newton_solver(
+            model, LinearSolver::KLU, solver.get_sun_context()
+        );
+        newton_solver.prepare_linear_system(model, state);
+        if (newton_solver.is_singular(model, state))
+            return {inf, inf};
+        auto const [condition_number, timescale]
+            = newton_solver.estimate_condition();
+        return {condition_number, timescale};
+    } catch (AmiException const&) {
+        // factorization failed
+        return {inf, inf};
+    }
+}
+
+/** How to solve the backward problem for an equilibration period */
+enum class EquilibrationBackwardMode {
+    /** Steady-state shortcuts (linear system solve or backward simulation at
+     * the steady state) */
+    steady_state,
+    /** Backward integration along the forward equilibration trajectory */
+    trajectory,
+    /** Backward simulation at the final state of the equilibration for the
+     * decaying part of the adjoint state, followed by backward integration
+     * along the forward equilibration trajectory */
+    tail_and_trajectory,
+};
+
+/**
+ * @brief Determine how to solve the backward problem for an equilibration
+ * period.
+ *
+ * The steady-state shortcuts only depend on the steady state. That's
+ * insufficient if there were discontinuities, or if the Jacobian at the
+ * steady state is singular: then the adjoint state doesn't decay, and the
+ * sensitivities also depend on the initial state of the equilibration
+ * (unless the equilibration started at the steady state).
+ * The same applies if the Jacobian is so ill-conditioned that the linear
+ * system can't be solved accurately, and the slowest time scale exceeds the
+ * duration of the equilibration.
+ *
+ * @param problem The forward equilibration problem.
+ * @param model The model, with the parameters of the equilibration period.
+ * @param solver The solver used for the forward equilibration.
+ * @return The mode for the backward problem.
+ */
+EquilibrationBackwardMode get_equilibration_backward_mode(
+    SteadyStateProblem const& problem, Model& model, Solver const& solver
+) {
+    auto const& status = problem.get_steady_state_status();
+    auto const& numsteps = problem.get_num_steps();
+    auto const& result = problem.get_result();
+    bool const simulated = status[1] != SteadyStateStatus::not_run;
+    // Whether the adjoint problem can be integrated backwards along the
+    // forward trajectory
+    bool const has_adjoint_memory
+        = simulated
+          && solver.get_sensitivity_method() == SensitivityMethod::adjoint;
+
+    if (simulated && !result.discs.empty()) {
+        if (!has_adjoint_memory) {
+            throw AmiException(
+                "Adjoint sensitivities for an equilibration with "
+                "discontinuities require the forward equilibration to be "
+                "simulated with adjoint sensitivities, which is not the case "
+                "for SteadyStateSensitivityMode::newtonOnly."
+            );
+        }
+        return EquilibrationBackwardMode::trajectory;
+    }
+
+    // Did the equilibration start at the steady state?
+    bool const started_at_steady_state
+        = (status[0] == SteadyStateStatus::success && numsteps[0] == 0)
+          || (status[1] == SteadyStateStatus::success && numsteps[1] == 0);
+    bool const has_trajectory = status[1] == SteadyStateStatus::success
+                                && numsteps[1] > 0 && has_adjoint_memory;
+
+    auto final_state = result.final_state_.sol;
+    auto const duration
+        = has_trajectory ? final_state.t - result.initial_state_.sol.t : 0.0;
+    auto const conditioning = estimate_jacobian_conditioning(
+        model, solver, {final_state.t, final_state.x, final_state.dx}
+    );
+    // The backward simulation at the final state of the equilibration is
+    // only implemented for ODE models and the KLU solver. Where it isn't
+    // available, use the steady-state shortcuts unless the Jacobian is
+    // singular.
+    bool const tail_available = solver.get_linear_solver() == LinearSolver::KLU
+                                && !dynamic_cast<Model_DAE const*>(&model);
+    // Is the Jacobian singular, or is there an (almost) neutral mode that
+    // didn't decay during the equilibration? Without a forward equilibration,
+    // there is no reference time scale. Then, only consider Jacobians that
+    // are so ill-conditioned that the linear system can't be solved
+    // accurately.
+    bool const singular
+        = std::isinf(conditioning.condition_number)
+          || (tail_available
+              && (has_trajectory
+                      ? duration < conditioning.timescale
+                      : conditioning.condition_number
+                            > 1.0 / solver.get_relative_tolerance()));
+    if (!singular)
+        return EquilibrationBackwardMode::steady_state;
+
+    if ((has_trajectory || started_at_steady_state)
+        && model.get_steady_state_sensitivity_mode()
+               != SteadyStateSensitivityMode::newtonOnly) {
+        // (If the equilibration started at the steady state, the trajectory
+        // is empty.)
+        return EquilibrationBackwardMode::tail_and_trajectory;
+    }
+
+    throw AmiException(
+        "Adjoint sensitivities for an equilibration with a singular "
+        "Jacobian at steady state require the steady state to be found "
+        "by simulation with adjoint sensitivities (i.e., not by Newton's "
+        "method, and not with SteadyStateSensitivityMode::newtonOnly). "
+        "Alternatively, eliminate conserved quantities or use forward "
+        "sensitivities."
+    );
+}
+
+} // namespace
 
 BackwardProblem::BackwardProblem(ForwardProblem& fwd)
     : model_(fwd.model)
@@ -104,12 +255,10 @@ void BackwardProblem::workBackwardProblem() {
         auto const& preeq_result = preeq_problem_->get_result();
         model_->restore_trajectory_state(preeq_result.final_state_);
 
-        // If there were no discontinuities or no simulation was performed,
-        // we can use the steady-state shortcuts.
-        // If not we need to do the regular backward integration.
-        if (preeq_problem_->get_steady_state_status()[1]
-                == SteadyStateStatus::not_run
-            || preeq_result.discs.empty()) {
+        auto const mode = get_equilibration_backward_mode(
+            *preeq_problem_, *model_, *preeq_solver
+        );
+        if (mode == EquilibrationBackwardMode::steady_state) {
             preeq_solver->update_and_reinit_states_and_sensitivities(model_);
 
             auto preeq_final_fwd_state = preeq_result.final_state_;
@@ -117,10 +266,11 @@ void BackwardProblem::workBackwardProblem() {
                 *solver_, *model_, preeq_final_fwd_state.sol, &ws_
             );
             preeq_problem_bwd_->run(t0);
-        } else if (preeq_problem_->get_steady_state_status()[1]
-                   != SteadyStateStatus::not_run) {
-            // backward integration of the pre-equilibration problem
-            // (only if preequilibration was done via simulation)
+        } else {
+            if (mode == EquilibrationBackwardMode::tail_and_trajectory) {
+                run_equilibration_tail(preeq_result, t0);
+            }
+            // backward integration along the pre-equilibration trajectory
             ws_.discs_ = preeq_result.discs;
             ws_.nroots_ = compute_nroots(ws_.discs_, model_->ne);
             EventHandlingBwdSimulator preeq_simulator(
@@ -129,12 +279,6 @@ void BackwardProblem::workBackwardProblem() {
             preeq_simulator.run(
                 preeq_result.final_state_.sol.t,
                 preeq_result.initial_state_.sol.t, -1, {}, &dJydx_, nullptr
-            );
-        } else {
-            Expects(
-                false
-                && "Unhandled preequilibration case in "
-                   "BackwardProblem::workBackwardProblem()"
             );
         }
     }
@@ -160,23 +304,21 @@ void BackwardProblem::handle_postequilibration() {
     auto const& posteq_result = posteq_problem_->get_result();
     model_->restore_trajectory_state(posteq_result.final_state_);
 
-    // If there were no discontinuities or no simulation was performed,
-    // we can use the steady-state shortcuts.
-    // If not we need to do the regular backward integration.
-    if (posteq_problem_->get_steady_state_status()[1]
-            == SteadyStateStatus::not_run
-        || posteq_result.discs.empty()) {
-
+    auto const mode
+        = get_equilibration_backward_mode(*posteq_problem_, *model_, *solver_);
+    if (mode == EquilibrationBackwardMode::steady_state) {
         auto final_state = posteq_problem_->get_final_simulation_state();
         posteq_problem_bwd_.emplace(*solver_, *model_, final_state.sol, &ws_);
         posteq_problem_bwd_->run(model_->t0());
 
-        // re-initialize state vectors for main simulation
-        model_->initialize_b(ws_.xB_, ws_.dxB_, ws_.xQB_, true);
-    } else if (posteq_problem_->get_steady_state_status()[1]
-               != SteadyStateStatus::not_run) {
-        // backward integration of the post-equilibration problem
-        // (only if post-equilibration was done via simulation)
+        // Keep xB for the main simulation: it is zero, unless the Jacobian
+        // is singular and the equilibration started at the steady state.
+        ws_.dxB_.zero();
+    } else {
+        if (mode == EquilibrationBackwardMode::tail_and_trajectory) {
+            run_equilibration_tail(posteq_result, model_->t0());
+        }
+        // backward integration along the post-equilibration trajectory
         ws_.discs_ = posteq_result.discs;
         ws_.nroots_ = compute_nroots(ws_.discs_, model_->ne);
         EventHandlingBwdSimulator posteq_simulator(model_, solver_, &ws_);
@@ -184,13 +326,33 @@ void BackwardProblem::handle_postequilibration() {
             posteq_result.final_state_.sol.t,
             posteq_result.initial_state_.sol.t, -1, {}, &dJydx_, nullptr
         );
-    } else {
-        Expects(
-            false
-            && "Unhandled post-equilibration case in "
-               "BackwardProblem::handlePostequilibration()"
-        );
     }
+}
+
+void BackwardProblem::run_equilibration_tail(
+    PeriodResult const& result, realtype const t0
+) {
+    AmiVector xQB_before(ws_.xQB_);
+    auto state = result.final_state_.sol;
+    SteadyStateBackwardProblem tail(*solver_, *model_, state, &ws_);
+    // Modes that are much slower than the forward equilibration are
+    // considered neutral. The forward equilibration may stop long before the
+    // state sensitivities converged, so the tail may need to be much longer
+    // than the forward equilibration.
+    // Without a forward equilibration (started at steady state), there is no
+    // reference time scale.
+    constexpr realtype tail_duration_factor = 100.0;
+    auto const duration
+        = result.final_state_.sol.t - result.initial_state_.sol.t;
+    tail.run_tail(
+        t0, duration > 0.0 ? tail_duration_factor * duration
+                           : std::numeric_limits<realtype>::infinity()
+    );
+    N_VLinearSum(
+        1.0, ws_.xQB_.get_nvector(), 1.0, xQB_before.get_nvector(),
+        ws_.xQB_.get_nvector()
+    );
+    ws_.dxB_.zero();
 }
 
 void EventHandlingBwdSimulator::handle_event_b(
@@ -486,6 +648,26 @@ void SteadyStateBackwardProblem::run(realtype const t0) {
     cpu_time_b_ = cpu_timer.elapsed_milliseconds();
 }
 
+void SteadyStateBackwardProblem::run_tail(
+    realtype const t0, realtype const max_duration
+) {
+    Expects(xQ_.size() == ws_->xB_.size());
+    xQ_.zero();
+    ws_->xQB_.zero();
+    decaying_part_only_ = true;
+    max_duration_ = max_duration;
+
+    CpuTimer const cpu_timer;
+    compute_quadrature_by_simulation(t0);
+    cpu_time_b_ = cpu_timer.elapsed_milliseconds();
+
+    if (!has_quadrature())
+        throw AmiException(
+            "Steady state backward computation failed: Numerical "
+            "integration did not equilibrate within maxsteps"
+        );
+}
+
 AmiVector const& SteadyStateBackwardProblem::get_adjoint_state() const {
     return ws_->xB_;
 }
@@ -571,6 +753,7 @@ void SteadyStateBackwardProblem::compute_quadrature_by_simulation(
 
     // Set starting timepoint for the simulation solver
     final_state_.t = t0;
+    t0_ = t0;
     // xQ was written in getQuadratureByLinSolve() -> set to zero
     xQ_.zero();
 
@@ -623,6 +806,24 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
     // time-derivative of quadrature state vector
     AmiVector xQBdot(model_->nplist(), solver.get_sun_context());
 
+    // WRMS computer for xB
+    WRMSComputer wrms_computer_xB_(
+        model_->nx_solver, solver.get_sun_context(),
+        solver.get_absolute_tolerance_b(), solver.get_relative_tolerance_b(),
+        AmiVector()
+    );
+
+    // time-derivative of the adjoint state
+    AmiVector xBdot(model_->nx_solver, solver.get_sun_context());
+    // integral over the decaying part of the adjoint state, and its
+    // derivative (see below)
+    AmiVector xQ_decaying(xQ_);
+    AmiVector xQ_decaying_dot(xQ_);
+    // Reference for the relative tolerance for xBdot: the largest absolute
+    // value of xB so far, in all components
+    AmiVector xB_scale(model_->nx_solver, solver.get_sun_context());
+    realtype xB_max = 0.0;
+
     int const convergence_check_frequency = newton_step_conv_ ? 25 : 1;
     auto const max_steps = (solver.get_max_steps_backward_problem() > 0)
                                ? solver.get_max_steps_backward_problem()
@@ -633,21 +834,46 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
             // Check for convergence (already before simulation, since we might
             // start in steady state)
 
-            // In the adjoint case, only xQB contributes to the gradient, the
-            // exact steadystate is less important, as xB = xQdot may even not
-            // converge to zero at all. So we need xQBdot, hence compute xQB
-            // first.
+            // Both xQB and xB contribute to the gradient. If the Jacobian is
+            // singular, xB doesn't necessarily converge to zero, but to a
+            // nonzero limit that is propagated further. Therefore, both xQB
+            // and xB need to be stationary.
+            model_->fxBdot_ss(final_state_.t, ws_->xB_, ws_->dxB_, xBdot);
+            if (decaying_part_only_) {
+                // Integral over xB - xB(inf), where xB(inf) is approximated
+                // by the current xB:
+                //   int_0^tau xB(s) - xB(tau) ds = xQ(tau) - tau * xB(tau),
+                // with time derivative -tau * xBdot(tau).
+                auto const tau = final_state_.t - t0_;
+                N_VLinearSum(
+                    1.0, xQ_.get_nvector(), -tau, ws_->xB_.get_nvector(),
+                    xQ_decaying.get_nvector()
+                );
+                N_VScale(
+                    -tau, xBdot.get_nvector(), xQ_decaying_dot.get_nvector()
+                );
+            }
             computeQBfromQ(
-                *model_, xQ_, ws_->xQB_,
+                *model_, decaying_part_only_ ? xQ_decaying : xQ_, ws_->xQB_,
                 {final_state_.t, final_state_.x, final_state_.dx}
             );
             computeQBfromQ(
-                *model_, ws_->xB_, xQBdot,
-                {final_state_.t, final_state_.x, final_state_.dx}
+                *model_, decaying_part_only_ ? xQ_decaying_dot : ws_->xB_,
+                xQBdot, {final_state_.t, final_state_.x, final_state_.dx}
             );
-            auto wrms = wrms_computer_xQB_.wrms(xQBdot, ws_->xQB_);
-            if (wrms < conv_thresh) {
+            auto const wrms_xQB = wrms_computer_xQB_.wrms(xQBdot, ws_->xQB_);
+            // Components of xB that decay to zero only need to be small
+            // relative to the magnitude of xB as a whole, since xB only
+            // enters linearly.
+            xB_max = std::max(xB_max, N_VMaxNorm(ws_->xB_.get_nvector()));
+            xB_scale.set(xB_max);
+            auto const wrms_xB = wrms_computer_xB_.wrms(xBdot, xB_scale);
+            if (wrms_xQB < conv_thresh && wrms_xB < conv_thresh) {
                 break; // converged
+            }
+            if (final_state_.t - t0_ >= max_duration_) {
+                // remaining modes are considered neutral
+                break;
             }
         }
 

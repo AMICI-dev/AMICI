@@ -5,6 +5,7 @@
 #include "amici/forwardproblem.h"
 #include "amici/vector.h"
 
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -186,6 +187,24 @@ class SteadyStateBackwardProblem {
     void run(realtype t0);
 
     /**
+     * @brief Compute the contribution of the end of an equilibration, if the
+     * adjoint state doesn't decay to zero.
+     *
+     * Integrates the adjoint state at the final state of the forward
+     * equilibration until it is stationary. The quadratures only cover the
+     * decaying part of the adjoint state. The remaining adjoint state has to
+     * be propagated further by backward integration along the forward
+     * equilibration trajectory.
+     *
+     * The results will be written to the workspace `ws_`.
+     *
+     * @param t0 Initial time for the steady state simulation.
+     * @param max_duration Maximum duration of the simulation. Modes that
+     * are slower than that are considered neutral.
+     */
+    void run_tail(realtype t0, realtype max_duration);
+
+    /**
      * @brief Get the CPU time taken to solve the backward problem.
      * @return The CPU time in milliseconds.
      */
@@ -260,6 +279,18 @@ class SteadyStateBackwardProblem {
 
     /** flag indicating whether backward mode was run */
     bool has_quadrature_{false};
+
+    /**
+     * Whether the quadratures only cover the decaying part of the adjoint
+     * state (see run_tail()).
+     */
+    bool decaying_part_only_{false};
+
+    /** Initial time for the steady state simulation */
+    realtype t0_{0.0};
+
+    /** Maximum duration of the steady state simulation (see run_tail()) */
+    realtype max_duration_{std::numeric_limits<realtype>::infinity()};
 
     /** The employed number of backward steps */
     int num_steps_b_{0};
@@ -362,6 +393,18 @@ class BackwardProblem {
 
   private:
     void handle_postequilibration();
+
+    /**
+     * @brief Compute the contribution of the end of an equilibration period
+     * by backward simulation at its final state.
+     *
+     * See SteadyStateBackwardProblem::run_tail. The adjoint quadratures are
+     * added to the workspace.
+     *
+     * @param result Result of the forward equilibration.
+     * @param t0 Initial time for the steady state simulation.
+     */
+    void run_equilibration_tail(PeriodResult const& result, realtype t0);
 
     Model* model_;
     Solver* solver_;
