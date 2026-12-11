@@ -33,6 +33,12 @@ struct EventApplication {
     int ie{0};
 
     /**
+     * Index of the root function that defines the event time of this event
+     * (see `PendingEvent::tau_root`), or -1 for events at the initial time.
+     */
+    int tau_root{-1};
+
+    /**
      * State at which this event's assignments were evaluated: for events
      * using values from the trigger time, the state at which the
      * discontinuity in which the event triggered was reached, otherwise the
@@ -42,7 +48,7 @@ struct EventApplication {
 
     /**
      * `xdot` evaluated at `x_eval`. For events using values from the trigger
-     * time, this is evaluated with the Heaviside variables before the
+     * time, this is `FwdSimWorkspace::xdot_at_trigger` of that
      * discontinuity; otherwise, it equals `xdot_pre`.
      */
     AmiVector xdot_eval;
@@ -55,8 +61,7 @@ struct EventApplication {
 
     /**
      * `xdot` right before this event's own bolus was applied. For the first
-     * event of a discontinuity, this is evaluated with the Heaviside
-     * variables before the discontinuity.
+     * event of a discontinuity, this is `FwdSimWorkspace::xdot_at_trigger`.
      */
     AmiVector xdot_pre;
 
@@ -98,6 +103,11 @@ struct EventApplication {
  * - `*_eval`: the state at which the assignments of an event are evaluated:
  *   `*_at_trigger` for events using values from the trigger time, otherwise
  *   `*_pre`.
+ *
+ * For ODEs, the jumps in the right-hand side due to the Heaviside updates are
+ * applied to the sensitivities before the events (see
+ * `EventHandlingSimulator::update_heaviside_per_root`), so `xdot` and the
+ * sensitivities at which events are evaluated are those after these updates.
  */
 struct Discontinuity {
     /**
@@ -161,27 +171,43 @@ struct Discontinuity {
     AmiVector dx_at_trigger;
 
     /**
-     * Jump in `xdot` due to the Heaviside update of a secondary
-     * discontinuity that is not followed by any event application, e.g.,
-     * if event assignments crossed root functions only in the negative
-     * direction. Empty otherwise. Only populated for adjoint sensitivities.
+     * Jumps in `xdot` due to Heaviside updates that are applied to the
+     * sensitivities before, and separately from, the events of this
+     * discontinuity, as pairs of the root function that defines the event
+     * time (see `tau_root_of`) and the jump.
+     *
+     * For ODEs, these are all non-zero jumps, except at the initial time.
+     * For DAEs, only those of secondary discontinuities without any event to
+     * apply, e.g., if event assignments crossed root functions only in the
+     * negative direction. Only populated for adjoint sensitivities.
      */
-    AmiVector xdot_jump;
+    std::vector<std::pair<int, AmiVector>> xdot_jumps;
 
     /**
-     * Event-time sensitivity (shape `nplist`, see `Model::fstau`). For
-     * secondary discontinuities, the one of the discontinuity that triggered
-     * them. Only populated for forward sensitivities (see
+     * Event-time sensitivity (shape `nplist`, see `Model::fstau`) of each
+     * event that triggered in this discontinuity (`root_info == 1`), by
+     * event. Only populated for forward sensitivities (see
      * `Solver::computing_fsa`).
      */
-    std::vector<realtype> stau;
+    RootVectors stau;
 
     /**
      * Total time derivative of the event likelihood along the trajectory at
-     * this discontinuity, summed over the triggered events (shape `nJ`, see
-     * `Model::fdJzdt`). Only populated for adjoint sensitivities.
+     * this discontinuity (shape `nJ`, see `Model::fdJzdt`), summed over the
+     * triggered events whose event time is defined by the same root
+     * function, by that root function (see `tau_root_of`).
+     * Only populated for adjoint sensitivities.
      */
-    std::vector<realtype> dJzdt;
+    RootVectors dJzdt;
+
+    /**
+     * For secondary discontinuities, the index of the root function that
+     * defines the event time they share, i.e., the one of the event whose
+     * assignments triggered them. -1 for primary discontinuities, where each
+     * root function that crossed zero defines its own event time, and for
+     * events at the initial time.
+     */
+    int tau_root{-1};
 
     /** Whether this discontinuity is due to events at the initial time. */
     bool initial_event{false};
@@ -191,6 +217,23 @@ struct Discontinuity {
      * preceding one (at the same time), whose event time it shares.
      */
     bool secondary_event{false};
+
+    /**
+     * @brief Index of the root function that defines the event time of
+     * root `ie` crossing zero in this discontinuity.
+     *
+     * For primary discontinuities, `ie` itself, for secondary ones, the
+     * shared `tau_root`, and -1 for events at the initial time, whose time
+     * does not depend on the parameters.
+     *
+     * @param ie Root index
+     * @return Root index, or -1
+     */
+    [[nodiscard]] int tau_root_of(int const ie) const {
+        if (initial_event)
+            return -1;
+        return secondary_event ? tau_root : ie;
+    }
 };
 
 /**
@@ -259,7 +302,7 @@ struct FwdSimWorkspace {
         , xdot(model->nx_solver, solver->get_sun_context())
         , xdot_at_trigger(model->nx_solver, solver->get_sun_context())
         , sdx(model->nx_solver, model->nplist(), solver->get_sun_context())
-        , stau(model->nplist())
+        , stau_zero(model->nplist(), 0.0)
         , roots_found(model->ne, 0)
         , rval_tmp(gsl::narrow<decltype(rval_tmp)::size_type>(model->ne), 0.0)
         , nroots(gsl::narrow<decltype(nroots)::size_type>(model->ne), 0)
@@ -276,16 +319,33 @@ struct FwdSimWorkspace {
     /** time derivative state vector (dimension: nx_solver) */
     AmiVector xdot;
 
-    /** time derivative at which the latest discontinuity was reached,
-     * before the Heaviside variables were updated (dimension: nx_solver) */
+    /**
+     * Time derivative at which the latest discontinuity was reached
+     * (dimension: nx_solver).
+     *
+     * Before the Heaviside variables were updated, unless their jumps were
+     * applied to the sensitivities separately (see
+     * `apply_xdot_jump_sensitivity_update`).
+     */
     AmiVector xdot_at_trigger;
 
     /** differential sensitivity state vector array
      * (dimension: nx_cl x nplist, row-major) */
     AmiVectorArray sdx;
 
-    /** sensitivity of the event timepoint (dimension: nplist) */
-    std::vector<realtype> stau;
+    /**
+     * Sensitivity of the event time defined by each root function that
+     * crossed zero in the latest primary discontinuity
+     * (dimension: nplist each)
+     */
+    RootVectors stau_by_root;
+
+    /**
+     * Event-time sensitivity of events at the initial time (dimension:
+     * nplist), which is zero, since their time does not depend on the
+     * parameters.
+     */
+    std::vector<realtype> stau_zero;
 
     /**
      * @brief Array of flags indicating which root has been found.
@@ -511,6 +571,49 @@ class EventHandlingSimulator {
     void store_state_at_trigger(bool seflag, bool initial_event);
 
     /**
+     * @brief Update the Heaviside variables of the roots that crossed zero
+     * in the latest discontinuity one at a time, and account for each jump
+     * in the right-hand side in the sensitivities.
+     *
+     * Simultaneous roots may define event times that depend differently on
+     * the parameters, so each jump uses the event time of its root (see
+     * `Discontinuity::tau_root_of`). ODEs only. Must be called before
+     * `queue_triggered_events`, since the events are evaluated after the
+     * jumps.
+     */
+    void update_heaviside_per_root();
+
+    /**
+     * @brief Warn that roots of a DAE model whose event times depend
+     * differently on the parameters crossed zero simultaneously and changed
+     * the equations.
+     *
+     * The sensitivity updates for the jumps in the right-hand side due to
+     * the Heaviside updates are then not split by event time. For adjoint
+     * sensitivities, the event times may also depend identically on the
+     * parameters (see `crossed_roots_have_different_event_times`).
+     */
+    void warn_simultaneous_dae_roots() const;
+
+    /**
+     * @brief Whether the event times of the roots that crossed zero in the
+     * latest primary discontinuity depend differently on the parameters.
+     *
+     * Compares the event-time sensitivities for forward sensitivities,
+     * otherwise the state and parameter derivatives of the event times
+     * (see `Model::get_event_time_derivatives`), up to roundoff. Must be
+     * called before the Heaviside variables are updated.
+     *
+     * Without the state sensitivities, the latter may also differ for event
+     * times that depend identically on the parameters, e.g., for
+     * `time >= p` and a state that reaches `p` at the same time. DAEs only
+     * (see `warn_simultaneous_dae_roots`).
+     *
+     * @return `true` if at least two of them differ
+     */
+    bool crossed_roots_have_different_event_times();
+
+    /**
      * @brief Check for secondary events.
      *
      * Updates `roots_found` for the roots crossed due to the preceding event
@@ -563,13 +666,25 @@ class EventHandlingSimulator {
      * @brief Account for the jump in the right-hand side due to the latest
      * Heaviside update in the sensitivities.
      *
-     * The jump is `xdot` at the current state minus `xdot_at_trigger`.
-     * For forward sensitivities, `sx` is updated by the jump times the
-     * event time sensitivity. For adjoint sensitivities, the jump is stored
-     * in the latest discontinuity and applied in
-     * `EventHandlingBwdSimulator::handle_event_b`.
+     * The jump is `xdot` at the current state minus `xdot_at_trigger`. For
+     * forward sensitivities, `sx` is updated by the jump times the event-time
+     * sensitivity. For adjoint sensitivities, the jump is stored in the
+     * latest discontinuity (see `Discontinuity::xdot_jumps`). Sets
+     * `ws_->xdot` and `ws_->xdot_at_trigger` to the current right-hand side.
+     *
+     * @param tau_root Index of the root function that defines the event
+     * time, or -1 for events at the initial time
      */
-    void apply_xdot_jump_sensitivity_update();
+    void apply_xdot_jump_sensitivity_update(int tau_root);
+
+    /**
+     * @brief Event-time sensitivity defined by the given root function.
+     *
+     * @param tau_root Index of the root function that crossed zero in the
+     * latest primary discontinuity, or -1 for events at the initial time
+     * @return Event-time sensitivity (dimension: nplist)
+     */
+    [[nodiscard]] std::vector<realtype> const& stau_of(int tau_root) const;
 
     /**
      * @brief Get the next trigger timepoint of the events with explicit

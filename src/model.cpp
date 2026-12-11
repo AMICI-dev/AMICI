@@ -2002,18 +2002,10 @@ void Model::add_adjoint_event_time_update(
     if (std::ranges::all_of(stauB, [](realtype v) { return v == 0.0; }))
         return;
 
-    auto const* x_pos = compute_x_pos(x);
-    fw(t, x_pos, false);
+    std::vector<realtype> dtaudx;
+    std::vector<realtype> dtaudp;
+    get_event_time_derivatives(dtaudx, dtaudp, ie, t, x, dx);
 
-    std::vector<realtype> dtaudx(nx_solver, 0.0);
-    fdtaudx(
-        dtaudx.data(), t, x_pos, state_.unscaled_parameters.data(),
-        state_.fixed_parameters.data(), state_.h.data(),
-        derived_state_.w_.data(), dx.data(), state_.total_cl.data(), ie
-    );
-    if (always_check_finite_) {
-        check_finite(dtaudx, ModelQuantity::dtaudx, t);
-    }
     derived_state_.deltaxB_.assign(nxtrue_solver * nJ, 0.0);
     for (int ix = 0; ix < nxtrue_solver; ++ix)
         for (int iJ = 0; iJ < nJ; ++iJ)
@@ -2028,20 +2020,39 @@ void Model::add_adjoint_event_time_update(
         xB.at(i) += derived_state_.deltaxB_.at(i);
 
     for (int ip = 0; ip < nplist(); ip++) {
-        realtype dtaudp = 0.0;
+        for (int iJ = 0; iJ < nJ; ++iJ)
+            xQB.at(ip * nJ + iJ) += stauB.at(iJ) * dtaudp.at(ip);
+    }
+}
+
+void Model::get_event_time_derivatives(
+    std::vector<realtype>& dtaudx, std::vector<realtype>& dtaudp, int const ie,
+    realtype const t, AmiVector const& x, AmiVector const& dx
+) {
+    auto const* x_pos = compute_x_pos(x);
+    fw(t, x_pos, false);
+
+    dtaudx.assign(nx_solver, 0.0);
+    fdtaudx(
+        dtaudx.data(), t, x_pos, state_.unscaled_parameters.data(),
+        state_.fixed_parameters.data(), state_.h.data(),
+        derived_state_.w_.data(), dx.data(), state_.total_cl.data(), ie
+    );
+    if (always_check_finite_) {
+        check_finite(dtaudx, ModelQuantity::dtaudx, t);
+    }
+
+    dtaudp.assign(nplist(), 0.0);
+    for (int ip = 0; ip < nplist(); ip++) {
         fdtaudp(
-            &dtaudp, t, x_pos, state_.unscaled_parameters.data(),
+            &dtaudp.at(ip), t, x_pos, state_.unscaled_parameters.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
             state_.stotal_cl.data(), plist(ip), ie
         );
-        if (always_check_finite_) {
-            check_finite(
-                gsl::span<realtype const>(&dtaudp, 1), ModelQuantity::dtaudp, t
-            );
-        }
-        for (int iJ = 0; iJ < nJ; ++iJ)
-            xQB.at(ip * nJ + iJ) += stauB.at(iJ) * dtaudp;
+    }
+    if (always_check_finite_) {
+        check_finite(dtaudp, ModelQuantity::dtaudp, t);
     }
 }
 

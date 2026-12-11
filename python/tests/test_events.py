@@ -3856,6 +3856,65 @@ def test_dae_simultaneous_events_adjoint(tempdir, from_trigger):
     assert rdata.by_id("w")[-1] == pytest.approx(0.9)
     assert rdata.by_id("v")[-1] == pytest.approx(1.8)
     assert np.all(np.abs(rdata.sllh) > 0.05)
+    # the roots share the event time
+    for rd in rdatas.values():
+        assert not any(
+            m.identifier == "SIMULTANEOUS_EVENTS" for m in rd.messages
+        )
+
+
+@skip_on_valgrind
+def test_dae_simultaneous_events_different_event_times(tempdir):
+    """Sensitivities for a DAE with simultaneous events whose event times
+    depend on different parameters.
+
+    `E1` and `E3` are independent events at `p1 = p3`, so the sensitivities
+    are well-defined and computed correctly. If the `piecewise` switch at
+    `p2` also triggers then, a warning is issued instead.
+    """
+    module_name = "dae_simultaneous_different_event_times"
+    antimony2amici(
+        f"""
+        model {module_name}
+            p1 = 1; p2 = 1.5; p3 = 1; a = 0.7
+            x = 1; y = 1; w = 0; v = 0
+            x' = -0.5 * x + piecewise(a, time >= p2, 0)
+            w' = 0
+            v' = 0
+            0 = y - x
+            E1: at time >= p1: w = w + y
+            E3: at time >= p3: v = v + 2 * y
+        end
+        """,
+        model_name=module_name,
+        output_dir=tempdir,
+        observation_model=[
+            MC("obs_y", formula="y"),
+            MC("obs_w", formula="w"),
+            MC("obs_v", formula="v"),
+        ],
+    )
+    model = import_model_module(module_name, tempdir).get_model()
+
+    def has_warning(rdata):
+        return any(
+            m.identifier == "SIMULTANEOUS_EVENTS" for m in rdata.messages
+        )
+
+    rdatas = _check_dae_sensitivities(model, np.array([2.0]), fd=True)
+    assert not any(has_warning(rdata) for rdata in rdatas.values())
+
+    model.set_free_parameter_by_id("p2", 1.0)
+    edata = ExpData(model)
+    edata.set_measurements(np.full(model.ny, 0.1))
+    edata.set_noise_scales(np.ones(model.ny))
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        assert has_warning(rdata), method.name
 
 
 @skip_on_valgrind
@@ -5800,3 +5859,116 @@ def test_gated_trigger_moved_below_threshold(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.by_id("nc"), [0, 0, 1], rtol=0, atol=0)
     assert_allclose(rdata.by_id("na"), [0, 0, 1], rtol=0, atol=0)
+
+
+@skip_on_valgrind
+def test_simultaneous_events_different_event_times(tempdir):
+    """Sensitivities for simultaneous events whose event times depend on
+    different parameters.
+
+    At `t = 1`, `E1`, `E2` and the switch in `x2'` trigger, with event times
+    defined by `p1`, `p2`, and `p3`, respectively (time triggers).
+    `E1`'s assignment triggers `E3` and the switch in `x3'`, which share its
+    event time. `E2` is executed after that switch and before `E3`. `E1` and
+    `E3` use values from the trigger time, `E2` doesn't. `E3`'s assignment
+    triggers the switch in `x6'`, without any further event.
+    At `t = 3`, `E4` and `E5` trigger, with event times defined by `p4` and
+    `p5` (state-dependent triggers, also depending on `k` via the state
+    sensitivities). The events are independent of each other, so the
+    sensitivities are well-defined.
+    """
+    from amici.sim.sundials import ParameterScaling
+
+    model_name = "test_simultaneous_events_different_event_times"
+    antimony2amici(
+        """
+        c = 0; c' = k
+        x1 = 1; x1' = -x1
+        x2 = 1; x2' = -0.5 * x2 + piecewise(a, time >= p3, 0)
+        x3 = 0; x3' = piecewise(0.3, c2 >= 1.5, 0)
+        c2 = 0; c2' = 1
+        x4 = 1; x4' = -0.3 * x4
+        x5 = 1; x5' = -0.2 * x5
+        x6 = 0; x6' = piecewise(0.4, x1 >= 2.5, 0)
+        p1 = 1; p2 = 1; p3 = 1; p4 = 3; p5 = 3; a = 0.7; k = 1
+        E1: at time >= p1, priority=3: x1 = x1 + 1, x3 = x3 + 1, c2 = c2 + 1
+        E3: at x3 >= 0.5, priority=1: x1 = 2 * x1
+        E2: at time >= p2, priority=2, fromTrigger=false: x2 = x2 + 1
+        E4: at c >= p4: x4 = x4 + 1
+        E5: at c >= p5: x5 = x5 + 1
+        """,
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[
+            MC("y1", formula="x1"),
+            MC("y2", formula="x2"),
+            MC("y3", formula="x3"),
+            MC("y4", formula="x4"),
+            MC("y5", formula="x5"),
+            MC("y6", formula="x6"),
+            MC("z1", formula="time", event_id="E1"),
+            MC("z2", formula="time + x4", event_id="E2"),
+            MC("z3", formula="time", event_id="E3"),
+            MC("z4", formula="time", event_id="E4"),
+            MC("z5", formula="time + x5", event_id="E5"),
+        ],
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_parameter_scale(ParameterScaling.none)
+    model.set_timepoints([2.0, 4.0])
+    p0 = np.asarray(model.get_free_parameters())
+
+    def simulate(p, sensi_meth=None, edata=None):
+        model.set_free_parameters(p)
+        solver = model.create_solver()
+        solver.set_absolute_tolerance(1e-14)
+        solver.set_relative_tolerance(1e-12)
+        if sensi_meth is not None:
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sensi_meth)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        return rdata
+
+    rdata = simulate(p0)
+    edata = ExpData(rdata, 1.0, 1.0)
+    edata.set_measurements((np.asarray(rdata.y) + 0.5).flatten())
+    mz = np.asarray(rdata.z).copy()
+    mz[0] += 0.5
+    mz[1:] = np.nan
+    edata.set_event_measurements(mz.flatten())
+
+    # central finite differences
+    eps = 1e-6
+    fd_sx, fd_sz, fd_sllh = [], [], []
+    for dp in np.eye(len(p0)) * eps:
+        rp = simulate(p0 + dp, edata=edata)
+        rm = simulate(p0 - dp, edata=edata)
+        fd_sx.append((rp.x - rm.x) / (2 * eps))
+        fd_sz.append((rp.z[0] - rm.z[0]) / (2 * eps))
+        fd_sllh.append((rp.llh - rm.llh) / (2 * eps))
+    # time x parameter x state
+    fd_sx = np.array(fd_sx).transpose(1, 0, 2)
+    # parameter x event output
+    fd_sz = np.array(fd_sz)
+    fd_sllh = np.array(fd_sllh)
+    # every parameter matters
+    assert np.all(np.abs(fd_sx).max(axis=(0, 2)) > 0.1)
+    assert np.all(np.abs(fd_sllh) > 0.1)
+    # all event-time sensitivities (event outputs in the order defined above)
+    for iz, p_id in enumerate(("p1", "p2", "p1", "p4", "p5")):
+        ip = model.get_free_parameter_ids().index(p_id)
+        assert np.abs(fd_sz[ip, iz]) > 0.1, (iz, p_id)
+
+    for sensi_meth in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        rdata = simulate(p0, sensi_meth, edata)
+        if sensi_meth == SensitivityMethod.forward:
+            assert_allclose(rdata.sx, fd_sx, rtol=1e-5, atol=1e-6)
+            assert_allclose(rdata.sz[0], fd_sz, rtol=1e-5, atol=1e-6)
+        assert_allclose(
+            rdata.sllh, fd_sllh, rtol=1e-5, atol=1e-6, err_msg=str(sensi_meth)
+        )
+        # only for DAEs
+        assert not any(
+            m.identifier == "SIMULTANEOUS_EVENTS" for m in rdata.messages
+        )
