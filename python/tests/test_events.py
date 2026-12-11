@@ -5800,3 +5800,75 @@ def test_gated_trigger_moved_below_threshold(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.by_id("nc"), [0, 0, 1], rtol=0, atol=0)
     assert_allclose(rdata.by_id("na"), [0, 0, 1], rtol=0, atol=0)
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize("trigger", ["state", "clock", "fixed_clock"])
+def test_adjoint_sensitivities_rhs_jumps(tempdir, trigger):
+    """Adjoint sensitivities with events that change the right-hand side.
+
+    ``x`` changes direction at each of about 100 events, triggered by
+    ``x`` itself (``state``, the trigger is crossed back right after each
+    event), by a clock ``y`` (``clock``), or by a clock that does not depend
+    on ``k`` (``fixed_clock``, no event time sensitivities). The backward
+    problem must be evaluated with the forward solution after an event up to
+    the event time, and with the one before it below. Otherwise, the adjoint
+    sensitivities differ from the forward sensitivities by much more than the
+    tolerances.
+    """
+    models = {
+        "state": """
+            k = 1; r = 1; x = 0.5
+            x' = k * r
+            E1: at x > 1: r = -1
+            E2: at x < 0: r = 1
+            """,
+        "clock": """
+            k = 1; r = 1; x = 0.5; y = 0.5
+            x' = k * r
+            y' = k
+            E1: at y > 1: r = -r, y = 0
+            """,
+        "fixed_clock": """
+            k = 1; r = 1; x = 0.5; y = 0.5
+            x' = k * r
+            y' = 1
+            E1: at y > 1: r = -r, y = 0
+            """,
+    }
+    model_name = f"test_adjoint_sensitivities_rhs_jumps_{trigger}"
+    antimony2amici(
+        models[trigger],
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[MC("obs_x", formula="x")],
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_timepoints([100.25])
+    rdata = run_simulation(model, model.create_solver())
+    edata = ExpData(rdata, 1, 0, 0)
+    edata.set_measurements(rdata.by_id("obs_x") + 0.1)
+    edata.set_noise_scales([1.0])
+    for interpolation in (
+        InterpolationType.hermite,
+        InterpolationType.polynomial,
+    ):
+        sllh = {}
+        for sens_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sens_method)
+            solver.set_interpolation_type(interpolation)
+            solver.set_relative_tolerance(1e-12)
+            rdata = run_simulation(model, solver, edata)
+            assert rdata.status == AMICI_SUCCESS
+            sllh[sens_method] = rdata.sllh
+        assert_allclose(
+            sllh[SensitivityMethod.adjoint],
+            sllh[SensitivityMethod.forward],
+            rtol=1e-9,
+            err_msg=str(interpolation),
+        )
