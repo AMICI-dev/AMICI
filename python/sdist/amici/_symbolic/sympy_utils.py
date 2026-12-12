@@ -6,7 +6,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from functools import wraps
+from functools import partial, wraps
 from itertools import starmap
 from typing import TYPE_CHECKING, Any
 
@@ -175,6 +175,10 @@ def _monkeypatched(obj: object, name: str, patch: Any):
 def _monkeypatch_sympy(func):
     """
     Decorator that temporarily monkeypatches sympy.Pow._eval_derivative.
+
+    The patch applies only in the calling process. Work sent to the worker
+    pool for parallel model import gets the same patch through
+    :func:`_pool_starmap`.
     """
 
     @wraps(func)
@@ -185,6 +189,45 @@ def _monkeypatch_sympy(func):
             return func(*args, **kwargs)
 
     return wrapper
+
+
+def _pow_derivative_is_patched() -> bool:
+    """Whether :func:`_custom_pow_eval_derivative` is currently in use."""
+    return sp.Pow._eval_derivative is _custom_pow_eval_derivative
+
+
+def _call_patched_or_not(patched: bool, func: Callable, *args) -> Any:
+    """Call ``func(*args)``, with the ``Pow`` derivative patch if ``patched``.
+
+    This runs in the workers of the pool for parallel model import. A worker
+    does not have the patch of the process that sent it the work, so
+    ``patched`` says whether to apply it.
+    """
+    if not patched:
+        return func(*args)
+    with _monkeypatched(
+        sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
+    ):
+        return func(*args)
+
+
+def _pool_starmap(
+    n_procs: int, func: Callable, iterable: Iterable[tuple]
+) -> list:
+    """Compute ``func(*args)`` for each ``args`` in ``iterable`` in the
+    worker pool for parallel model import.
+
+    All work for the pool should be sent through this function. The workers
+    are separate processes and do not see the ``sympy.Pow._eval_derivative``
+    patch that :func:`_monkeypatch_sympy` sets in the calling process.
+    Without it, they would differentiate powers by sympy's own rule, and a
+    model built in parallel could differ from one built serially
+    (https://github.com/AMICI-dev/AMICI/issues/3735). Here, each worker
+    applies the patch while it computes ``func`` if, and only if, the patch
+    is in use in the calling process when this function is called.
+    """
+    task = partial(_call_patched_or_not, _pow_derivative_is_patched(), func)
+    return _get_pool(n_procs).starmap(task, iterable)
 
 
 def free_symbols_recursive(
@@ -281,7 +324,7 @@ def smart_jacobian(
             nrow, ncol, dict(starmap(_jacobian_element, elements))
         )
 
-    mapped = _get_pool(n_procs).starmap(_jacobian_element, elements)
+    mapped = _pool_starmap(n_procs, _jacobian_element, elements)
     return sp.MutableSparseMatrix(nrow, ncol, dict(mapped))
 
 
@@ -372,7 +415,7 @@ def _parallel_applyfunc(obj: sp.Matrix, func: Callable) -> sp.Matrix:
             "setting `AMICI_IMPORT_NPROCS=1`."
         ) from e
 
-    mapped = _get_pool(n_procs).map(func, values)
+    mapped = _pool_starmap(n_procs, func, zip(values))
 
     if dok is None:
         return obj._new(obj.rows, obj.cols, mapped)

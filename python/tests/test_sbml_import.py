@@ -1544,13 +1544,19 @@ def test_units(model_units_module):
 @pytest.mark.skipif(
     os.name == "nt", reason="Avoid `CERTIFICATE_VERIFY_FAILED` error"
 )
-def test_sympy_exp_monkeypatch(tempdir):
+@pytest.mark.parametrize("nprocs", [1, 2])
+def test_sympy_exp_monkeypatch(tempdir, nprocs, monkeypatch):
     """
     This model contains a removable discontinuity at t=0 that requires
     monkeypatching sympy.Pow._eval_derivative in order to be able to compute
-    non-nan sensitivities
+    non-nan sensitivities.
+
+    With ``nprocs=2``, the model is imported in parallel, so that some of
+    the derivatives are computed in the worker pool. The workers need the
+    same patch (https://github.com/AMICI-dev/AMICI/issues/3735).
     """
     import pooch
+    from amici._symbolic.sympy_utils import _shutdown_pool
 
     downloader = pooch.HTTPDownloader(headers={"User-Agent": "Mozilla/5.0"})
 
@@ -1572,9 +1578,13 @@ def test_sympy_exp_monkeypatch(tempdir):
         raise
 
     importer = SbmlImporter(model_file)
-    module_name = "BIOMD0000000529"
+    module_name = f"BIOMD0000000529_np{nprocs}"
 
-    importer.sbml2amici(module_name, tempdir)
+    monkeypatch.setenv("AMICI_IMPORT_NPROCS", str(nprocs))
+    try:
+        importer.sbml2amici(module_name, tempdir)
+    finally:
+        _shutdown_pool()
     model_module = amici.import_model_module(
         module_name=module_name, module_path=tempdir
     )
