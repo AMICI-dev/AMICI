@@ -31,6 +31,7 @@ from amici.importers.utils import (
 )
 from amici.sim.sundials import (
     AMICI_ERROR,
+    AMICI_FIRST_RHSFUNC_ERR,
     AMICI_SUCCESS,
     Constraint,
     ExpData,
@@ -38,6 +39,7 @@ from amici.sim.sundials import (
     LogSeverity,
     ModelModule,
     NoiseDistribution,
+    NonlinearSolverIteration,
     ObservableScaling,
     ParameterScaling,
     RDataReporting,
@@ -3173,6 +3175,87 @@ def test_dae_adjoint_sensitivities_algebraic_feedback(dae_model_module):
         sllh[SensitivityMethod.adjoint],
         sllh[SensitivityMethod.forward],
         rtol=1e-6,
+    )
+
+
+def test_adjoint_infinite_derivative(tempdir):
+    """The backward integration fails if a derivative that enters the
+    Jacobian is infinite, also where the adjoint state is zero."""
+    ant_model = """
+    model test_adjoint_infinite_derivative
+        # d sqrt(B) / dB is infinite, as B stays at zero
+        R1: -> A; sqrt(B)
+        R2: B -> ; k * B
+        R3: C -> ; k * C
+        A = 1; B = 0; C = 1
+        k = 0.5
+    end
+    """
+    model = antimony2amici(
+        ant_model,
+        model_name="test_adjoint_infinite_derivative",
+        output_dir=tempdir,
+        observation_model=[MC("obs_c", formula="C")],
+    )
+    model.set_timepoints([1.0, 2.0])
+    # the non-finite right-hand side is to be noticed without checking each
+    # derivative
+    model.set_always_check_finite(False)
+    solver = model.create_solver()
+    # the forward simulation doesn't evaluate the Jacobian
+    solver.set_non_linear_solver_iteration(NonlinearSolverIteration.fixedpoint)
+    rdata = run_simulation(model, solver)
+    assert rdata.status == AMICI_SUCCESS
+
+    # Only C is observed. The adjoint state of A, which the infinite
+    # derivative is multiplied with, is therefore zero.
+    edata = ExpData(rdata, 0.1, 0.0)
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.adjoint)
+    rdata = run_simulation(model, solver, edata)
+    assert rdata.status == AMICI_FIRST_RHSFUNC_ERR
+    assert np.all(np.isnan(rdata.sllh))
+    assert any(
+        m.identifier == "AMICI:NaN" and "xBdot" in m.message
+        for m in rdata.messages
+    )
+
+
+def test_adjoint_undefined_derivative_of_unused_expression(tempdir):
+    """Derivatives of an expression that the right-hand side doesn't depend
+    on don't enter the backward problem, even if they are undefined."""
+    ant_model = """
+    model test_adjoint_unused_expression
+        R1: A -> ; k * A
+        A = 1; k = 0.5; p = 2
+        # only used by the observable; undefined for t < 1
+        u := p * A * sqrt(time - 1)
+        v := 2 * u
+    end
+    """
+    model = antimony2amici(
+        ant_model,
+        model_name="test_adjoint_unused_expression",
+        output_dir=tempdir,
+        observation_model=[MC("obs_v", formula="v")],
+    )
+    model.set_timepoints([2.0, 3.0])
+    # don't warn about each evaluation of `u` for t < 1
+    model.set_always_check_finite(False)
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    edata = ExpData(run_simulation(model, solver), 0.1, 0.0)
+
+    sllh = {}
+    for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
+        sllh[method] = rdata.sllh
+    assert_allclose(
+        sllh[SensitivityMethod.adjoint],
+        sllh[SensitivityMethod.forward],
+        rtol=1e-4,
     )
 
 

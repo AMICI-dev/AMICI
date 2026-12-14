@@ -3553,25 +3553,86 @@ void Model::add_vector_dwdp_product(
 
     // dwdp = sum_{k=0}^{w_recursion_depth} dwdw^k * dwdp_partial, hence
     //  v^T * dwdp = (sum_k (dwdw^T)^k * v)^T * dwdp_partial.
-    //  Accumulate the sum in `v`; `term` holds (dwdw^T)^k * v.
-    // `transpose_multiply` skips the rows for which the vector is zero. As
-    //  with sparse matrix products, derivatives of expressions that `v` does
-    //  not depend on are not used, even if they are not finite.
-    if (w_recursion_depth > 0) {
-        auto& term = derived_state_.w_vector_tmp_;
-        auto& next_term = derived_state_.w_vector_tmp2_;
-        std::ranges::copy(v, term.begin());
-        for (int irecursion = 1; irecursion <= w_recursion_depth;
-             irecursion++) {
-            std::ranges::fill(next_term, 0.0);
-            derived_state_.dwdw_.transpose_multiply(next_term, term);
-            std::ranges::transform(v, next_term, v.begin(), std::plus<>{});
-            std::swap(term, next_term);
+    apply_dwdw_chain_transposed(v, w_recursion_depth);
+    derived_state_.dwdp_hierarchical_.at(0).transpose_multiply(
+        c, v, state_.plist, w_in_xdot()
+    );
+}
+
+void Model::add_vector_dwdx_product(
+    gsl::span<realtype> c, gsl::span<realtype> v
+) {
+    auto const& dwdx_partial = derived_state_.dwdx_hierarchical_.at(0);
+    if (!nw || !dwdx_partial.data() || !dwdx_partial.capacity())
+        return;
+
+    // As for dwdp, see add_vector_dwdp_product. Static expressions don't
+    //  depend on x, and only depend on other static expressions. Therefore,
+    //  only chains through dynamic expressions contribute, as in fdwdx.
+    apply_dwdw_chain_transposed(v, dwdx_recursion_depth());
+    dwdx_partial.transpose_multiply(c, v, {}, w_in_xdot());
+}
+
+void Model::apply_dwdw_chain_transposed(
+    gsl::span<realtype> v, int const depth
+) {
+    // Accumulate the sum in `v`; `term` holds (dwdw^T)^k * v.
+    // As with sparse matrix products, derivatives of expressions that `xdot`
+    //  does not depend on are not used, even if they are not finite. All
+    //  other derivatives are used, also where the vector is zero: if one of
+    //  them is not finite, neither is the result.
+    if (depth == 0)
+        return;
+    auto const use_rows = w_in_xdot();
+    auto& term = derived_state_.w_vector_tmp_;
+    auto& next_term = derived_state_.w_vector_tmp2_;
+    std::ranges::copy(v, term.begin());
+    for (int irecursion = 1; irecursion <= depth; irecursion++) {
+        std::ranges::fill(next_term, 0.0);
+        derived_state_.dwdw_.transpose_multiply(next_term, term, {}, use_rows);
+        std::ranges::transform(v, next_term, v.begin(), std::plus<>{});
+        std::swap(term, next_term);
+    }
+}
+
+gsl::span<char const> Model::w_in_xdot() {
+    auto& in_xdot = derived_state_.w_in_xdot_;
+    if (!in_xdot.empty() || !nw)
+        return in_xdot;
+
+    auto const& dxdotdw = derived_state_.dxdotdw_;
+    auto const& dwdw = derived_state_.dwdw_;
+    auto const pattern_is_set = [](SUNMatrixWrapper const& m) {
+        return m.num_nonzeros() == m.capacity();
+    };
+    if (!pattern_is_set(dxdotdw) || !pattern_is_set(dwdw))
+        return {};
+
+    in_xdot.assign(nw, 0);
+    // Column `iw` of dxdotdw is empty unless `xdot` depends on expression
+    //  `iw` directly.
+    if (dxdotdw.capacity()) {
+        for (int iw = 0; iw < nw; ++iw) {
+            in_xdot[iw]
+                = dxdotdw.get_indexptr(iw + 1) > dxdotdw.get_indexptr(iw);
         }
     }
-    derived_state_.dwdp_hierarchical_.at(0).transpose_multiply(
-        c, v, state_.plist
-    );
+    // Column `iw` of dwdw lists the expressions that depend on expression
+    //  `iw`. Repeat until no expression is added.
+    for (bool changed = dwdw.capacity() > 0; changed;) {
+        changed = false;
+        for (int iw = nw - 1; iw >= 0; --iw) {
+            auto const idx_next_col = dwdw.get_indexptr(iw + 1);
+            for (auto idx = dwdw.get_indexptr(iw);
+                 !in_xdot[iw] && idx < idx_next_col; ++idx) {
+                if (in_xdot[dwdw.get_indexval(idx)]) {
+                    in_xdot[iw] = 1;
+                    changed = true;
+                }
+            }
+        }
+    }
+    return in_xdot;
 }
 
 void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
@@ -3596,15 +3657,15 @@ void Model::fdwdp(realtype const t, realtype const* x, bool include_static) {
     }
 }
 
-void Model::fdwdx(realtype const t, realtype const* x, bool include_static) {
+void Model::fdwdx_partial(
+    realtype const t, realtype const* x, bool const include_static
+) {
     // NOTE: (at least) Model_{ODE,DAE}::fJSparse rely on `fw` and `fdwdw`
     //  being called from here. They need to be executed even if nx_solver==0.
     if (!nw)
         return;
 
     fw(t, x, include_static);
-
-    derived_state_.dwdx_.zero();
     fdwdw(t, x, include_static);
 
     auto&& dwdx_hierarchical_0 = derived_state_.dwdx_hierarchical_.at(0);
@@ -3622,6 +3683,18 @@ void Model::fdwdx(realtype const t, realtype const* x, bool include_static) {
         derived_state_.w_.data(), state_.total_cl.data(),
         derived_state_.spl_.data(), include_static
     );
+}
+
+void Model::fdwdx(realtype const t, realtype const* x, bool include_static) {
+    if (!nw)
+        return;
+
+    fdwdx_partial(t, x, include_static);
+    derived_state_.dwdx_.zero();
+
+    auto&& dwdx_hierarchical_0 = derived_state_.dwdx_hierarchical_.at(0);
+    if (!dwdx_hierarchical_0.data() || !dwdx_hierarchical_0.capacity())
+        return;
 
     // Static expressions don't depend on x, and only depend on other static
     // expressions. Therefore, only chains through dynamic expressions

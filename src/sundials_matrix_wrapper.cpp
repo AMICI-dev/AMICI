@@ -288,7 +288,7 @@ void SUNMatrixWrapper::multiply(
 
 void SUNMatrixWrapper::transpose_multiply(
     gsl::span<realtype> c, gsl::span<realtype const> b,
-    gsl::span<int const> cols
+    gsl::span<int const> cols, gsl::span<char const> use_rows
 ) const {
     if (!matrix_)
         return;
@@ -302,16 +302,21 @@ void SUNMatrixWrapper::transpose_multiply(
                      : cols.size() == c.size()
     );
 
+    assert(
+        use_rows.empty() || rows() == gsl::narrow<sunindextype>(use_rows.size())
+    );
+
     if (!num_nonzeros())
         return;
 
-    // A[:,icol]^T * b, skipping rows in which b is zero
-    auto const column_product = [this, b](sunindextype const icol) {
+    // A[:,icol]^T * b, without the rows that are not used
+    auto const column_product = [this, b, use_rows](sunindextype const icol) {
         realtype product = 0.0;
         auto const idx_next_col = get_indexptr(icol + 1);
         for (auto idx = get_indexptr(icol); idx < idx_next_col; ++idx) {
-            if (auto const b_row = b[get_indexval(idx)]; b_row != 0.0)
-                product += get_data(idx) * b_row;
+            auto const row = get_indexval(idx);
+            if (use_rows.empty() || use_rows[row])
+                product += get_data(idx) * b[row];
         }
         return product;
     };

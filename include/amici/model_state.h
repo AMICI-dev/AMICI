@@ -182,7 +182,8 @@ struct ModelStateDerived {
         , all_observables_(other.all_observables_)
         , w_vector_(other.w_vector_)
         , w_vector_tmp_(other.w_vector_tmp_)
-        , w_vector_tmp2_(other.w_vector_tmp2_) {
+        , w_vector_tmp2_(other.w_vector_tmp2_)
+        , w_in_xdot_(other.w_in_xdot_) {
         // Update the SUNContext of all SUNDIALS objects
         J_.set_ctx(sunctx_);
         JB_.set_ctx(sunctx_);
@@ -558,6 +559,13 @@ struct ModelStateDerived {
     /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
      */
     std::vector<realtype> w_vector_tmp2_;
+
+    /**
+     * For each expression, whether `xdot` depends on it, directly or through
+     * other expressions (dimension: `nw`, or empty if not determined yet).
+     * See Model::w_in_xdot.
+     */
+    std::vector<char> w_in_xdot_;
 };
 
 /**

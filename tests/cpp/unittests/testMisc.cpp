@@ -837,15 +837,25 @@ TEST_F(SunMatrixWrapperTest, TransposeMultiply) {
         {1.2744, 1.7505}, c_reordered, TEST_ATOL, TEST_RTOL, "columns"
     );
 
-    // rows for which the vector is zero are skipped, even if not finite
-    A_sparse.set_data(2, std::numeric_limits<double>::quiet_NaN());
+    // all entries are used, also where the vector is zero: the infinite
+    // entry in the last row of the first column gives a non-finite result
+    A_sparse.set_data(2, std::numeric_limits<double>::infinity());
     std::vector<double> c_nan{0.0, 0.0};
     std::vector<double> const a_zero{0.82, 0.91, 0.0};
     A_sparse.transpose_multiply(c_nan, a_zero);
-    checkEqualArray(
-        {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_nan,
-        TEST_ATOL, TEST_RTOL, "zero rows skipped"
-    );
+    ASSERT_TRUE(std::isnan(c_nan[0]));
+    ASSERT_NEAR(0.03 * 0.82 + 0.44 * 0.91, c_nan[1], TEST_ATOL);
+
+    // rows that are not used are left out, whatever the vector is there
+    std::vector<char> const use_rows{1, 1, 0};
+    for (auto const& vec : {a_zero, a}) {
+        std::vector<double> c_used{0.0, 0.0};
+        A_sparse.transpose_multiply(c_used, vec, {}, use_rows);
+        checkEqualArray(
+            {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_used,
+            TEST_ATOL, TEST_RTOL, "unused rows left out"
+        );
+    }
 
     // dense matrices are not supported
     ASSERT_THROW(A.transpose_multiply(c, a), std::domain_error);
