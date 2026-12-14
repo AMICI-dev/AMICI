@@ -1,6 +1,4 @@
-With `AMICI_IMPORT_NPROCS` > 1, the worker processes used for parallel model
-import now differentiate powers by the same rule as the process that imports
-the model. Before, they used sympy's own rule instead of AMICI's rule for
-powers whose base can be zero. A model built in parallel could then have
-derivatives that are NaN where those of the same model built serially are
-finite (e.g. d/dx (x/K)^h at x = 0), and its simulation could fail. See #3735.
+Fixed NaN derivatives, e.g., of `(x/K)^h` at `x = 0`, in models imported with
+`AMICI_IMPORT_NPROCS` > 1, where the same model imported serially had finite
+derivatives. The worker processes didn't use AMICI's rule for differentiating
+powers ([#3735](https://github.com/AMICI-dev/AMICI/issues/3735)).

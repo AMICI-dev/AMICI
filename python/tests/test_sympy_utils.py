@@ -1,12 +1,9 @@
 """Tests related to the sympy_utils module."""
 
-import contextlib
-
 import pytest
 import sympy as sp
 from amici._symbolic.sympy_utils import (
     _MIN_PARALLEL_ELEMENTS,
-    _call_patched_or_not,
     _custom_pow_eval_derivative,
     _get_mp_context,
     _get_n_procs,
@@ -14,7 +11,6 @@ from amici._symbolic.sympy_utils import (
     _monkeypatched,
     _parallel_applyfunc,
     _piecewise_to_minmax,
-    _pow_derivative_is_patched,
     _shutdown_pool,
     free_symbols_recursive,
     smart_jacobian,
@@ -182,59 +178,42 @@ def test_parallel_applyfunc(nprocs, n_elements, sparse):
 
 @skip_on_valgrind
 @pytest.mark.parametrize("nprocs", [1, 2], indirect=True)
-@pytest.mark.parametrize("patched", [True, False])
-def test_pool_uses_callers_pow_patch(nprocs, patched):
-    """Derivatives computed in the worker pool must be those that the
-    calling process would compute, with or without the ``Pow`` derivative
-    patch (https://github.com/AMICI-dev/AMICI/issues/3735)."""
-    # sympy caches derivatives of products whether or not the patch is in
-    #  use, so results from other tests could stand in for those computed
-    #  here. Start with an empty cache in this process and new workers.
-    sp.core.cache.clear_cache()
-    _shutdown_pool()
-
+def test_pool_uses_pow_patch(nprocs):
+    """Derivatives computed in the worker pool must use the ``Pow``
+    derivative patch (https://github.com/AMICI-dev/AMICI/issues/3735),
+    also after the workers computed unpatched derivatives (see
+    https://github.com/AMICI-dev/AMICI/issues/3737)."""
     x, k, h = sp.symbols("x K h")
-    power = (x / k) ** h
-    with _monkeypatched(
-        sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
-    ):
-        patched_derivative = power.diff(x)
-    # the test only means something if the patch changes the result
-    assert patched_derivative != power.diff(x)
-
     # enough elements for the pool to be used
     n = 2 * _MIN_PARALLEL_ELEMENTS
-    eq = sp.Matrix([power * sp.Symbol(f"z{i}") for i in range(n)])
-    patch = (
-        _monkeypatched(sp.Pow, "_eval_derivative", _custom_pow_eval_derivative)
-        if patched
-        else contextlib.nullcontext()
-    )
-    with patch:
+    eq = sp.Matrix([(x / k) ** h * sp.Symbol(f"z{i}") for i in range(n)])
+
+    def patch():
+        return _monkeypatched(
+            sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
+        )
+
+    # sympy's cache doesn't record which rule a derivative was computed
+    #  with. Start with an empty cache and new workers.
+    sp.core.cache.clear_cache()
+    _shutdown_pool()
+    with patch():
         expected = eq.jacobian([x])
+    sp.core.cache.clear_cache()
+    # the test only means something if the patch changes the result
+    assert expected != eq.jacobian([x])
+
+    # unpatched work first, so that its derivatives may get cached
+    smart_jacobian(eq, sp.Matrix([x]))
+    # only the caches of the workers are under test here
+    sp.core.cache.clear_cache()
+
+    with patch():
         jacobian = smart_jacobian(eq, sp.Matrix([x]))
         applied = _parallel_applyfunc(eq, _diff_x)
 
     assert sp.Matrix(jacobian) == expected
     assert applied == expected
-
-
-def _raise():
-    raise RuntimeError("raised in a task")
-
-
-def test_call_patched_or_not_restores():
-    """A worker must not keep the ``Pow`` derivative patch after a task,
-    including one that raises."""
-    original = sp.Pow._eval_derivative
-
-    assert _call_patched_or_not(True, _pow_derivative_is_patched) is True
-    assert sp.Pow._eval_derivative is original
-    assert _call_patched_or_not(False, _pow_derivative_is_patched) is False
-
-    with pytest.raises(RuntimeError, match="raised in a task"):
-        _call_patched_or_not(True, _raise)
-    assert sp.Pow._eval_derivative is original
 
 
 @skip_on_valgrind
