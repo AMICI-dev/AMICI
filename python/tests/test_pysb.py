@@ -17,11 +17,15 @@ import numpy as np
 import pysb.examples  # noqa: F811
 import pytest
 import sympy as sp
-from amici import MeasurementChannel, import_model_module
+from amici import import_model_module
 from amici._symbolic.de_model import DEModel
 from amici._symbolic.de_model_components import Event
 from amici.importers.pysb import pysb2amici
-from amici.importers.utils import amici_time_symbol, symbol_with_assumptions
+from amici.importers.utils import (
+    MeasurementChannel,
+    amici_time_symbol,
+    symbol_with_assumptions,
+)
 from amici.sim.sundials import (
     ExpData,
     ParameterScaling,
@@ -162,9 +166,6 @@ def test_compare_to_pysb_simulation(example):
             Path(__file__).parents[1] / "tests" / "pysb_test_models"
         ):
             # load example
-            pysb.SelfExporter.cleanup()  # reset pysb
-            pysb.SelfExporter.do_export = True
-
             module = importlib.import_module(example)
             pysb_model = module.model
             pysb_model.name = pysb_model.name.replace("pysb.examples.", "")
@@ -216,8 +217,7 @@ def test_compare_to_pysb_simulation(example):
 
                 solver = model_pysb.create_solver()
                 solver.set_max_steps(int(1e6))
-                solver.set_absolute_tolerance(atol)
-                solver.set_relative_tolerance(rtol)
+                solver.set_tolerances(atol=atol, rtol=rtol)
                 rdata = run_simulation(model_pysb, solver)
 
                 # check agreement of species simulations
@@ -237,12 +237,10 @@ def test_compare_to_pysb_simulation(example):
                         "bngwiki_enzymatic_cycle_mm",
                         "bngwiki_simple",
                     ]:
-                        solver.set_absolute_tolerance(1e-14)
-                        solver.set_relative_tolerance(1e-14)
+                        solver.set_tolerances(atol=1e-14, rtol=1e-14)
                         epsilon = 1e-4
                     else:
-                        solver.set_absolute_tolerance(1e-10)
-                        solver.set_relative_tolerance(1e-10)
+                        solver.set_tolerances(atol=1e-10, rtol=1e-10)
                         epsilon = 1e-3
                     model_pysb.set_parameter_scale(
                         parameter_scaling_from_int_vector(
@@ -340,9 +338,6 @@ def test_names_and_ids(pysb_example_presimulation_module):
 
 @skip_on_valgrind
 def test_heaviside_and_special_symbols():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("piecewise_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -368,7 +363,6 @@ def test_heaviside_and_special_symbols():
 
 @skip_on_valgrind
 def test_energy():
-    pysb.SelfExporter.cleanup()
     model_pysb = pysb.Model("energy")
     pysb.Monomer("A", ["a", "b"])
     pysb.Monomer("B", ["a"])
@@ -398,8 +392,7 @@ def test_energy():
         amici_model = model_module.get_model()
         amici_model.set_timepoints(np.logspace(-4, 5, 10))
         solver = amici_model.create_solver()
-        solver.set_relative_tolerance(1e-14)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-14, atol=1e-14)
 
         check_derivatives(
             amici_model, solver=solver, epsilon=1e-4, rtol=1e-2, atol=1e-2
@@ -409,9 +402,6 @@ def test_energy():
 @skip_on_valgrind
 def test_pysb_event(tempdir):
     """Test adding events to PySB models."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_event_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0"))
@@ -462,9 +452,6 @@ def test_pysb_reserved_names(tempdir):
     have their original ids restored everywhere they're reported --
     mirrors SBML import's handling of the same collision class, see
     test_reserved_symbols.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_reserved_names_test")
     a = pysb.Monomer("A")
     pysb.Initial(a(), pysb.Parameter("a0", 1.0))
@@ -501,9 +488,6 @@ def test_pysb_reserved_names(tempdir):
 @skip_on_valgrind
 def test_pysb_time(tempdir):
     """`pysb.time` is mapped to the simulation time."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_time_test")
     a = pysb.Monomer("A")
     k = pysb.Parameter("k", 0.5)
@@ -535,8 +519,7 @@ def test_pysb_time(tempdir):
     amici_model.set_timepoints(t)
     solver = amici_model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(amici_model, solver)
     assert rdata.status == amici.sim.sundials.AMICI_SUCCESS
 
@@ -586,9 +569,6 @@ def test_pysb_derived_name_collisions(tempdir):
     user's own parameter keeping its original id. See
     https://github.com/AMICI-dev/AMICI/issues/3240 and the analogous SBML
     coverage in test_derived_symbol_collisions.py."""
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_derived_name_collision_test")
     a = pysb.Monomer("A", ["b"])
     b = pysb.Monomer("B", ["a"])
@@ -653,9 +633,6 @@ def test_pysb_named_sigma():
     """
     from amici.importers.pysb import ode_model_from_pysb_importer
 
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("pysb_named_sigma_test")
     a = pysb.Monomer("A")
     b = pysb.Monomer("B")
@@ -691,15 +668,18 @@ def test_pysb_named_sigma():
     ]
 
 
-def test_pysb_events_disable_conservation_laws(caplog):
-    """Conservation laws are turned off for PySB models with events, and
-    event assignments to non-states are rejected during import."""
+def test_pysb_events_conservation_laws():
+    """For PySB models with events, only constant species that aren't
+    changed by events are eliminated via conservation laws, and event
+    assignments to non-states are rejected during import."""
     from amici.importers.pysb import ode_model_from_pysb_importer
 
     model = pysb.Model("pysb_event_cl_test", _export=False)
     model.add_component(pysb.Monomer("A", ["b"], _export=False))
     model.add_component(pysb.Monomer("B", ["a"], _export=False))
+    model.add_component(pysb.Monomer("C", _export=False))
     model.add_component(pysb.Parameter("a0", 1.0, _export=False))
+    model.add_component(pysb.Parameter("c0", 1.0, _export=False))
     model.add_component(pysb.Parameter("k", 1.0, _export=False))
     model.add_initial(
         pysb.Initial(
@@ -709,6 +689,12 @@ def test_pysb_events_disable_conservation_laws(caplog):
     model.add_initial(
         pysb.Initial(
             model.monomers["B"](a=None), model.parameters["a0"], _export=False
+        )
+    )
+    # constant species `__s2`
+    model.add_initial(
+        pysb.Initial(
+            model.monomers["C"](), model.parameters["c0"], _export=False
         )
     )
     model.add_component(
@@ -730,16 +716,21 @@ def test_pysb_events_disable_conservation_laws(caplog):
             use_values_from_trigger_time=False,
         )
 
-    # without events, total A and total B are conserved
+    # without events: total A, total B, and the constant species C
     ode = ode_model_from_pysb_importer(model)
-    assert ode.num_cons_law() == 2
+    assert ode.num_cons_law() == 3
 
-    with caplog.at_level(logging.WARNING, logger="amici.importers.pysb"):
-        ode = ode_model_from_pysb_importer(
-            model, _events=[event(symbol_with_assumptions("__s0"))]
-        )
+    # with events: only the constant species, unless changed by an event
+    ode = ode_model_from_pysb_importer(
+        model, _events=[event(symbol_with_assumptions("__s0"))]
+    )
+    assert [str(cl.get_x_rdata()) for cl in ode.conservation_laws()] == [
+        "tcl_s2"
+    ]
+    ode = ode_model_from_pysb_importer(
+        model, _events=[event(symbol_with_assumptions("__s2"))]
+    )
     assert ode.num_cons_law() == 0
-    assert "Conservation laws are currently not supported" in caplog.text
 
     with pytest.raises(ValueError, match=r"\['foo'\].*not \(solver\) state"):
         ode_model_from_pysb_importer(
@@ -747,11 +738,14 @@ def test_pysb_events_disable_conservation_laws(caplog):
         )
 
 
-def _conservation_law_root_model():
+def _conservation_law_root_model(
+    compute_conservation_laws=True, reversible=False
+):
     """PySB model with a conservation law and nested expressions.
 
     The conserved total of `R` enters the root function and the observable
     via the expression `Rp`, which depends on the eliminated state.
+    If `reversible`, the eliminated state is also a reactant.
     """
     from amici.importers.pysb import ode_model_from_pysb_importer
 
@@ -770,17 +764,22 @@ def _conservation_law_root_model():
     for component in (r, c, r_0, k1, rp, rate, rp2):
         model.add_component(component)
     model.add_initial(pysb.Initial(r(s="u"), r_0, _export=False))
-    for rule in (
+    rules = [
         pysb.Rule("conv", r(s="u") >> r(s="p"), k1, _export=False),
         pysb.Rule("prod", None >> c(), rate, _export=False),
-    ):
+    ]
+    if reversible:
+        rules.append(
+            pysb.Rule("back", r(s="p") >> r(s="u"), k1, _export=False)
+        )
+    for rule in rules:
         model.add_component(rule)
     de_model = ode_model_from_pysb_importer(
         model,
         observation_model=[MeasurementChannel("Rp2")],
-        compute_conservation_laws=True,
+        compute_conservation_laws=compute_conservation_laws,
     )
-    assert de_model.num_cons_law() == 1
+    assert de_model.num_cons_law() == int(compute_conservation_laws)
     return de_model
 
 
@@ -875,6 +874,39 @@ def test_derivatives_independent_of_order_permuted(seed):
         _assert_eqs_equal(de_model.eq(name), expected[name], name)
 
 
+@pytest.mark.parametrize("compute_conservation_laws", [True, False])
+def test_precomputed_xdot_derivatives(compute_conservation_laws):
+    """The derivatives of `xdot` precomputed by the PySB importer match
+    those computed by `DEModel`."""
+    from amici._symbolic.de_model import PRECOMPUTABLE
+
+    de_model = _conservation_law_root_model(
+        compute_conservation_laws, reversible=True
+    )
+    # set by the importer, not computed on access
+    assert set(PRECOMPUTABLE) <= de_model._eqs.keys()
+    precomputed = {name: de_model.eq(name) for name in PRECOMPUTABLE}
+    for value in precomputed.values():
+        assert not value.is_zero_matrix
+    if compute_conservation_laws:
+        # the eliminated state is a reactant and is part of `w`
+        eliminated = next(
+            state.get_sym()
+            for state in de_model.differential_states()
+            if state.has_conservation_law()
+        )
+        i_w = list(de_model.sym("w")).index(eliminated)
+        assert not precomputed["dxdotdw"][:, i_w].is_zero_matrix
+
+    for name in PRECOMPUTABLE:
+        del de_model._eqs[name]
+    for name, value in precomputed.items():
+        assert sp.simplify(de_model.eq(name) - value).is_zero_matrix, name
+
+    with pytest.raises(RuntimeError, match="already computed"):
+        de_model._set_precomputed("dxdotdw", precomputed["dxdotdw"])
+
+
 def test_total_derivatives():
     """Total derivatives match the derivatives of the fully substituted
     formulas."""
@@ -926,10 +958,11 @@ def test_chain_variables():
         # the dependencies via `w` are added at runtime
         ("xdot", "p"): [],
         ("xdot", "x"): [],
-        # `w` is substituted in per-event equations
-        ("deltax", "p"): [],
-        ("z", "p"): [],
-        ("rz", "p"): [],
+        # `w` is substituted in per-event equations, `tcl` is not
+        #  (see `DEModel._event_derivative`)
+        ("deltax", "p"): ["tcl"],
+        ("z", "p"): ["tcl"],
+        ("rz", "p"): ["tcl"],
     }
     actual = {
         (eq, var): de_model._chain_variables(eq, var) for eq, var in expected
@@ -1164,7 +1197,10 @@ def test_pysb_custom_noise_distribution() -> None:
 
 
 def test_pysb_observation_model_time() -> None:
-    """`pysb.time` and `time` in the observation model are the model time."""
+    """`pysb.time` and `time` in the observation model are the model time.
+
+    Symbols named `t` are not.
+    """
     from amici.importers.pysb import ode_model_from_pysb_importer
 
     model = _observation_model_test_model()
@@ -1185,6 +1221,8 @@ def test_pysb_observation_model_time() -> None:
             MeasurementChannel(
                 "y_sym", formula=k * pysb.time * obs_a, sigma=pysb.time * k
             ),
+            # sympy symbols are resolved by name: `t` is the parameter
+            MeasurementChannel("y_t", formula=amici_time_symbol * k),
         ],
         compute_conservation_laws=False,
     )
@@ -1202,11 +1240,13 @@ def test_pysb_observation_model_time() -> None:
         sym("obs_t"),
         sym("obs_a"),
         sym("k") * amici_time_symbol * sym("obs_a"),
+        t_par * sym("k"),
     ]
     assert list(ode.eq("sigmay")) == [
         sp.Float(1.0),
         0.1 * amici_time_symbol * y_a,
         sym("k") * amici_time_symbol,
+        sp.Float(1.0),
     ]
 
 

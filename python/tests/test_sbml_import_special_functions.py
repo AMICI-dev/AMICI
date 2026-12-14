@@ -8,9 +8,9 @@ import amici
 import numpy as np
 import pytest
 import sympy as sp
-from amici import MeasurementChannel as MC
-from amici import SbmlImporter
 from amici.importers.antimony import antimony2amici, antimony2sbml
+from amici.importers.sbml import SbmlImporter
+from amici.importers.utils import MeasurementChannel as MC
 from amici.sim.sundials import (
     ExpData,
     ExpDataView,

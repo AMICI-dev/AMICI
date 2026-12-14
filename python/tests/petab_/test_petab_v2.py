@@ -3,6 +3,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import petab
 import pytest
 from amici.importers.petab import (
     PetabImporter,
@@ -14,6 +15,7 @@ from amici.importers.petab._petab_importer import ExperimentsToPySBConverter
 from amici.importers.utils import symbol_with_assumptions
 from amici.sim.sundials import SensitivityOrder
 from amici.testing import TemporaryDirectoryWinSafe
+from packaging.version import Version
 from petab.v2 import C, Problem
 from petab.v2.models.sbml_model import SbmlModel
 
@@ -459,8 +461,7 @@ def test_aggregated_residual_sensitivities(residual_test_importer):
 
     problem = _residual_test_problem()
     ps = residual_test_importer.create_simulator()
-    ps.solver.set_absolute_tolerance(1e-14)
-    ps.solver.set_relative_tolerance(1e-12)
+    ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
 
     x_ids = problem.x_free_ids
     x = {"k_decay": 0.4, "scale": 1.5}
@@ -501,6 +502,42 @@ def test_aggregated_residual_sensitivities(residual_test_importer):
 
     # without sensitivities, no residual sensitivities are computed
     assert ps.simulate(x).sres is None
+
+
+def test_simulate_experiment_subsets(residual_test_importer):
+    """Results for disjoint subsets of the experiments add up to those for
+    all experiments."""
+    import numpy as np
+    from amici.sim.sundials import SensitivityMethod
+
+    ps = residual_test_importer.create_simulator()
+    ps.solver.set_sensitivity_method(SensitivityMethod.forward)
+    ps.solver.set_sensitivity_order(SensitivityOrder.first)
+    x = {"k_decay": 0.4, "scale": 1.5}
+    experiment_ids = [
+        experiment.id for experiment in ps.exp_man.petab_problem.experiments
+    ]
+    assert ps.experiment_ids == experiment_ids
+    expected = ps.simulate(x)
+
+    results = []
+    for subset in (experiment_ids[2:], experiment_ids[:2][::-1]):
+        ps.experiment_ids = subset
+        result = ps.simulate(x)
+        assert [rdata.id for rdata in result.rdatas] == subset
+        results.append(result)
+    np.testing.assert_allclose(sum(r.llh for r in results), expected.llh)
+    for par_id, sllh in expected.sllh.items():
+        np.testing.assert_allclose(sum(r.sllh[par_id] for r in results), sllh)
+
+    ps.experiment_ids = None
+    assert ps.experiment_ids == experiment_ids
+    np.testing.assert_allclose(ps.simulate(x).llh, expected.llh)
+
+    with pytest.raises(ValueError, match="Unknown experiment"):
+        ps.experiment_ids = ["no_such_experiment"]
+    with pytest.raises(ValueError, match="unique"):
+        ps.experiment_ids = experiment_ids[:1] * 2
 
 
 def test_aggregated_residual_sensitivities_reporting_modes(
@@ -626,8 +663,7 @@ def test_fiddy_derivative_check_leaves_solver_unchanged(
     from fiddy import check_gradient
 
     ps = residual_test_importer.create_simulator()
-    ps.solver.set_absolute_tolerance(1e-14)
-    ps.solver.set_relative_tolerance(1e-12)
+    ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
     ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
     function, derivative = simulate_petab_v2_to_function_and_derivative(ps)
@@ -968,8 +1004,7 @@ def test_output_parameters_only_in_plist_of_affected_experiments():
         )
         pi.import_module(force_import=True)
         ps = pi.create_simulator()
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
         result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
@@ -1062,8 +1097,7 @@ def test_estimated_parameters_without_effect():
         )
         pi.import_module(force_import=True)
         ps = pi.create_simulator()
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
 
         result = ps.simulate(problem.get_x_nominal_dict(fixed=False))
@@ -1196,8 +1230,7 @@ def parameter_scales_simulators(parameter_scales_test_importer):
     for ps in simulators:
         ps.solver.set_sensitivity_method(SensitivityMethod.forward)
         ps.solver.set_sensitivity_order(SensitivityOrder.first)
-        ps.solver.set_absolute_tolerance(1e-14)
-        ps.solver.set_relative_tolerance(1e-12)
+        ps.solver.set_tolerances(atol=1e-14, rtol=1e-12)
     return simulators
 
 
@@ -1719,7 +1752,8 @@ def pysb_targets_model():
     a species that is not part of the reaction network (`Z`), and
     a monomer with a binding site (`L`).
     """
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     model = pysb.Model("invalid_targets", _export=False)
     model.add_component(pysb.Parameter("V", 2.0, _export=False))
@@ -1888,21 +1922,20 @@ def test_pysb_no_events_without_changes(pysb_targets_model):
     assert events == []
 
 
-def test_pysb_observation_model_time():
-    """PEtab's `time` in observable/noise formulas maps to `pysb.time`.
+def test_pysb_observation_model(tmp_path, monkeypatch):
+    """The PEtab observation model of PySB problems.
 
-    An output parameter `t` must not be confused with the AMICI time symbol.
+    Observable and noise formulas are passed to the PySB importer, without
+    adding them to the PySB model. PEtab's `time` is the simulation time,
+    an output parameter `t` is not. Noise formulas may refer to their own
+    observable. Output parameters are added in a deterministic order.
     """
     pysb = pytest.importorskip("pysb")
-    from amici import MeasurementChannel
-    from amici.importers.petab._petab_importer import (
-        _add_observation_model_pysb,
-    )
-    from amici.importers.pysb import ode_model_from_pysb_importer
+    import amici.importers.pysb
     from amici.importers.utils import amici_time_symbol
     from petab.v2.models.pysb_model import PySBModel
 
-    model = pysb.Model("pysb_time_petab", _export=False)
+    model = pysb.Model("pysb_observation_model_petab", _export=False)
     a = pysb.Monomer("A", _export=False)
     model.add_component(a)
     a0 = pysb.Parameter("a0", 1.0, _export=False)
@@ -1916,39 +1949,63 @@ def test_pysb_observation_model_time():
     problem = Problem()
     problem.models = [PySBModel(model=model, model_id=model.name)]
     problem.add_observable("obs_t", "time * a_obs + t", "sd * time + t")
+    problem.add_observable("obs_self", "k * a_obs", "b_sd * obs_self + a_sd")
+    for par_id in ("k", "t", "sd", "b_sd", "a_sd"):
+        problem.add_parameter(par_id, estimate=True, lb=0, ub=10)
+    for obs_id in ("obs_t", "obs_self"):
+        problem.add_measurement(obs_id, time=1, measurement=1)
 
-    _add_observation_model_pysb(problem)
+    ode_models = []
+    orig = amici.importers.pysb.ode_model_from_pysb_importer
 
-    assert "time" not in model.parameters.keys()
-    assert {"sd", "t"} <= set(model.parameters.keys())
-    for expr_id in ("obs_t", "obs_t_sigma"):
-        assert pysb.core.time in model.expressions[expr_id].expr.free_symbols
+    def capture(*args, **kwargs):
+        ode_models.append(orig(*args, **kwargs))
+        return ode_models[-1]
 
-    ode = ode_model_from_pysb_importer(
-        model,
-        observation_model=[
-            MeasurementChannel(
-                # as in `_do_import_pysb`, reference the expressions added
-                #  by `_add_observation_model_pysb`
-                id_=obs.id,
-                noise_distribution=obs.noise_distribution,
-                sigma=obs.noise_formula,
-            )
-            for obs in problem.observables
-        ],
-        compute_conservation_laws=False,
+    monkeypatch.setattr(
+        amici.importers.pysb, "ode_model_from_pysb_importer", capture
     )
+    importer = PetabImporter(
+        problem,
+        compile_=False,
+        output_dir=tmp_path,
+        module_name="pysb_om",
+        # libpetab<=0.10.0 reports `time` as a missing parameter for PySB
+        #  models (libpetab#588)
+        validate=Version(petab.__version__) > Version("0.10.0"),
+    )
+    importer._do_import_pysb()
+    (ode,) = ode_models
+
+    pysb_model = importer.petab_problem.model.model
+    # no expressions are added to the PySB model, and output parameters are
+    #  added in a deterministic order
+    assert not pysb_model.expressions
+    assert pysb_model.parameters.keys()[:6] == [
+        "a0",
+        "k",
+        "a_sd",
+        "b_sd",
+        "sd",
+        "t",
+    ]
+
+    sym = symbol_with_assumptions
     # the output parameter `t` is renamed to avoid the clash with time
-    amici_t_par = next(
+    t_par = next(
         p.get_sym() for p in ode.free_parameters() if p.get_name() == "t"
     )
-    assert amici_t_par != amici_time_symbol
-    w = {str(x.get_sym()): x.get_val() for x in ode.expressions()}
-    assert str(ode.observables()[0].get_val()) == "obs_t"
-    assert str(ode.sigma_ys()[0].get_val()) == "obs_t_sigma"
-    for expr in (w["obs_t"], w["obs_t_sigma"]):
-        assert amici_time_symbol in expr.free_symbols
-        assert amici_t_par in expr.free_symbols
+    assert t_par != amici_time_symbol
+    assert [str(w.get_sym()) for w in ode.expressions()] == ["a_obs"]
+    y_t, y_self = (y.get_sym() for y in ode.observables())
+    assert [y.get_val() for y in ode.observables()] == [
+        amici_time_symbol * sym("a_obs") + t_par,
+        sym("k") * sym("a_obs"),
+    ]
+    assert list(ode.eq("sigmay")) == [
+        sym("sd") * amici_time_symbol + t_par,
+        sym("b_sd") * y_self + sym("a_sd"),
+    ]
 
 
 def test_pysb_first_period_target_value_refers_to_target(pysb_targets_model):
@@ -1969,7 +2026,8 @@ def test_pysb_parameter_targets(tmp_path):
     from amici.sim.sundials import SensitivityMethod
     from petab.v2.models.pysb_model import PySBModel
 
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     # A -> B -> 0
     model = pysb.Model("pysb_parameter_targets", _export=False)
@@ -2071,8 +2129,7 @@ def test_pysb_parameter_targets(tmp_path):
         problem, output_dir=tmp_path / "model"
     ).create_simulator()
     ps.solver.set_sensitivity_order(SensitivityOrder.first)
-    ps.solver.set_relative_tolerance(1e-12)
-    ps.solver.set_absolute_tolerance(1e-14)
+    ps.solver.set_tolerances(rtol=1e-12, atol=1e-14)
     observable_ids = list(ps.model.get_observable_ids())
     free_parameter_ids = list(ps.model.get_free_parameter_ids())
     for sensi_method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
@@ -2108,7 +2165,8 @@ def test_pysb_parameter_targets_conservation_laws():
     from amici.importers.pysb import ode_model_from_pysb_importer
     from petab.v2.models.pysb_model import PySBModel
 
-    pysb = pytest.importorskip("pysb")
+    pytest.importorskip("pysb")
+    import pysb.bng
 
     # A + B <-> AB
     model = pysb.Model("pysb_cl_targets", _export=False)

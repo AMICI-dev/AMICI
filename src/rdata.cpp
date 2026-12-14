@@ -363,7 +363,8 @@ void ReturnData::process_forward_problem(
     // process timepoint data
     realtype tf = fwd.get_final_time();
     for (int it = 0; it < model.nt(); it++) {
-        if (model.get_timepoint(it) <= tf) {
+        if (model.get_timepoint(it) <= tf
+            || fwd.has_simulation_state_timepoint(it)) {
             auto const& simulation_state
                 = fwd.get_simulation_state_timepoint(it);
             model.set_model_state(simulation_state.mod);
@@ -593,7 +594,7 @@ void ReturnData::process_backward_problem(
     if (sllh.empty())
         return;
 
-    auto simulation_state = fwd.get_initial_simulation_state();
+    auto const& simulation_state = fwd.get_initial_simulation_state();
     model.set_model_state(simulation_state.mod);
 
     std::vector<realtype> llhS0(model.nJ * model.nplist(), 0.0);

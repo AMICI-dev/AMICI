@@ -7,11 +7,11 @@ namespace amici {
 namespace model_model_neuron_py {
 
 void xdot_model_neuron_py(realtype *xdot, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype v_ = x[0];
-    const realtype u_ = x[1];
-    const realtype a_ = p[0];
-    const realtype b_ = p[1];
-    const realtype I0_ = k[1];
+    const realtype &v_ = x[0];
+    const realtype &u_ = x[1];
+    const realtype &a_ = p[0];
+    const realtype &b_ = p[1];
+    const realtype &I0_ = k[1];
 
     realtype &dvdt_ = xdot[0];
     realtype &dudt_ = xdot[1];

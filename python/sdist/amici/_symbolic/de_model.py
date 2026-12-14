@@ -18,6 +18,7 @@ from sympy import ImmutableDenseMatrix, MutableDenseMatrix
 
 from amici.exporters.sundials.cxx_functions import (
     nobody_functions,
+    row_functions,
     sensi_functions,
     sparse_functions,
     var_in_function_signature,
@@ -84,10 +85,75 @@ IGNORE_CHAIN_RULE = {
 #  itself (see `DEModel._close_w`). These are the equations for which the
 #  chain rule via `w` is applied in Python, see `DEModel._derivative`.
 W_CLOSED = ("y", "root")
+# Equations that can be set via `DEModel._set_precomputed`, with the names
+#  of the variables that determine their shape.
+PRECOMPUTABLE = {
+    "dxdotdx_explicit": ("x", "x"),
+    "dxdotdw": ("x", "w"),
+    "dxdotdp_explicit": ("x", "p"),
+}
 
 __all__ = [
     "DEModel",
 ]
+
+
+def _eliminate_from_sigma(
+    eq_sigma: sp.Expr,
+    sym_y: sp.Symbol,
+    eq_y: sp.Expr,
+    syms_unavailable: Sequence[sp.Symbol],
+) -> sp.Expr:
+    """Try to express a sigma that depends on symbols that are not available
+    in sigmas (e.g., states) in terms of its observable instead.
+
+    :param eq_sigma: The sigma expression.
+    :param sym_y: The observable symbol.
+    :param eq_y: The observable formula.
+    :param syms_unavailable: The symbols that are not available in sigmas.
+    :return: An equivalent sigma expression without these symbols, or
+        ``eq_sigma`` if none was found.
+    """
+    set_unavailable = set(syms_unavailable)
+
+    def has_unavailable(expr: sp.Expr) -> bool:
+        return bool(expr.free_symbols & set_unavailable)
+
+    # the observable formula occurs as is
+    if has_unavailable(eq_y) and not has_unavailable(
+        candidate := eq_sigma.subs(eq_y, sym_y)
+    ):
+        return candidate
+
+    # solve the observable formula for an unavailable symbol and substitute
+    #  (in the given order, for deterministic results)
+    for sym_to_eliminate in syms_unavailable:
+        if (
+            sym_to_eliminate not in eq_sigma.free_symbols
+            or sym_to_eliminate not in eq_y.free_symbols
+        ):
+            continue
+        try:
+            replacement = sp.solve(sp.Eq(sym_y, eq_y), sym_to_eliminate)
+        except NotImplementedError:
+            # can't solve
+            continue
+        if len(replacement) != 1:
+            continue
+        candidate = eq_sigma.subs(sym_to_eliminate, replacement[0])
+        # The substitution may leave symbols that only cancel after
+        #  simplification. Cancelling first avoids removable singularities
+        #  that expansion may introduce (e.g., `n1 / y` vs.
+        #  `n1 * y / (y - 1) - n1 - n1 / (y - 1) + n1 / y`).
+        for simplify in (
+            lambda expr: expr,
+            lambda expr: sp.bottom_up(expr, sp.cancel),
+            sp.together,
+            sp.expand,
+        ):
+            if not has_unavailable(simplified := simplify(candidate)):
+                return simplified
+    return eq_sigma
 
 
 class DEModel:
@@ -338,6 +404,7 @@ class DEModel:
         set_log_level(logger, verbose)
 
         self._static_indices: dict[str, list[int]] = {}
+        self._finalized: bool = False
 
     def differential_states(self) -> list[DifferentialState]:
         """Get all differential states."""
@@ -415,6 +482,13 @@ class DEModel:
         """Get all states."""
         return self._differential_states + self._algebraic_states
 
+    def _check_not_finalized(self) -> None:
+        """Raise if the model structure was frozen by :meth:`finalize`."""
+        if self._finalized:
+            raise RuntimeError(
+                "The model structure can't be changed after `finalize()`."
+            )
+
     def add_component(
         self, component: ModelQuantity, insert_first: bool | None = False
     ) -> None:
@@ -448,6 +522,7 @@ class DEModel:
             ObservableParameter,
         }:
             raise ValueError(f"Invalid component type {type(component)}")
+        self._check_not_finalized()
 
         component_list = getattr(
             self,
@@ -542,6 +617,7 @@ class DEModel:
             Sympy function representation of `spline` from
             ``spline.ode_model_symbol()``.
         """
+        self._check_not_finalized()
         self._splines.append(spline)
         self.add_component(
             Expression(
@@ -757,6 +833,36 @@ class DEModel:
             matrix of symbolic formulas
         """
         return self._substitute_splines_for_eq(name, self._eq_raw(name))
+
+    def _set_precomputed(self, name: str, value: sp.MatrixBase) -> None:
+        """
+        Set the formulas of an equation instead of computing them.
+
+        `value` must be mathematically equal to what :meth:`eq` would
+        compute. It is used as is, without simplification.
+        Must be called after :meth:`finalize` and before the equation is
+        computed.
+
+        :param name:
+            name of the equation, one of ``PRECOMPUTABLE``
+
+        :param value:
+            the formulas
+        """
+        if name not in PRECOMPUTABLE:
+            raise ValueError(f"Equation {name!r} can't be precomputed.")
+        if not self._finalized:
+            raise RuntimeError(
+                f"Equation {name!r} can't be set before `finalize()`."
+            )
+        if name in self._eqs:
+            raise RuntimeError(f"Equation {name!r} was already computed.")
+        shape = tuple(len(self.sym(var)) for var in PRECOMPUTABLE[name])
+        if value.shape != shape:
+            raise ValueError(
+                f"Expected shape {shape} for {name!r}, got {value.shape}."
+            )
+        self._eqs[name] = value
 
     def _substitute_splines_for_eq(
         self, name: str, raw: sp.Matrix | list[sp.Matrix]
@@ -1441,12 +1547,26 @@ class DEModel:
             [sp.Symbol(f"{name}{i}", real=True) for i in range(length)]
         )
 
-    def generate_basic_variables(self) -> None:
+    def finalize(self) -> None:
         """
-        Generates the symbolic identifiers for all variables in
-        ``DEModel._variable_prototype``
+        Complete the model structure and freeze it.
+
+        Adds the events for the Heaviside functions in the model, orders the
+        events, and generates the symbols of the basic variables.
+
+        Components can only be added before this step, and equations can
+        only be computed afterwards. Symbols, values, and names generated
+        before this step are regenerated.
         """
+        self._check_not_finalized()
         self.parse_events()
+        # symbols, values, and names generated before may be outdated, e.g.,
+        #  `x` before adding a conservation law
+        self._syms.clear()
+        self._vals.clear()
+        self._names.clear()
+        # reordering the events requires computing equations
+        self._finalized = True
         self._reorder_events()
 
         for var in self._variable_prototype:
@@ -1468,6 +1588,7 @@ class DEModel:
         and replaces the formulae of the found roots by identifiers of AMICI's
         Heaviside function implementation in the right-hand side
         """
+        self._check_not_finalized()
         # Track all roots functions in the right-hand side
         roots = copy.deepcopy(self._events)
         for state in self._differential_states:
@@ -1650,11 +1771,12 @@ class DEModel:
                 self._sparseeqs[name].append(sparse_list)
                 self._sparsesyms[name].append(symbol_list)
                 self._syms[name].append(sparse_matrix)
-        elif name == "dsigmaydy":
+        elif name in ("dsigmaydy", *row_functions):
             # Stored with compressed rows, i.e., as the transposed matrix in
             #  compressed sparse column format, for direct access to the
-            #  derivatives of each sigma. The matrix is (`ny` x `ny`), so it
-            #  is never represented densely.
+            #  derivatives of each observable (sigma). These matrices have
+            #  `ny` rows, so they are never represented densely. `dydx` is
+            #  already transposed (`nx` x `ny`).
             (
                 symbol_col_ptrs,
                 symbol_row_vals,
@@ -1662,9 +1784,10 @@ class DEModel:
                 symbol_list,
                 sparse_matrix,
             ) = csc_matrix(
-                matrix.T,
+                matrix if name == "dydx" else matrix.T,
                 rownames=colnames,
                 colnames=rownames,
+                pattern_only=name in nobody_functions,
                 taken_names=taken_names,
                 sparse_output=True,
             )
@@ -1741,6 +1864,10 @@ class DEModel:
         :param name:
             name of the symbolic variable
         """
+        if not self._finalized:
+            raise RuntimeError(
+                f"Equation {name!r} can't be computed before `finalize()`."
+            )
         match_deriv = DERIVATIVE_PATTERN.match(name)
         time_symbol = sp.Matrix([amici_time_symbol])
 
@@ -2324,48 +2451,37 @@ class DEModel:
             substitute_w = self._get_expression_substituter()
             self._eqs[name] = self._eqs[name].applyfunc(substitute_w)
 
-            # states in sigmay are currently only supported if they can be
+            # States, conservation law totals, Heaviside functions, and
+            #  splines in sigmay are currently only supported if they can be
             #  expressed in terms of the respective observable. sigmaz is
-            #  evaluated without the event observables, so states are not
+            #  evaluated without the event observables, so they are not
             #  supported there.
-            syms_x = self.sym("x")
+            syms_unavailable_ordered = [
+                *self.sym("x"),
+                *self.sym("tcl"),
+                *self.sym("h"),
+                *self.sym("spl"),
+            ]
+            syms_unavailable = set(syms_unavailable_ordered)
             syms_yz = self.sym(name.removeprefix("sigma"))
             if name == "sigmay":
                 for i, (sym_y, eq_sigma_y) in enumerate(
                     zip(syms_yz, self._eqs[name], strict=True)
                 ):
-                    free_syms = eq_sigma_y.free_symbols
-                    if not (xs := [x for x in syms_x if x in free_syms]):
+                    if not eq_sigma_y.free_symbols & syms_unavailable:
                         continue
-                    # Can we replace x symbols by an equivalent observable?
+                    # Can we replace them by an equivalent observable?
                     #  (currently, only the matching observable is supported)
-                    x_to_eliminate = xs[0]
-                    eq_y = substitute_w(self.eq("y")[i])
+                    self._eqs[name][i] = _eliminate_from_sigma(
+                        eq_sigma_y,
+                        sym_y,
+                        substitute_w(self.eq("y")[i]),
+                        syms_unavailable_ordered,
+                    )
 
-                    try:
-                        # solve for the next best x symbol and substitute
-                        #  (maybe try another one if we fail?)
-                        replacement = sp.solve(
-                            sp.Eq(sym_y, eq_y), x_to_eliminate
-                        )
-                    except NotImplementedError:
-                        # can't solve
-                        replacement = []
-
-                    if len(replacement) == 1:
-                        self._eqs[name][i] = self._eqs[name][i].subs(
-                            x_to_eliminate, replacement[0]
-                        )
-
-            # Report all symbols that are not available in sigma{y,z}: states
+            # Report all symbols that are not available in sigma{y,z}: those
             #  that could not be replaced, and anything else the substituted
             #  expressions may have introduced
-            syms_unavailable = {
-                *syms_x,
-                *self.sym("tcl"),
-                *self.sym("h"),
-                *self.sym("spl"),
-            }
             if name == "sigmaz":
                 syms_unavailable |= {*syms_yz, *self.sym("y")}
             else:
@@ -2389,19 +2505,18 @@ class DEModel:
                 if name == "sigmay":
                     supported = (
                         "Sigmas may only depend on parameters, time, and the "
-                        "respective observable. States are only supported if "
-                        "they can be expressed in terms of the respective "
-                        "observable."
+                        "respective observable. States, conservation law "
+                        "totals, events (piecewise or Heaviside functions), "
+                        "and splines are only supported if they can be "
+                        "expressed in terms of the respective observable."
                     )
                 else:
                     supported = (
                         "Sigmas of event observables may only depend on "
-                        "parameters and time."
+                        "parameters and time. States, conservation law "
+                        "totals, events, and splines are not supported."
                     )
-                raise NotImplementedError(
-                    f"{supported} Conservation law totals, events, and "
-                    f"splines are not supported. However, {msg}."
-                )
+                raise NotImplementedError(f"{supported} However, {msg}.")
 
         if name == "root":
             # Events are processed after the model has been set up.
@@ -2645,7 +2760,10 @@ class DEModel:
 
     def _event_derivative(self, eq: str, var: str) -> list[sp.Matrix]:
         """
-        Computes the partial derivatives of a per-event equation.
+        Computes the derivatives of a per-event equation.
+
+        These are partial derivatives, except for the dependence via the
+        conservation-law totals `tcl` for derivatives w.r.t. `p`.
 
         :param eq:
             name of the per-event symbolic variable that defines the formula
@@ -2657,14 +2775,25 @@ class DEModel:
         :return:
             derivatives, one per event
         """
-        if chain_vars := self._chain_variables(eq, var):
+        chain_vars = self._chain_variables(eq, var)
+        if unsupported := [cv for cv in chain_vars if cv != "tcl"]:
             raise NotImplementedError(
-                f"Chain rule via {chain_vars} for per-event equation `{eq}`."
+                f"Chain rule via {unsupported} for per-event equation `{eq}`."
             )
+        # `tcl` doesn't depend on `x` or `t`
+        via_tcl = "tcl" in chain_vars and var == "p"
         sym_var = (
             sp.Matrix([amici_time_symbol]) if var == "t" else self.sym(var)
         )
-        return [smart_jacobian(expr, sym_var) for expr in self.eq(eq)]
+        derivatives = []
+        for expr in self.eq(eq):
+            derivative = smart_jacobian(expr, sym_var)
+            if via_tcl and not smart_is_zero_matrix(
+                dtcl := smart_jacobian(expr, self.sym("tcl"))
+            ):
+                derivative += smart_multiply(dtcl, self.sym("dtcldp"))
+            derivatives.append(derivative)
+        return derivatives
 
     @staticmethod
     def _compute_w_recursion_depth(dwdw: sp.Matrix) -> int:
@@ -2891,6 +3020,27 @@ class DEModel:
             return False
 
         return state.get_dt().is_zero
+
+    def state_is_eliminable_constant(self, ix: int) -> bool:
+        """
+        Checks whether the state can be replaced by a conservation law.
+
+        This is the case for states that are constant over time and that
+        aren't changed by event assignments.
+
+        :param ix:
+            state index
+
+        :return:
+            boolean indicating whether the state can be eliminated
+        """
+        if not self.state_is_constant(ix):
+            return False
+
+        state_sym = self.states()[ix].get_sym()
+        return not any(
+            state_sym in event.assignment_targets for event in self._events
+        )
 
     def conservation_law_has_multispecies(self, tcl: ConservationLaw) -> bool:
         """
@@ -3124,6 +3274,7 @@ class DEModel:
             dict representation of the hybridization information in the PEtab YAML file, see
             https://petab-sciml.readthedocs.io/latest/format.html#problem-yaml-file
         """
+        self._check_not_finalized()
         from petab.v2.math import sympify_petab
 
         def parse_petab_math(formula, sym_locals: dict[str, sp.Symbol]):
@@ -3427,6 +3578,8 @@ class DEModel:
 
         if not reorder:
             return w_toposorted
+
+        self._check_not_finalized()
 
         # ensure no symbols or equations that depend on `w` have been generated
         #  yet, otherwise the re-ordering might break dependencies

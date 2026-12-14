@@ -1,13 +1,60 @@
-#include "amici/symbolic_functions.h"
-#include "amici/defines.h"
+#include "amici/sundials_matrix_wrapper.h"
+#include "sundials/sundials_types.h"
 
+#include <array>
 #include <algorithm>
 
 namespace amici {
 namespace model_model_neuron_py {
 
-void dydx_model_neuron_py(realtype *dydx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    dydx[0] = 1;
+static constexpr std::array<sunindextype, 2> dydx_colptrs_model_neuron_py_ = {
+    0, 1
+};
+
+void dydx_colptrs_model_neuron_py(SUNMatrixWrapper &dydx){
+    dydx.set_indexptrs(gsl::make_span(dydx_colptrs_model_neuron_py_));
+}
+} // namespace model_model_neuron_py
+} // namespace amici
+
+#include "amici/sundials_matrix_wrapper.h"
+#include "sundials/sundials_types.h"
+
+#include <array>
+#include <algorithm>
+
+namespace amici {
+namespace model_model_neuron_py {
+
+static constexpr std::array<sunindextype, 1> dydx_rowvals_model_neuron_py_ = {
+    0
+};
+
+void dydx_rowvals_model_neuron_py(SUNMatrixWrapper &dydx){
+    dydx.set_indexvals(gsl::make_span(dydx_rowvals_model_neuron_py_));
+}
+} // namespace model_model_neuron_py
+} // namespace amici
+
+
+
+
+#include "amici/symbolic_functions.h"
+#include "amici/defines.h"
+
+#include <algorithm>
+#include <sundials/sundials_types.h>
+#include <gsl/gsl-lite.hpp>
+
+namespace amici {
+namespace model_model_neuron_py {
+
+void dydx_model_neuron_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
+    switch(iy) {
+        case 0:
+            dydx[0] = 1;
+            break;
+    }
 }
 
 } // namespace model_model_neuron_py

@@ -123,7 +123,7 @@ void Model_DAE::fxdot(
     realtype const t, const_N_Vector x, const_N_Vector dx, N_Vector xdot
 ) {
     auto const x_pos = compute_x_pos(x);
-    fw(t, N_VGetArrayPointerConst(x), false);
+    fw(t, N_VGetArrayPointerConst(x_pos), false);
     N_VConst(0.0, xdot);
     fxdot(
         N_VGetArrayPointer(xdot), t, N_VGetArrayPointerConst(x_pos),

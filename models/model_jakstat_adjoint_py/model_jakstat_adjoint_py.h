@@ -69,8 +69,12 @@ extern void dxdotdp_explicit_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &
 extern void dxdotdx_explicit_model_jakstat_adjoint_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
 extern void dxdotdx_explicit_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
 extern void dxdotdx_explicit_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
-extern void dydx_model_jakstat_adjoint_py(realtype *dydx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dydp_model_jakstat_adjoint_py(realtype *dydp, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl);
+extern void dydx_model_jakstat_adjoint_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
+extern void dydx_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
+extern void dydx_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
+extern void dydp_model_jakstat_adjoint_py(realtype *dydp, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl);
+extern void dydp_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
+extern void dydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
 
 
 
@@ -78,7 +82,9 @@ extern void dydp_model_jakstat_adjoint_py(realtype *dydp, const realtype t, cons
 
 extern void sigmay_model_jakstat_adjoint_py(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y);
 
-extern void dsigmaydp_model_jakstat_adjoint_py(realtype *dsigmaydp, const realtype t, const realtype *p, const realtype *k, const realtype *y, const int ip);
+extern void dsigmaydp_model_jakstat_adjoint_py(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *y);
+extern void dsigmaydp_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &colptrs);
+extern void dsigmaydp_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &rowvals);
 
 
 
@@ -152,6 +158,9 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
                   .ndJydy = std::vector<int>{1, 1, 1},
                   .ndJydsigmay = std::vector<int>{1, 1, 1},
                   .ndsigmaydy = 0,
+                  .ndydx = 5,
+                  .ndydp = 11,
+                  .ndsigmaydp = 3,
                   .ndxrdatadxsolver = 0,
                   .ndxrdatadtcl = 0,
                   .ndtotal_cldx_rdata = 0,
@@ -219,10 +228,10 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     void fdJzdz(realtype *dJzdz, const int iz, const realtype *p, const realtype *k, const realtype *z, const realtype *sigmaz, const double *mz) override {}
 
 
-    void fdeltax(double *deltax, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ie, const realtype *xdot, const realtype *xdot_eval, const realtype *x_eval) override {}
+    void fdeltax(double *deltax, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl, const int ie, const realtype *xdot, const realtype *xdot_eval, const realtype *x_eval) override {}
 
 
-    void fdeltasx(realtype *deltasx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const int ip, const int ie, const realtype *xdot, const realtype *xdot_eval, const realtype *xdot_pre, const realtype *sx, const realtype *sx_eval, const realtype *stau, const realtype *tcl, const realtype *x_eval) override {}
+    void fdeltasx(realtype *deltasx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const int ip, const int ie, const realtype *xdot, const realtype *xdot_eval, const realtype *xdot_pre, const realtype *sx, const realtype *sx_eval, const realtype *stau, const realtype *tcl, const realtype *dtcldp, const realtype *x_eval) override {}
 
 
     void fdeltaxB(realtype *deltaxB, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const int ie, const realtype *x_eval, const realtype *xB, const realtype *tcl) override {}
@@ -234,7 +243,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     void fstauB(realtype *stauB, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const int ie, const realtype *xdot, const realtype *xdot_eval, const realtype *xdot_pre, const realtype *x_eval, const realtype *xB, const realtype *tcl) override {}
 
 
-    void fdeltaqB(realtype *deltaqB, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const int ip, const int ie, const realtype *x_eval, const realtype *xB) override {}
+    void fdeltaqB(realtype *deltaqB, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *tcl, const realtype *dtcldp, const int ip, const int ie, const realtype *x_eval, const realtype *xB) override {}
 
 
     void fdtaudx(realtype *dtaudx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const int ie) override {}
@@ -243,14 +252,22 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     void fdtaudp(realtype *dtaudp, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const realtype *dtcldp, const int ip, const int ie) override {}
 
 
-    void fdrzdp(realtype *drzdp, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip) override {}
+    void fdrzdp(realtype *drzdp, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl, const realtype *dtcldp, const int ip) override {}
 
 
-    void fdrzdx(realtype *drzdx, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h) override {}
+    void fdrzdx(realtype *drzdx, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl) override {}
 
 
-    void fdsigmaydp(realtype *dsigmaydp, const realtype t, const realtype *p, const realtype *k, const realtype *y, const int ip) override {
-        dsigmaydp_model_jakstat_adjoint_py(dsigmaydp, t, p, k, y, ip);
+    void fdsigmaydp(realtype *dsigmaydp, const int iy, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {
+        dsigmaydp_model_jakstat_adjoint_py(dsigmaydp, iy, t, p, k, y);
+    }
+
+    void fdsigmaydp_colptrs(SUNMatrixWrapper &colptrs) override {
+        dsigmaydp_colptrs_model_jakstat_adjoint_py(colptrs);
+    }
+
+    void fdsigmaydp_rowvals(SUNMatrixWrapper &rowvals) override {
+        dsigmaydp_rowvals_model_jakstat_adjoint_py(rowvals);
     }
 
 
@@ -360,23 +377,39 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
 
-    void fdydx(realtype *dydx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w) override {
-        dydx_model_jakstat_adjoint_py(dydx, t, x, p, k, h, w);
+    void fdydx(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w) override {
+        dydx_model_jakstat_adjoint_py(dydx, iy, t, x, p, k, h, w);
+    }
+
+    void fdydx_colptrs(SUNMatrixWrapper &colptrs) override {
+        dydx_colptrs_model_jakstat_adjoint_py(colptrs);
+    }
+
+    void fdydx_rowvals(SUNMatrixWrapper &rowvals) override {
+        dydx_rowvals_model_jakstat_adjoint_py(rowvals);
     }
 
 
-    void fdydp(realtype *dydp, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl) override {
-        dydp_model_jakstat_adjoint_py(dydp, t, x, p, k, h, ip, w, tcl, dtcldp, spl, sspl);
+    void fdydp(realtype *dydp, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *dtcldp, const realtype *spl, const realtype *sspl) override {
+        dydp_model_jakstat_adjoint_py(dydp, iy, t, x, p, k, h, w, tcl, dtcldp, spl, sspl);
+    }
+
+    void fdydp_colptrs(SUNMatrixWrapper &colptrs) override {
+        dydp_colptrs_model_jakstat_adjoint_py(colptrs);
+    }
+
+    void fdydp_rowvals(SUNMatrixWrapper &rowvals) override {
+        dydp_rowvals_model_jakstat_adjoint_py(rowvals);
     }
 
 
-    void fdzdp(realtype *dzdp, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const int ip) override {}
+    void fdzdp(realtype *dzdp, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl, const realtype *dtcldp, const int ip) override {}
 
 
-    void fdzdx(realtype *dzdx, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h) override {}
+    void fdzdx(realtype *dzdx, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl) override {}
 
 
-    void fdzdt(realtype *dzdt, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h) override {}
+    void fdzdt(realtype *dzdt, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl) override {}
 
 
     void froot(realtype *root, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl) override {}
@@ -388,7 +421,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     void fdrootdx(realtype *drootdx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *dx, const realtype *tcl, const realtype *spl) override {}
 
 
-    void frz(realtype *rz, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h) override {}
+    void frz(realtype *rz, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl) override {}
 
 
     void fsigmay(realtype *sigmay, const realtype t, const realtype *p, const realtype *k, const realtype *y) override {
@@ -431,7 +464,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
 
-    void fz(realtype *z, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h) override {}
+    void fz(realtype *z, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl) override {}
 
 
     
@@ -606,7 +639,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "975601e3d4097856227167ad6f1acae4edf098f4";
+        return "3470cbae9a696a4c687b95873d1bc1b498772d0f";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

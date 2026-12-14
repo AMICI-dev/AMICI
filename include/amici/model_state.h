@@ -68,6 +68,31 @@ inline bool operator==(ModelState const& a, ModelState const& b) {
 }
 
 /**
+ * @brief Inputs for which `ModelStateDerived::w_` was last evaluated.
+ *
+ * `w` depends on the time, the state, and the constants of the model only.
+ * Solvers evaluate it repeatedly for the same inputs, e.g., in each
+ * nonlinear-solver iteration of the backward problem, where the forward state
+ * is the same, and for the quadratures. See `Model::fw`.
+ */
+struct WInputs {
+    /** whether `ModelStateDerived::w_` was evaluated for these inputs */
+    bool valid{false};
+    /** time */
+    realtype t{0.0};
+    /** state (dimension: `nx_solver`) */
+    std::vector<realtype> x;
+    /** unscaled parameters (dimension: `np`) */
+    std::vector<realtype> p;
+    /** fixed parameters (dimension: `nk`) */
+    std::vector<realtype> k;
+    /** Heaviside variables (dimension: `ne`) */
+    std::vector<realtype> h;
+    /** total quantities of conservation laws (dimension: `ncl`) */
+    std::vector<realtype> tcl;
+};
+
+/**
  * @brief Storage for `amici::Model` quantities computed based on
  * `amici::ModelState` for a specific timepoint.
  *
@@ -124,6 +149,7 @@ struct ModelStateDerived {
         , dydp_(other.dydp_)
         , dydx_(other.dydx_)
         , w_(other.w_)
+        , w_inputs_(other.w_inputs_)
         , sx_(other.sx_)
         , sy_(other.sy_)
         , x_rdata_(other.x_rdata_)
@@ -148,9 +174,16 @@ struct ModelStateDerived {
         , dwdx_hierarchical_(other.dwdx_hierarchical_)
         , dJydy_sigma_part_(other.dJydy_sigma_part_)
         , dJydy_total_(other.dJydy_total_)
+        , dJydx_observable_(other.dJydx_observable_)
+        , dJydp_observable_(other.dJydp_observable_)
+        , observable_rows_(other.observable_rows_)
+        , plist_index_(other.plist_index_)
+        , plist_index_for_(other.plist_index_for_)
+        , all_observables_(other.all_observables_)
         , w_vector_(other.w_vector_)
         , w_vector_tmp_(other.w_vector_tmp_)
-        , w_vector_tmp2_(other.w_vector_tmp2_) {
+        , w_vector_tmp2_(other.w_vector_tmp2_)
+        , w_in_xdot_(other.w_in_xdot_) {
         // Update the SUNContext of all SUNDIALS objects
         J_.set_ctx(sunctx_);
         JB_.set_ctx(sunctx_);
@@ -186,6 +219,11 @@ struct ModelStateDerived {
         dsigmaydy_.set_ctx(sunctx_);
         dJydy_sigma_part_.set_ctx(sunctx_);
         dJydy_total_.set_ctx(sunctx_);
+        dJydx_observable_.set_ctx(sunctx_);
+        dJydp_observable_.set_ctx(sunctx_);
+        dydp_.set_ctx(sunctx_);
+        dydx_.set_ctx(sunctx_);
+        dsigmaydp_.set_ctx(sunctx_);
     }
 
     /**
@@ -367,18 +405,21 @@ struct ModelStateDerived {
      */
     std::vector<realtype> drzdp_;
 
-    /** parameter derivative of observable
-     * (dimension: ny x nplist, row-major)
+    /** parameter derivative of observable, rows evaluated on demand
+     * (dimension: `ny` x `np`, nnz: `ndydp`, type: `CSR_MAT`)
      */
-    std::vector<realtype> dydp_;
+    SUNMatrixWrapper dydp_;
 
-    /** state derivative of time-resolved observable
-     * (dimension: `nx_solver` x `ny`, row-major)
+    /** state derivative of time-resolved observable, rows evaluated on demand
+     * (dimension: `ny` x `nx_solver`, nnz: `ndydx`, type: `CSR_MAT`)
      */
-    std::vector<realtype> dydx_;
+    SUNMatrixWrapper dydx_;
 
     /** temporary storage of w data across functions (dimension: nw) */
     std::vector<realtype> w_;
+
+    /** inputs for which `w_` was last evaluated */
+    WInputs w_inputs_;
 
     /** temporary storage for flattened sx,
      * (dimension: `nx_solver` x `nplist`, row-major)
@@ -402,10 +443,11 @@ struct ModelStateDerived {
     /** data standard deviation for current timepoint (dimension: ny) */
     std::vector<realtype> sigmay_;
 
-    /** temporary storage for parameter derivative of data standard deviation,
-     * (dimension: ny x nplist, row-major)
+    /** temporary storage for parameter derivative of data standard
+     * deviation, rows evaluated on demand
+     * (dimension: `ny` x `np`, nnz: `ndsigmaydp`, type: `CSR_MAT`)
      */
-    std::vector<realtype> dsigmaydp_;
+    SUNMatrixWrapper dsigmaydp_;
 
     /** temporary storage for observable derivative of data standard deviation
      * (dimension: `ny` x `ny`, nnz: `ndsigmaydy`, type: `CSR_MAT`)
@@ -477,6 +519,36 @@ struct ModelStateDerived {
      */
     SUNMatrixWrapper dJydy_total_;
 
+    /**
+     * Temporary storage of the state derivative of the data likelihood of one
+     * observable (dimension: `nJ` x `nx_solver`, type: `CSR_MAT`)
+     */
+    SUNMatrixWrapper dJydx_observable_;
+
+    /**
+     * Temporary storage of the parameter derivative of the data likelihood of
+     * one observable (dimension: `nJ` x `np`, type: `CSR_MAT`)
+     */
+    SUNMatrixWrapper dJydp_observable_;
+
+    /**
+     * Temporary storage of the rows (observables) of `dydx`, `dydp` or
+     * `dsigmaydp` to evaluate
+     */
+    std::vector<sunindextype> observable_rows_;
+
+    /**
+     * Position of each model parameter in the parameter list, or -1
+     * (dimension: `np`), for the parameter list `plist_index_for_`
+     */
+    std::vector<int> plist_index_;
+
+    /** Parameter list for which `plist_index_` was computed */
+    std::vector<int> plist_index_for_;
+
+    /** Indices of all observables (dimension: `ny`) */
+    std::vector<sunindextype> all_observables_;
+
     /** Temporary storage of a vector-`dxdotdw` product (dimension: `nw`) */
     std::vector<realtype> w_vector_;
 
@@ -487,6 +559,13 @@ struct ModelStateDerived {
     /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
      */
     std::vector<realtype> w_vector_tmp2_;
+
+    /**
+     * For each expression, whether `xdot` depends on it, directly or through
+     * other expressions (dimension: `nw`, or empty if not determined yet).
+     * See Model::w_in_xdot.
+     */
+    std::vector<char> w_in_xdot_;
 };
 
 /**

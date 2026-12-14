@@ -50,9 +50,9 @@ namespace amici {
 namespace model_model_neuron_py {
 
 void dxdotdx_explicit_model_neuron_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w){
-    const realtype v_ = x[0];
-    const realtype a_ = p[0];
-    const realtype b_ = p[1];
+    const realtype &v_ = x[0];
+    const realtype &a_ = p[0];
+    const realtype &b_ = p[1];
 
     realtype &ddvdt_dv_ = dxdotdx_explicit[0];
     realtype &ddudt_dv_ = dxdotdx_explicit[1];

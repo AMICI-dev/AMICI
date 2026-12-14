@@ -13,7 +13,8 @@ from petab.v2.math import sympify_petab
 from sbmlmath import sbml_math_to_sympy
 
 import amici
-from amici import MeasurementChannel
+from amici.importers.sbml import SbmlImporter
+from amici.importers.utils import MeasurementChannel
 from amici.logging import log_execution_time, set_log_level
 
 from . import PREEQ_INDICATOR_ID
@@ -22,7 +23,7 @@ from ._import_helpers import (
     get_fixed_parameters,
     get_observation_model,
 )
-from ._util import get_states_in_condition_table
+from ._util import _warn_if_mapping_df, get_states_in_condition_table
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +252,7 @@ def import_model_sbml(
     hybridization: dict = None,
     jax: bool = False,
     **kwargs,
-) -> amici.SbmlImporter:
+) -> SbmlImporter:
     """
     Create AMICI model from PEtab problem
 
@@ -305,6 +306,7 @@ def import_model_sbml(
     """
     from petab.v1.models.sbml_model import SbmlModel
 
+    _warn_if_mapping_df(petab_problem)
     set_log_level(logger, verbose)
 
     logger.info("Importing model ...")
@@ -344,7 +346,7 @@ def import_model_sbml(
 
     show_model_info(sbml_model)
 
-    sbml_importer = amici.SbmlImporter(
+    sbml_importer = SbmlImporter(
         sbml_model,
         discard_annotations=discard_sbml_annotations,
         jax=jax,

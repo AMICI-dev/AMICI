@@ -6,7 +6,7 @@
 namespace amici {
 namespace model_model_events_py {
 
-void dzdt_model_events_py(realtype *dzdt, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h){
+void dzdt_model_events_py(realtype *dzdt, const int ie, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl){
     switch(ie) {
         case 0:
             dzdt[0] = 1;

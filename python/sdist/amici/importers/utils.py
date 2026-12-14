@@ -1419,10 +1419,25 @@ def sympify_str(
 ) -> sp.Basic:
     """Parse a math expression string into a sympy expression.
 
-    This is used for expression strings that are not part of an SBML model
-    or PEtab problem, e.g., string arguments to
-    :class:`MeasurementChannel`, :func:`amici.sim.sundials.evaluate`,
-    or :mod:`amici.importers.sbml.splines`.
+    This is used for expression strings passed directly to AMICI, e.g.,
+    string arguments to :class:`MeasurementChannel`,
+    :func:`amici.sim.sundials.evaluate`, or
+    :mod:`amici.importers.sbml.splines`. Math that is part of a model or
+    PEtab problem is parsed according to the respective format.
+    Expression strings are meant for simple formulas. For anything
+    non-trivial, prefer passing sympy expressions, where it is explicit
+    which names are symbols, constants, or functions (see below).
+
+    Typical expressions:
+
+    >>> sympify_str("scaling * x1 + offset")
+    offset + scaling*x1
+    >>> sympify_str("Vmax * S / (Km + S)")
+    S*Vmax/(Km + S)
+    >>> sympify_str("log(x1^2) + exp(-k * x2)")
+    log(x1**2) + exp(-k*x2)
+    >>> sympify_str("sigma_abs + sigma_rel * abs(y1)")
+    sigma_abs + sigma_rel*Abs(y1)
 
     The grammar is that of :func:`sympy.sympify` (i.e., Python syntax,
     sympy function names), except that every name that is not followed by
@@ -1430,7 +1445,8 @@ def sympify_str(
     ``pi``, ``E``, ``I``, ``oo``, ``zoo``, ``nan``, ``true``, ``false``, ...
     are symbols. Called names refer to sympy's mathematical functions, i.e.,
     classes of sympy expressions (e.g., ``exp``, ``Max``, ``Piecewise``,
-    ``Eq``) and functions from :mod:`sympy.functions` (e.g., ``sqrt``).
+    ``Eq``) and functions from :mod:`sympy.functions` (e.g., ``sqrt``;
+    ``log`` is the natural logarithm).
     ``abs``, ``pow``, ``min``, and ``max`` are ``Abs``, ``Pow``, ``Min``,
     and ``Max``. Other called names, including sympy functions that operate
     on expressions (e.g., ``diff``, ``simplify``, ``rem``), become undefined
@@ -1445,8 +1461,6 @@ def sympify_str(
     E + pi
     >>> sympify_str("gamma * gamma(x) + f(x) + rem(x, 2)")
     gamma*gamma(x) + f(x) + rem(x, 2)
-    >>> sympify_str("x") == symbol_with_assumptions("x")
-    True
 
     ``^`` denotes exponentiation, and expressions are evaluated:
 

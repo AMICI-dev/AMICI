@@ -1,11 +1,17 @@
 import libsbml
 import pytest
 import sympy as sp
-from amici import MeasurementChannel, SbmlImporter
-from amici._symbolic.de_model_components import Event, FreeParameter
+from amici._symbolic.de_model_components import (
+    DifferentialState,
+    Event,
+    Expression,
+    FreeParameter,
+)
 from amici.importers.antimony import antimony2sbml
+from amici.importers.sbml import SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
 from amici.importers.utils import (
+    MeasurementChannel,
     amici_time_symbol,
     canonicalize_noise_distribution,
 )
@@ -49,7 +55,6 @@ def _build_spline_model(*, with_spline_dependent_event: bool):
     model = importer._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_x", formula="x")],
     )
-    model.generate_basic_variables()
     return model
 
 
@@ -302,7 +307,6 @@ def _build_event_model(trigger: str):
     model = SbmlImporter(sbml_model)._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_y", formula="y")],
     )
-    model.generate_basic_variables()
     return model
 
 
@@ -398,7 +402,6 @@ def test_event_ordering_consistent_across_classifications():
     model = SbmlImporter(sbml_model)._build_ode_model(
         observation_model=[MeasurementChannel(id_="obs_y", formula="y")],
     )
-    model.generate_basic_variables()
 
     static_syms = model.static_symbols
     iroot_events = [
@@ -679,3 +682,138 @@ def test_output_parameter_observables():
     # the remaining parameters enter via the dynamics, the initial
     #  conditions, or the event triggers and assignments
     assert len(par_ids) == 12
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize(
+    "formula, sigma, expected",
+    [
+        # the observable formula occurs as is (e.g., PEtab noise formulas
+        #  that repeat the observable formula)
+        ("o + s * (A + B)", "n1 + n2 * (o + s * (A + B))", "n1 + n2 * obs"),
+        # the states only cancel after simplification
+        ("o + s * (A + B)", "n1 + n2 * o + n2 * s * (A + B)", "n1 + n2 * obs"),
+        # ... in a rational function, without removable singularities
+        ("A / (A + B)", "n1 * (A + B) / A", "n1 / obs"),
+        # ... in a function argument
+        ("A / (A + B)", "sqrt(n1 * (A + B) / A)", "sqrt(n1 / obs)"),
+        # solving for the first state (A) is ambiguous, but B works
+        ("A**2 + B", "n1 * A**2 + n1 * B", "n1 * obs"),
+        # conservation law total (C + D)
+        ("C + D", "n1 * (C + D)", "n1 * obs"),
+        # Heaviside function
+        ("sw", "n1 * sw", "n1 * obs"),
+    ],
+)
+def test_sigma_expressed_by_observable(formula, sigma, expected, monkeypatch):
+    """Sigmas that depend on states, conservation law totals, or Heaviside
+    functions are expressed in terms of the respective observable."""
+    # (`piecewise` disables conservation laws)
+    piecewise = "sw := piecewise(n2, time > 5, 1)" if "sw" in formula else ""
+    ant_model = f"""
+    model sigma_model
+        species A = 1
+        species B = 2
+        species C = 3
+        species D = 0
+        k = 0.3; o = 1; s = 2; n1 = 0.1; n2 = 0.2
+        R1: A => ; k * A
+        R2: B => ; 2 * k * B
+        R3: C => D; k * C
+        {piecewise}
+    end
+    """
+    # conservation laws for non-constant species, independent of the
+    #  environment
+    monkeypatch.setenv("AMICI_EXPERIMENTAL_SBML_NONCONST_CLS", "1")
+    importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
+    model = importer._build_ode_model(
+        observation_model=[
+            MeasurementChannel(id_="obs", formula=formula, sigma=sigma)
+        ],
+        compute_conservation_laws=True,
+    )
+    assert len(model.sym("tcl")) == (0 if piecewise else 1)
+    (sigma_y,) = model.eq("sigmay")
+    # (model symbols have assumptions)
+    expected = sp.sympify(
+        expected,
+        locals={str(sym): sym for sym in sigma_y.free_symbols}
+        | {"obs": model.sym("y")[0]},
+    )
+    # exact comparison: equivalent forms may have removable singularities
+    assert sigma_y == expected
+
+
+def test_finalize_regenerates_symbols():
+    """Symbols, values, and names generated before `finalize()` are
+    regenerated to reflect the final model."""
+    from amici._symbolic.de_model import DEModel
+
+    k, x1, x2 = sp.symbols("k x1 x2")
+    de_model = DEModel()
+    de_model.add_component(FreeParameter(symbol=k, name="k", value=1.0))
+    for x in (x1, x2):
+        de_model.add_component(
+            DifferentialState(symbol=x, name=str(x), init=1.0, dt=-k * x)
+        )
+    assert de_model.sym("x") == sp.Matrix([x1, x2])
+    assert de_model.sym("w") == sp.Matrix()
+    assert de_model.name("w") == []
+    assert de_model.val("p") == [1.0]
+
+    de_model.add_conservation_law(x1, sp.Symbol("tcl_x1"), {x1: 1, x2: 1})
+    de_model.add_component(
+        FreeParameter(symbol=sp.Symbol("k2"), name="k2", value=2.0)
+    )
+    de_model.finalize()
+    assert de_model.sym("x") == sp.Matrix([x2])
+    assert de_model.sym("w") == sp.Matrix([x1])
+    assert de_model.name("w") == ["x1"]
+    assert de_model.val("p") == [1.0, 2.0]
+
+
+def test_finalize():
+    """The model structure can only be changed before `finalize()`, and
+    equations can only be computed afterwards."""
+    from amici._symbolic.de_model import DEModel
+
+    k, w1, x1, x2 = sp.symbols("k w1 x1 x2")
+    de_model = DEModel()
+    de_model.add_component(FreeParameter(symbol=k, name="k", value=1.0))
+    for x in (x1, x2):
+        de_model.add_component(
+            DifferentialState(symbol=x, name=str(x), init=1.0, dt=-k * x)
+        )
+    de_model.add_component(Expression(symbol=w1, name="w1", value=2 * k))
+    with pytest.raises(RuntimeError, match="before `finalize\\(\\)`"):
+        de_model.eq("w")
+    with pytest.raises(RuntimeError, match="before `finalize\\(\\)`"):
+        de_model._set_precomputed("dxdotdp_explicit", sp.zeros(2, 1))
+
+    de_model.finalize()
+    assert de_model.eq("w") == sp.Matrix([2 * k])
+    de_model._set_precomputed("dxdotdp_explicit", sp.zeros(2, 1))
+
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_component(
+            FreeParameter(symbol=sp.Symbol("k2"), name="k2", value=1.0)
+        )
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.toposort_expressions()
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_conservation_law(x1, sp.Symbol("tcl_x1"), {x1: 1, x2: 1})
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.add_spline(
+            CubicHermiteSpline(
+                sbml_id="spl", nodes=[0, 1], values_at_nodes=[0, 1]
+            ),
+            sp.Symbol("spl"),
+        )
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.parse_events()
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model._process_hybridization({})
+    with pytest.raises(RuntimeError, match="after `finalize\\(\\)`"):
+        de_model.finalize()
+    assert de_model.num_par() == 1

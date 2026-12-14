@@ -12,7 +12,6 @@ import jax.random as jr
 import numpy as np
 import optimistix
 import sympy as sp
-from amici import MeasurementChannel as MC
 from amici import import_model_module
 from amici.exporters.jax.jaxcodeprinter import (
     AmiciJaxCodePrinter,
@@ -20,6 +19,7 @@ from amici.exporters.jax.jaxcodeprinter import (
 )
 from amici.importers.petab.v1 import import_petab_problem
 from amici.importers.pysb import pysb2amici, pysb2jax
+from amici.importers.utils import MeasurementChannel as MC
 from amici.sim.jax import JAXProblem, ReturnValue, run_simulations
 from amici.sim.sundials import (
     ExpData,
@@ -68,9 +68,6 @@ def test_code_printer_floats_roundtrip():
 
 @skip_on_valgrind
 def test_conversion():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("conversion")
     a = pysb.Monomer("A", sites=["s"], site_states={"s": ["a", "b"]})
     pysb.Initial(a(s="a"), pysb.Parameter("aa0", 1.2))
@@ -103,9 +100,6 @@ def test_conversion():
     "ignore:Model does not contain any initial conditions"
 )
 def test_dimerization():
-    pysb.SelfExporter.cleanup()  # reset pysb
-    pysb.SelfExporter.do_export = True
-
     model = pysb.Model("dimerization")
     a = pysb.Monomer("A", sites=["b"])
     b = pysb.Monomer("B", sites=["a"])
@@ -178,8 +172,7 @@ def _test_model(amici_module, jax_module, ts, p, k):
     amici_solver = amici_model.create_solver()
     amici_solver.set_sensitivity_method(SensitivityMethod.forward)
     amici_solver.set_sensitivity_order(SensitivityOrder.first)
-    amici_solver.set_absolute_tolerance(ATOL_SIM)
-    amici_solver.set_relative_tolerance(RTOL_SIM)
+    amici_solver.set_tolerances(atol=ATOL_SIM, rtol=RTOL_SIM)
     rs_amici = amici_model.simulate(solver=amici_solver, edata=[edata])
 
     check_fields_jax(

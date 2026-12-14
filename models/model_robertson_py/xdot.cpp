@@ -7,14 +7,14 @@ namespace amici {
 namespace model_model_robertson_py {
 
 void xdot_model_robertson_py(realtype *xdot, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w){
-    const realtype x1_ = x[0];
-    const realtype x2_ = x[1];
-    const realtype x3_ = x[2];
-    const realtype p1_ = p[0];
-    const realtype p2_ = p[1];
-    const realtype p3_ = p[2];
-    const realtype dx1dt_ = dx[0];
-    const realtype dx2dt_ = dx[1];
+    const realtype &x1_ = x[0];
+    const realtype &x2_ = x[1];
+    const realtype &x3_ = x[2];
+    const realtype &p1_ = p[0];
+    const realtype &p2_ = p[1];
+    const realtype &p3_ = p[2];
+    const realtype &dx1dt_ = dx[0];
+    const realtype &dx2dt_ = dx[1];
 
     realtype &de_0_ = xdot[0];
     realtype &de_1_ = xdot[1];

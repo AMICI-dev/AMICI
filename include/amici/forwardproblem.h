@@ -255,11 +255,13 @@ struct FwdSimWorkspace {
     FwdSimWorkspace(
         gsl::not_null<Model*> const& model, gsl::not_null<Solver*> solver
     )
-        : sol(NAN, model->nx_solver, model->nplist(), solver->get_sun_context())
+        : sol(NAN, model->nx_solver, nplist_sensi(*model, *solver),
+              solver->get_sun_context())
         , xdot(model->nx_solver, solver->get_sun_context())
         , xdot_at_trigger(model->nx_solver, solver->get_sun_context())
-        , sdx(model->nx_solver, model->nplist(), solver->get_sun_context())
-        , stau(model->nplist())
+        , sdx(model->nx_solver, nplist_sensi(*model, *solver),
+              solver->get_sun_context())
+        , stau(nplist_sensi(*model, *solver))
         , roots_found(model->ne, 0)
         , rval_tmp(gsl::narrow<decltype(rval_tmp)::size_type>(model->ne), 0.0)
         , nroots(gsl::narrow<decltype(nroots)::size_type>(model->ne), 0)
@@ -270,7 +272,25 @@ struct FwdSimWorkspace {
         , n_slope_flips(model->ne, 0)
 
     {}
-    /** Current solution state */
+
+    /**
+     * @brief Number of sensitivity parameters of the workspace sensitivity
+     * arrays.
+     *
+     * Without sensitivities, the sensitivity arrays are left empty to avoid
+     * copying them for every stored state.
+     *
+     * @param model Model instance
+     * @param solver Solver instance
+     * @return `model.nplist()` if sensitivities are computed, 0 otherwise
+     */
+    static int nplist_sensi(Model const& model, Solver const& solver) {
+        return solver.get_sensitivity_order() >= SensitivityOrder::first
+                   ? model.nplist()
+                   : 0;
+    }
+
+    /** Current solution state (`sx`: nx_solver x nplist_sensi) */
     SolutionState sol;
 
     /** time derivative state vector (dimension: nx_solver) */
@@ -281,10 +301,10 @@ struct FwdSimWorkspace {
     AmiVector xdot_at_trigger;
 
     /** differential sensitivity state vector array
-     * (dimension: nx_cl x nplist, row-major) */
+     * (dimension: nx_solver x nplist_sensi, row-major) */
     AmiVectorArray sdx;
 
-    /** sensitivity of the event timepoint (dimension: nplist) */
+    /** sensitivity of the event timepoint (dimension: nplist_sensi) */
     std::vector<realtype> stau;
 
     /**
@@ -601,8 +621,9 @@ class EventHandlingSimulator {
      *
      * @param t_end Trigger timepoints after this time are not handled.
      * @param edata experimental data
+     * @return Whether any events were handled.
      */
-    void handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
+    bool handle_close_trigger_timepoints(realtype t_end, ExpData const* edata);
 
     /**
      * @brief Collect the roots found at the current time in
@@ -644,11 +665,14 @@ class EventHandlingSimulator {
      * (post-equilibration), nor during pre-equilibration, presimulation or
      * post-equilibration.
      *
+     * The current time may be slightly below that timepoint if it was too
+     * close to integrate to (see `is_next_t_too_close`).
+     *
      * @return `true` if at the last output timepoint of the main simulation.
      */
     [[nodiscard]] bool at_last_output_timepoint() const {
-        return is_main_simulation_ && model_->nt() > 0
-               && ws_->sol.t == model_->get_timepoint(model_->nt() - 1);
+        // all output timepoints were handled, and none is infinite
+        return is_main_simulation_ && model_->nt() > 0 && it_ == model_->nt();
     }
 
     /**
@@ -1100,6 +1124,23 @@ class ForwardProblem {
         );
         Ensures(map_iter != main_simulator_.result.timepoint_states_.end());
         return map_iter->second;
+    }
+
+    /**
+     * @brief Whether the main simulation recorded the state at the specified
+     * output timepoint.
+     *
+     * This is the case if the simulation reached it, or stopped too close
+     * before it to integrate to it (see `is_next_t_too_close`).
+     * The initial state is not included.
+     *
+     * @param it timepoint index
+     * @return `true` if recorded.
+     */
+    [[nodiscard]] bool has_simulation_state_timepoint(int const it) const {
+        return main_simulator_.result.timepoint_states_.contains(
+            model->get_timepoint(it)
+        );
     }
 
     /**

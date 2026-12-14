@@ -21,6 +21,9 @@ class AmiVector;
  *
  * Some functions have empty default implementations or throw.
  * This class shall not have any data members.
+ *
+ * Output arrays passed to the model functions must not overlap any of their
+ * input arrays: the generated code reads inputs while writing outputs.
  */
 class AbstractModel {
   public:
@@ -410,15 +413,19 @@ class AbstractModel {
        realtype const* k, realtype const* h, realtype const* w);
 
     /**
-     * @brief Model-specific implementation of fdydp
+     * @brief Model-specific implementation of fdydp: the nonzero entries of
+     * one row (observable) of the derivative of the observables w.r.t. the
+     * model parameters
      *
-     * @param dydp partial derivative of observables y w.r.t. model parameters p
+     * `dydp` is stored with compressed rows (see fdydp_colptrs).
+     *
+     * @param dydp nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param x current state
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
-     * @param ip parameter index w.r.t. which the derivative is requested
      * @param w repeating elements vector
      * @param tcl total abundances for conservation laws
      * @param dtcldp Sensitivities of total abundances for conservation laws
@@ -427,16 +434,37 @@ class AbstractModel {
      * \f$
      */
     virtual void fdydp(
-        realtype* dydp, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, int ip, realtype const* w,
-        realtype const* tcl, realtype const* dtcldp, realtype const* spl,
-        realtype const* sspl
+        realtype* dydp, int iy, realtype t, realtype const* x,
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* w, realtype const* tcl, realtype const* dtcldp,
+        realtype const* spl, realtype const* sspl
     );
 
     /**
-     * @brief Model-specific implementation of fdydx
+     * @brief Model-specific implementation of fdydp, colptrs part (row
+     * pointers of the compressed rows)
      *
-     * @param dydx partial derivative of observables y w.r.t. model states x
+     * @param dydp sparse matrix to which colptrs will be written
+     */
+    virtual void fdydp_colptrs(SUNMatrixWrapper& dydp);
+
+    /**
+     * @brief Model-specific implementation of fdydp, rowvals part (column
+     * indices of the compressed rows)
+     *
+     * @param dydp sparse matrix to which rowvals will be written
+     */
+    virtual void fdydp_rowvals(SUNMatrixWrapper& dydp);
+
+    /**
+     * @brief Model-specific implementation of fdydx: the nonzero entries of
+     * one row (observable) of the derivative of the observables w.r.t. the
+     * model states
+     *
+     * `dydx` is stored with compressed rows (see fdydx_colptrs).
+     *
+     * @param dydx nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param x current state
      * @param p parameter vector
@@ -445,9 +473,26 @@ class AbstractModel {
      * @param w repeating elements vector
      */
     virtual void fdydx(
-        realtype* dydx, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* w
+        realtype* dydx, int iy, realtype t, realtype const* x,
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* w
     );
+
+    /**
+     * @brief Model-specific implementation of fdydx, colptrs part (row
+     * pointers of the compressed rows)
+     *
+     * @param dydx sparse matrix to which colptrs will be written
+     */
+    virtual void fdydx_colptrs(SUNMatrixWrapper& dydx);
+
+    /**
+     * @brief Model-specific implementation of fdydx, rowvals part (column
+     * indices of the compressed rows)
+     *
+     * @param dydx sparse matrix to which rowvals will be written
+     */
+    virtual void fdydx_rowvals(SUNMatrixWrapper& dydx);
 
     /**
      * @brief Model-specific implementation of fz
@@ -459,10 +504,11 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void
     fz(realtype* z, int ie, realtype t, realtype const* x, realtype const* p,
-       realtype const* k, realtype const* h);
+       realtype const* k, realtype const* h, realtype const* tcl);
 
     /**
      * @brief Model-specific implementation of fsz
@@ -492,10 +538,11 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void
     frz(realtype* rz, int ie, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h);
+        realtype const* k, realtype const* h, realtype const* tcl);
 
     /**
      * @brief Model-specific implementation of fsrz
@@ -526,11 +573,14 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip parameter index w.r.t. which the derivative is requested
      */
     virtual void fdzdp(
         realtype* dzdp, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h, int ip
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl, realtype const* dtcldp, int ip
     );
 
     /**
@@ -544,10 +594,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdzdx(
         realtype* dzdx, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -560,10 +612,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdzdt(
         realtype* dzdt, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -577,11 +631,14 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip parameter index w.r.t. which the derivative is requested
      */
     virtual void fdrzdp(
         realtype* drzdp, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h, int ip
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl, realtype const* dtcldp, int ip
     );
 
     /**
@@ -594,10 +651,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdrzdx(
         realtype* drzdx, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -609,6 +668,7 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      * @param ie event index
      * @param xdot new model right hand side
      * @param xdot_eval model right hand side at `x_eval`
@@ -616,8 +676,8 @@ class AbstractModel {
      */
     virtual void fdeltax(
         realtype* deltax, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, int ie, realtype const* xdot,
-        realtype const* xdot_eval, realtype const* x_eval
+        realtype const* k, realtype const* h, realtype const* tcl, int ie,
+        realtype const* xdot, realtype const* xdot_eval, realtype const* x_eval
     );
 
     /**
@@ -639,6 +699,7 @@ class AbstractModel {
      * @param sx_eval state sensitivity at `x_eval`
      * @param stau event-time sensitivity
      * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param x_eval state at which the event assignments are evaluated
      */
     virtual void fdeltasx(
@@ -646,7 +707,8 @@ class AbstractModel {
         realtype const* k, realtype const* h, realtype const* w, int ip, int ie,
         realtype const* xdot, realtype const* xdot_eval,
         realtype const* xdot_pre, realtype const* sx, realtype const* sx_eval,
-        realtype const* stau, realtype const* tcl, realtype const* x_eval
+        realtype const* stau, realtype const* tcl, realtype const* dtcldp,
+        realtype const* x_eval
     );
 
     /**
@@ -742,6 +804,8 @@ class AbstractModel {
      * @param k constant vector
      * @param h Heaviside vector
      * @param dx time derivative of state (DAE only)
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip sensitivity index
      * @param ie event index
      * @param x_eval state at which the event assignments are evaluated
@@ -749,8 +813,9 @@ class AbstractModel {
      */
     virtual void fdeltaqB(
         realtype* deltaqB, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* dx, int ip,
-        int ie, realtype const* x_eval, realtype const* xB
+        realtype const* k, realtype const* h, realtype const* dx,
+        realtype const* tcl, realtype const* dtcldp, int ip, int ie,
+        realtype const* x_eval, realtype const* xB
     );
 
     /**
@@ -795,8 +860,8 @@ class AbstractModel {
     virtual void fdtaudp(
         realtype* dtaudp, realtype t, realtype const* x, realtype const* p,
         realtype const* k, realtype const* h, realtype const* w,
-        realtype const* dx, realtype const* tcl, realtype const* dtcldp,
-        int ip, int ie
+        realtype const* dx, realtype const* tcl, realtype const* dtcldp, int ip,
+        int ie
     );
 
     /**
@@ -814,19 +879,39 @@ class AbstractModel {
     );
 
     /**
-     * @brief Model-specific implementation of fdsigmaydp
+     * @brief Model-specific implementation of fdsigmaydp: the nonzero entries
+     * of one row (sigma) of the partial derivative of the standard deviations
+     * of the measurements w.r.t. the model parameters
      *
-     * @param dsigmaydp partial derivative of standard deviation of measurements
+     * `dsigmaydp` is stored with compressed rows (see fdsigmaydp_colptrs).
+     *
+     * @param dsigmaydp nonzero entries of row `iy`
+     * @param iy observable index
      * @param t current time
      * @param p parameter vector
      * @param k constant vector
      * @param y model output at timepoint t
-     * @param ip sensitivity index
      */
     virtual void fdsigmaydp(
-        realtype* dsigmaydp, realtype t, realtype const* p, realtype const* k,
-        realtype const* y, int ip
+        realtype* dsigmaydp, int iy, realtype t, realtype const* p,
+        realtype const* k, realtype const* y
     );
+
+    /**
+     * @brief Model-specific implementation of fdsigmaydp, colptrs part (row
+     * pointers of the compressed rows)
+     *
+     * @param dsigmaydp sparse matrix to which colptrs will be written
+     */
+    virtual void fdsigmaydp_colptrs(SUNMatrixWrapper& dsigmaydp);
+
+    /**
+     * @brief Model-specific implementation of fdsigmaydp, rowvals part
+     * (column indices of the compressed rows)
+     *
+     * @param dsigmaydp sparse matrix to which rowvals will be written
+     */
+    virtual void fdsigmaydp_rowvals(SUNMatrixWrapper& dsigmaydp);
     /**
      * @brief Model-specific implementation of fsigmay
      *

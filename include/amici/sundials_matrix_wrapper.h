@@ -426,18 +426,22 @@ class SUNMatrixWrapper {
      * @brief Perform transposed matrix vector multiplication c += A^T*b, or
      * c += A[:,cols]^T*b
      *
-     * Only implemented for sparse matrices in CSC format. Entries of A in rows
-     * for which `b` is zero are skipped, as for structural zeros of A. Thus,
-     * non-finite values in those rows do not propagate to `c`.
+     * Only implemented for sparse matrices in CSC format. All entries of A
+     * are used, also where `b` is zero: a non-finite entry of A always gives
+     * a non-finite result. Rows of A can be left out with `use_rows`, as if
+     * they were structurally zero. Non-finite values in these rows do not
+     * propagate to `c`.
      *
      * @param c output vector (length: number of columns, or of `cols` if
      * given), may already contain values
      * @param b multiplication vector (length: number of rows)
      * @param cols columns of A to multiply with (all columns if empty)
+     * @param use_rows for each row of A, whether its entries are used (length:
+     * number of rows; all rows are used if empty)
      */
     void transpose_multiply(
         gsl::span<realtype> c, gsl::span<realtype const> b,
-        gsl::span<int const> cols = {}
+        gsl::span<int const> cols = {}, gsl::span<char const> use_rows = {}
     ) const;
 
     /**
@@ -463,6 +467,22 @@ class SUNMatrixWrapper {
     void multiply(
         gsl::span<realtype> c, gsl::span<realtype const> b,
         gsl::span<int const> cols, bool transpose
+    ) const;
+
+    /**
+     * @brief Add this sparse matrix to a dense matrix:
+     * dense[:, column_map[j]] += A[:, j]
+     *
+     * Takes time proportional to the number of index pointers and nonzero
+     * entries.
+     *
+     * @param dense dense matrix with `rows()` rows as a column-major array,
+     * e.g., of a `std::vector`; values are added
+     * @param column_map column of `dense` for each column of this matrix, or
+     * a negative value to skip that column; the identity if empty
+     */
+    void add_to_dense(
+        gsl::span<realtype> dense, gsl::span<int const> column_map = {}
     ) const;
 
     /**
@@ -757,10 +777,12 @@ namespace gsl {
 /**
  * @brief Create span from SUNMatrix
  *
- * @param m SUNMatrix
+ * @param m SUNMatrix (may be `nullptr`, for an empty matrix)
  * @return Created span
  */
 inline span<amici::realtype> make_span(SUNMatrix const m) {
+    if (!m)
+        return {};
     switch (SUNMatGetID(m)) {
     case SUNMATRIX_DENSE:
         return span(SM_DATA_D(m), SM_LDATA_D(m));

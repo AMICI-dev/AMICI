@@ -373,6 +373,9 @@ class SbmlImporter:
             ``True`` when using the Newton algorithm to compute steadystate
             sensitivities.
             Conservation laws for constant species are enabled by default.
+            For models with events, piecewise or Heaviside functions,
+            only constant species that are not changed by event assignments
+            are eliminated.
             Support for conservation laws for non-constant species is
             experimental and may be enabled by setting an environment variable
             ``AMICI_EXPERIMENTAL_SBML_NONCONST_CLS`` to either ``demartino``
@@ -549,6 +552,8 @@ class SbmlImporter:
             ``True`` when using the Newton algorithm to compute steadystate
             sensitivities.
             Conservation laws for constant species are enabled by default.
+            For models with events, piecewise or Heaviside functions,
+            conservation laws are not supported and are turned off.
             Support for conservation laws for non-constant species is
             experimental and may be enabled by setting an environment variable
             ``AMICI_EXPERIMENTAL_SBML_NONCONST_CLS`` to either ``demartino``
@@ -634,6 +639,7 @@ class SbmlImporter:
             simplify=simplify,
             cache_simplify=cache_simplify,
             hybridization=hybridization,
+            _jax=True,
         )
 
         exporter = ODEExporter(
@@ -691,10 +697,16 @@ class SbmlImporter:
         cache_simplify: bool = False,
         hardcode_symbols: Sequence[str] = None,
         hybridization: dict = None,
+        _jax: bool = False,
     ) -> DEModel:
         """Generate a DEModel from this SBML model.
 
         See :py:func:`sbml2amici` for parameters.
+
+        :param _jax:
+            Whether the model is generated for the JAX backend. Temporary,
+            until the JAX backend supports conservation laws in models with
+            events.
         """
         fixed_parameters = list(fixed_parameters) if fixed_parameters else []
 
@@ -711,21 +723,29 @@ class SbmlImporter:
             hardcode_symbols=hardcode_symbols,
         )
 
-        if (
+        has_discontinuities = bool(
             self._symbols.get(SymbolId.EVENT, False)
             or any(
                 x["value"].has(sp.Heaviside, sp.Piecewise)
                 for x in self._symbols[SymbolId.EXPRESSION].values()
             )
             or self._flux_vector.has(sp.Heaviside, sp.Piecewise)
-        ):
-            if compute_conservation_laws:
+        )
+        if compute_conservation_laws and has_discontinuities:
+            if _jax:
                 logger.warning(
-                    "Conservation laws are currently not supported for models "
-                    "with events, piecewise or Heaviside functions, "
+                    "Conservation laws are currently not supported for JAX "
+                    "models with events, piecewise or Heaviside functions, "
                     "and will be turned off."
                 )
-            compute_conservation_laws = False
+                compute_conservation_laws = False
+            elif _get_non_const_conservation_law_algorithm() is not None:
+                logger.warning(
+                    "Conservation laws for non-constant species are "
+                    "currently not supported for models with events, "
+                    "piecewise or Heaviside functions, and will be turned "
+                    "off. Constant species are still eliminated."
+                )
 
         self._process_observation_model(observation_model)
         self._replace_compartments_with_volumes()
@@ -802,7 +822,9 @@ class SbmlImporter:
             )
 
         if compute_conservation_laws:
-            self._process_conservation_laws(ode_model)
+            self._process_conservation_laws(
+                ode_model, moieties=not has_discontinuities
+            )
 
         if hybridization:
             ode_model._process_hybridization(hybridization)
@@ -811,7 +833,7 @@ class SbmlImporter:
         self._process_sbml_rate_of(ode_model)
 
         # fill in 'self._sym' based on prototypes and components in ode_model
-        ode_model.generate_basic_variables()
+        ode_model.finalize()
 
         return ode_model
 
@@ -1001,21 +1023,8 @@ class SbmlImporter:
         Populate self.local_symbols with pure symbol definitions that do not
         depend on any other symbol.
         """
-
-        special_symbols_and_funs = {
-            # oo is sympy infinity
-            "INF": sp.oo,
-            "NaN": sp.nan,
-            "rem": sp.Mod,
-            "time": sbml_time_symbol,
-            # SBML L3 explicitly defines this value, which is not equal
-            # to the most recent SI definition.
-            "avogadro": sp.Float(6.02214179e23),
-            "exponentiale": sp.E,
-            "log10": lambda x: sp.log(x, 10),
-        }
-        for s, v in special_symbols_and_funs.items():
-            self._add_local_symbol(s, v)
+        # `time` in expression strings (e.g., observable formulas)
+        self._add_local_symbol("time", sbml_time_symbol)
 
         for c in itt.chain(
             self.sbml_model.getListOfSpecies(),
@@ -1082,6 +1091,12 @@ class SbmlImporter:
         :param value:
             local symbol value
         """
+        if key == "time" and key in self._local_symbols:
+            raise SBMLException(
+                "AMICI does not support SBML elements or measurement "
+                "channels with ID `time`. This can be fixed by renaming "
+                "them."
+            )
         if key in self._local_symbols.keys():
             raise SBMLException(
                 f"AMICI tried to add a local symbol {key} with value {value}, "
@@ -1091,11 +1106,13 @@ class SbmlImporter:
                 f"invalid SBML. This can be fixed by renaming "
                 f"the elements with SId {key}."
             )
-        if key in {"True", "False", "true", "false", "pi"}:
+        if key in {"True", "False"}:
+            # Python keywords can't be used as names in expression strings.
+            #  Other keywords fail to parse, but these silently give booleans.
             raise SBMLException(
-                f"AMICI tried to add a local symbol {key} with value {value}, "
-                f"but {key} is a reserved symbol in AMICI. This can be fixed "
-                f"by renaming the element with SId {key}."
+                "AMICI does not support SBML elements or measurement "
+                f"channels with ID `{key}`. This can be fixed by renaming "
+                "them."
             )
         self._local_symbols[key] = value
 
@@ -2681,12 +2698,18 @@ class SbmlImporter:
 
         return sym_math
 
-    def _process_conservation_laws(self, ode_model: DEModel) -> None:
+    def _process_conservation_laws(
+        self, ode_model: DEModel, moieties: bool = True
+    ) -> None:
         """
         Find conservation laws in reactions and species.
 
         :param ode_model:
             :class:`DEModel` object with basic definitions
+        :param moieties:
+            Whether to compute conservation laws for non-constant species
+            (if enabled, see `_get_non_const_conservation_law_algorithm`).
+            Otherwise, only constant species are eliminated.
         """
         conservation_laws = []
 
@@ -2695,7 +2718,10 @@ class SbmlImporter:
             ode_model, conservation_laws, self._make_derived_name_unique
         )
         # Non-constant species processed here
-        if _get_non_const_conservation_law_algorithm() is not None:
+        if (
+            moieties
+            and _get_non_const_conservation_law_algorithm() is not None
+        ):
             species_solver = list(
                 set(
                     self._add_conservation_for_non_constant_species(
@@ -3799,7 +3825,7 @@ def _add_conservation_for_constant_species(
 
     # iterate over species, find constant ones
     for ix in reversed(range(len(ode_model._differential_states))):
-        if ode_model.state_is_constant(ix):
+        if ode_model.state_is_eliminable_constant(ix):
             # dont use sym('x') here since conservation laws need to be
             # added before symbols are generated
             target_state = ode_model._differential_states[ix].get_sym()

@@ -1016,22 +1016,22 @@ void write_solver_settings_to_hdf5(
         file.getId(), hdf5Location.c_str(), "rtol", &dbuffer, 1
     );
 
-    dbuffer = solver.get_absolute_tolerance_fsa();
+    dbuffer = solver.get_absolute_tolerance_fsa_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "atol_fsa", &dbuffer, 1
     );
 
-    dbuffer = solver.get_relative_tolerance_fsa();
+    dbuffer = solver.get_relative_tolerance_fsa_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "rtol_fsa", &dbuffer, 1
     );
 
-    dbuffer = solver.get_absolute_tolerance_b();
+    dbuffer = solver.get_absolute_tolerance_b_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "atolB", &dbuffer, 1
     );
 
-    dbuffer = solver.get_relative_tolerance_b();
+    dbuffer = solver.get_relative_tolerance_b_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "rtolB", &dbuffer, 1
     );
@@ -1051,12 +1051,12 @@ void write_solver_settings_to_hdf5(
         file.getId(), hdf5Location.c_str(), "ss_tol_factor", &dbuffer, 1
     );
 
-    dbuffer = solver.get_absolute_tolerance_steady_state();
+    dbuffer = solver.get_absolute_tolerance_steady_state_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "ss_atol", &dbuffer, 1
     );
 
-    dbuffer = solver.get_relative_tolerance_steady_state();
+    dbuffer = solver.get_relative_tolerance_steady_state_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "ss_rtol", &dbuffer, 1
     );
@@ -1066,12 +1066,12 @@ void write_solver_settings_to_hdf5(
         file.getId(), hdf5Location.c_str(), "ss_tol_sensi_factor", &dbuffer, 1
     );
 
-    dbuffer = solver.get_absolute_tolerance_steady_state_sensi();
+    dbuffer = solver.get_absolute_tolerance_steady_state_sensi_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "ss_atol_sensi", &dbuffer, 1
     );
 
-    dbuffer = solver.get_relative_tolerance_steady_state_sensi();
+    dbuffer = solver.get_relative_tolerance_steady_state_sensi_raw();
     H5LTset_attribute_double(
         file.getId(), hdf5Location.c_str(), "ss_rtol_sensi", &dbuffer, 1
     );
