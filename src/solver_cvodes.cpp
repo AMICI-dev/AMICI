@@ -17,9 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
-#include <iterator>
 #include <limits>
-#include <span>
 #include <sstream>
 
 #define ZERO SUN_RCONST(0.0)
@@ -27,54 +25,6 @@
 #define FOUR SUN_RCONST(4.0)
 
 namespace amici {
-
-namespace {
-
-/**
- * @brief The data points of the forward solution stored for adjoint
- * sensitivity analysis, if those of the last check point are available.
- *
- * This is the case after forward integration and remains so during
- * backward integration, unless the backward problems are integrated into an
- * earlier check point. All data points are kept in a single check point,
- * unless more than `maxsteps` steps were taken (see `CVodeSolver::adj_init`).
- *
- * @param cv_mem CVODES memory of the forward problem
- * @return Data points, ordered by time, or an empty span
- */
-std::span<CVdtpntMem const> last_check_point_data(CVodeMem const cv_mem) {
-    auto const ca_mem = cv_mem->cv_adj_mem;
-    if (ca_mem == nullptr || ca_mem->ck_mem == nullptr
-        || ca_mem->ca_ckpntData != ca_mem->ck_mem)
-        return {};
-    // `CVodeF` sets `ca_np` only when it returns. The data points stored by
-    // `reInit_post_process` and `store_post_discontinuity_point` are counted
-    // as steps.
-    return {
-        ca_mem->dt_mem,
-        static_cast<std::size_t>(cv_mem->cv_nst % ca_mem->ca_nsteps + 1)
-    };
-}
-
-/**
- * @brief Whether the forward solution is discontinuous at time `t`, i.e.,
- * whether there are data points before and after a discontinuity at `t`
- * (see `CVodeSolver::store_pre_discontinuity_point`).
- * @param points Data points, ordered by time
- * @param t Time
- * @return Whether `t` is a discontinuity
- */
-bool is_discontinuity(
-    std::span<CVdtpntMem const> const points, realtype const t
-) {
-    auto const it = std::ranges::lower_bound(
-        points, t, std::ranges::less{}, [](CVdtpntMem const p) { return p->t; }
-    );
-    return std::distance(it, points.end()) >= 2 && (*it)->t == t
-           && (*std::next(it))->t == t;
-}
-
-} // namespace
 
 // Ensure AMICI options and return codes are in sync with SUNDIALS
 static_assert((int)InternalSensitivityMethod::simultaneous == CV_SIMULTANEOUS);
@@ -292,6 +242,91 @@ void allocate_adj_data_points_when_stored(CVodeMem const cv_mem) {
     ca_mem->ca_IMmalloc = adj_data_malloc;
     ca_mem->ca_IMfree = adj_data_free;
     ca_mem->ca_IMstore = adj_data_store;
+}
+
+/*
+ * Interpolation of the forward solution at its discontinuities.
+ *
+ * At a discontinuity, two data points with the same time hold the forward
+ * solution before and after the discontinuity (see
+ * `CVodeSolver::store_post_discontinuity_point`). Backward problems that are
+ * integrated to a discontinuity must be evaluated with the solution after
+ * the discontinuity there, and backward problems that are integrated from a
+ * discontinuity with the solution before it.
+ *
+ * CVODES interpolates the forward solution between two consecutive data
+ * points: those of the previous interpolation, if the time is not outside
+ * of their interval, and otherwise those whose interval contains the time or
+ * ends at it (`CVAfindIndex` in cvodea.c). At a discontinuity, the result
+ * thus depends on the previous interpolation. CVODES calls the function that
+ * interpolates through a pointer in its adjoint memory, as it does for those
+ * that store the data points. The function below replaces it.
+ */
+
+/**
+ * The CVODES functions that interpolate the forward solution, by
+ * interpolation type. They are internal to CVODES and taken from its adjoint
+ * memory.
+ */
+std::atomic<cvaIMGetYFn> cvodes_get_hermite{nullptr};
+std::atomic<cvaIMGetYFn> cvodes_get_polynomial{nullptr};
+
+/**
+ * Times of discontinuities of the forward solution at which the backward
+ * problems that are integrated in this thread are evaluated with the forward
+ * solution before and after the discontinuity, respectively (NaN: none).
+ */
+struct AdjSolutionSides {
+    /** time that the backward problems are integrated from */
+    realtype before{std::numeric_limits<realtype>::quiet_NaN()};
+    /** time that the backward problems are integrated to */
+    realtype after{std::numeric_limits<realtype>::quiet_NaN()};
+};
+thread_local AdjSolutionSides adj_solution_sides;
+
+/**
+ * @brief Interpolate the forward solution, on the side of a discontinuity
+ * given by `adj_solution_sides` (wraps `CVAhermiteGetY` and
+ * `CVApolynomialGetY`).
+ * @param cv_mem CVODES memory
+ * @param t time
+ * @param y forward solution
+ * @param yS forward sensitivities, or nullptr
+ * @return CV_SUCCESS, or the error of the CVODES function
+ */
+int adj_data_get(
+    CVodeMem const cv_mem, sunrealtype const t, N_Vector const y,
+    N_Vector* const yS
+) {
+    auto const& get = cv_mem->cv_adj_mem->ca_IMtype == CV_HERMITE
+                          ? cvodes_get_hermite
+                          : cvodes_get_polynomial;
+    auto const& sides = adj_solution_sides;
+    if (t == sides.before || t == sides.after) {
+        // Interpolating at the next representable time on the respective
+        // side selects the data points on that side. `t` is at the end of
+        // their interval, so that they are used for `t`, too.
+        constexpr auto inf = std::numeric_limits<realtype>::infinity();
+        auto const t_side = std::nextafter(t, t == sides.before ? -inf : inf);
+        if (auto const status = get.load()(cv_mem, t_side, y, yS);
+            status != CV_SUCCESS)
+            return status;
+    }
+    return get.load()(cv_mem, t, y, yS);
+}
+
+/**
+ * @brief Interpolate the forward solution with `adj_data_get`.
+ * @param cv_mem CVODES memory for which `CVodeAdjInit` was called
+ */
+void select_adj_solution_side_at_discontinuities(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    if (ca_mem->ca_IMget == adj_data_get)
+        return;
+    auto& get = ca_mem->ca_IMtype == CV_HERMITE ? cvodes_get_hermite
+                                                : cvodes_get_polynomial;
+    get.store(ca_mem->ca_IMget);
+    ca_mem->ca_IMget = adj_data_get;
 }
 
 } // namespace
@@ -987,6 +1022,7 @@ void CVodeSolver::store_post_discontinuity_point() const {
     // for which the forward solution can be interpolated. As in `CVodeF`.
     ca_mem->ck_mem->ck_t1 = cv_mem->cv_tn;
     ca_mem->ca_tfinal = cv_mem->cv_tn;
+    add_adj_discontinuity(cv_mem->cv_tn);
 }
 
 void CVodeSolver::reinit(
@@ -1042,17 +1078,7 @@ void CVodeSolver::reinit_b(
     );
     if (solver_was_called_B_)
         force_reinit_postprocess_B_ = true;
-    // Below a discontinuity of the forward solution, start from the next
-    // representable time below it (see `solve_b`)
-    cv_memB->cv_tn
-        = is_discontinuity(
-              last_check_point_data(
-                  static_cast<CVodeMem>(solver_memory_.get())
-              ),
-              tB0
-          )
-              ? std::nextafter(tB0, -std::numeric_limits<realtype>::infinity())
-              : tB0;
+    cv_memB->cv_tn = tB0;
     xB_.copy(yyB0);
     reset_state(cv_memB, xB_.get_nvector());
 }
@@ -1162,10 +1188,11 @@ void CVodeSolver::adj_init() const {
             solver_memory_.get(), static_cast<int>(maxsteps_ + 1),
             static_cast<int>(interp_type_)
         );
-        if (status == CV_SUCCESS)
-            allocate_adj_data_points_when_stored(
-                static_cast<CVodeMem>(solver_memory_.get())
-            );
+        if (status == CV_SUCCESS) {
+            auto const cv_mem = static_cast<CVodeMem>(solver_memory_.get());
+            allocate_adj_data_points_when_stored(cv_mem);
+            select_adj_solution_side_at_discontinuities(cv_mem);
+        }
         set_adj_init_done();
     }
     if (status != CV_SUCCESS)
@@ -1281,50 +1308,51 @@ int CVodeSolver::solve_f(
 
 void CVodeSolver::solve_b(realtype const tBout, int const itaskB) const {
     auto const cv_mem = static_cast<CVodeMem>(solver_memory_.get());
-    auto const points = last_check_point_data(cv_mem);
-    int status;
-    if (points.empty() || tBout < points.front()->t) {
-        // The backward problems leave the last check point. `CVodeB` provides
-        // the forward data of the earlier check points.
-        if (force_reinit_postprocess_B_)
-            reinit_post_process_b(tBout);
-        status = CVodeB(solver_memory_.get(), tBout, itaskB);
-    } else {
-        // `CVodeB` would integrate the backward problems up to the start of
-        // the check point and interpolate the solution at `tBout`. Stop at
-        // `tBout` instead: steps past a discontinuity of the forward solution
-        // would evaluate the backward problem with the forward solution on
-        // the other side of it, and the error test may then prevent any step
-        // from reaching it. Exactly at a discontinuity, CVODES interpolates
-        // the forward solution before it, so stop at the next representable
-        // time above it instead, and start below it from the next
-        // representable time below it (see `reinit_b`).
-        auto const tstop
-            = is_discontinuity(points, tBout)
-                  ? std::nextafter(
-                        tBout, std::numeric_limits<realtype>::infinity()
-                    )
-                  : tBout;
-        if (force_reinit_postprocess_B_)
-            reinit_post_process_b(tstop);
-        // As in `CVodeB`, which also sets the current backward problem for
-        // the wrapper functions and the time for `CVodeGetB`
-        auto const ca_mem = cv_mem->cv_adj_mem;
-        status = CV_SUCCESS;
-        for (auto cvB_mem = ca_mem->cvB_mem; cvB_mem != nullptr;
-             cvB_mem = cvB_mem->cv_next) {
-            ca_mem->ca_bckpbCrt = cvB_mem;
-            status = CVodeSetStopTime(cvB_mem->cv_mem, tstop);
-            if (status != CV_SUCCESS)
-                throw CvodeException(status, "CVodeSetStopTime");
-            realtype tBret;
-            status
-                = CVode(cvB_mem->cv_mem, tstop, cvB_mem->cv_y, &tBret, itaskB);
-            cvB_mem->cv_tout = tBret;
-            if (status < 0)
-                break;
-        }
+    auto const ca_mem
+        = cv_mem->cv_adjMallocDone == SUNTRUE ? cv_mem->cv_adj_mem : nullptr;
+    auto const cvB_mem = ca_mem ? ca_mem->cvB_mem : nullptr;
+
+    // Evaluate the backward problems with the forward solution before a
+    // discontinuity at the time they are integrated from, and after a
+    // discontinuity at the time they are integrated to (see `adj_data_get`).
+    if (cvB_mem) {
+        auto const [before, after]
+            = get_adj_discontinuities(cvB_mem->cv_mem->cv_tn, tBout);
+        adj_solution_sides = {.before = before, .after = after};
     }
+    auto const t_disc = adj_solution_sides.after;
+
+    // `CVodeB` integrates the backward problems to `tBout` by steps that may
+    // go beyond it, up to the start of the check point that holds the
+    // forward solution, and interpolates their solution at `tBout`. A step
+    // beyond a discontinuity of the forward solution would evaluate the
+    // backward problems with the forward solution on the other side of it,
+    // and the error test may then prevent any step from reaching `tBout`.
+    // For this call, let the check point start at the discontinuity, so
+    // that `CVodeB` stops there, and have CVODES return the solution at the
+    // stop time, instead of that at the end of the last step, which is only
+    // within rounding distance of it (see `CVodeSetInterpolateStopTime`).
+    auto const ck_mem = ca_mem ? ca_mem->ck_mem : nullptr;
+    bool const stop_at_disc = itaskB == CV_NORMAL && ck_mem
+                              && ck_mem == ca_mem->ca_ckpntData
+                              && t_disc > ck_mem->ck_t0;
+    auto const ck_t0 = ck_mem ? ck_mem->ck_t0 : t_disc;
+    auto const set_stop_at_disc = [&](bool const stop) {
+        ck_mem->ck_t0 = stop ? t_disc : ck_t0;
+        for (auto b = cvB_mem; b; b = b->cv_next)
+            b->cv_mem->cv_tstopinterp = stop ? SUNTRUE : SUNFALSE;
+    };
+    auto const restore = gsl::finally([&] {
+        adj_solution_sides = {};
+        if (stop_at_disc)
+            set_stop_at_disc(false);
+    });
+    if (stop_at_disc)
+        set_stop_at_disc(true);
+
+    if (force_reinit_postprocess_B_)
+        reinit_post_process_b(tBout);
+    int status = CVodeB(solver_memory_.get(), tBout, itaskB);
     // This does not seem to be documented, but CVodeB may also return
     // CV_TSTOP_RETURN
     // https://github.com/LLNL/sundials/issues/580

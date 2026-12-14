@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace amici {
 
@@ -1963,6 +1965,30 @@ class Solver {
     bool get_adj_init_done() const;
 
     /**
+     * @brief Record a discontinuity of the forward solution for which the
+     * solution before and after the discontinuity are both stored for
+     * adjoint sensitivity analysis.
+     *
+     * @param t time of the discontinuity
+     */
+    void add_adj_discontinuity(realtype t) const;
+
+    /**
+     * @brief Get the discontinuities of the stored forward solution at the
+     * ends of the time interval over which the backward problems are
+     * integrated.
+     *
+     * @param tB time that the backward problems are integrated from
+     * @param tBout time that the backward problems are integrated to
+     * @return `tB`, if the forward solution is discontinuous there, and the
+     * time of the last discontinuity of the forward solution that is not
+     * later than `tBout`, i.e., `tBout` itself or the first discontinuity
+     * that integration beyond `tBout` would reach (NaN if there is none)
+     */
+    std::pair<realtype, realtype>
+    get_adj_discontinuities(realtype tB, realtype tBout) const;
+
+    /**
      * @brief checks whether memory for the backward problem has been allocated
      *
      * @param which adjoint problem index
@@ -2220,6 +2246,13 @@ class Solver {
 
     /** flag to force reInitPostProcessB before next call to solveB */
     mutable bool force_reinit_postprocess_B_{false};
+
+    /**
+     * Times of the discontinuities of the forward solution that is stored
+     * for adjoint sensitivity analysis, in increasing order (see
+     * add_adj_discontinuity())
+     */
+    mutable std::vector<realtype> adj_discontinuities_;
 
     /**
      * Buffer for the root directions (see apply_root_directions()),
