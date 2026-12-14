@@ -255,11 +255,13 @@ struct FwdSimWorkspace {
     FwdSimWorkspace(
         gsl::not_null<Model*> const& model, gsl::not_null<Solver*> solver
     )
-        : sol(NAN, model->nx_solver, model->nplist(), solver->get_sun_context())
+        : sol(NAN, model->nx_solver, nplist_sensi(*model, *solver),
+              solver->get_sun_context())
         , xdot(model->nx_solver, solver->get_sun_context())
         , xdot_at_trigger(model->nx_solver, solver->get_sun_context())
-        , sdx(model->nx_solver, model->nplist(), solver->get_sun_context())
-        , stau(model->nplist())
+        , sdx(model->nx_solver, nplist_sensi(*model, *solver),
+              solver->get_sun_context())
+        , stau(nplist_sensi(*model, *solver))
         , roots_found(model->ne, 0)
         , rval_tmp(gsl::narrow<decltype(rval_tmp)::size_type>(model->ne), 0.0)
         , nroots(gsl::narrow<decltype(nroots)::size_type>(model->ne), 0)
@@ -270,7 +272,25 @@ struct FwdSimWorkspace {
         , n_slope_flips(model->ne, 0)
 
     {}
-    /** Current solution state */
+
+    /**
+     * @brief Number of sensitivity parameters of the workspace sensitivity
+     * arrays.
+     *
+     * Without sensitivities, the sensitivity arrays are left empty to avoid
+     * copying them for every stored state.
+     *
+     * @param model Model instance
+     * @param solver Solver instance
+     * @return `model.nplist()` if sensitivities are computed, 0 otherwise
+     */
+    static int nplist_sensi(Model const& model, Solver const& solver) {
+        return solver.get_sensitivity_order() >= SensitivityOrder::first
+                   ? model.nplist()
+                   : 0;
+    }
+
+    /** Current solution state (`sx`: nx_solver x nplist_sensi) */
     SolutionState sol;
 
     /** time derivative state vector (dimension: nx_solver) */
@@ -281,10 +301,10 @@ struct FwdSimWorkspace {
     AmiVector xdot_at_trigger;
 
     /** differential sensitivity state vector array
-     * (dimension: nx_cl x nplist, row-major) */
+     * (dimension: nx_solver x nplist_sensi, row-major) */
     AmiVectorArray sdx;
 
-    /** sensitivity of the event timepoint (dimension: nplist) */
+    /** sensitivity of the event timepoint (dimension: nplist_sensi) */
     std::vector<realtype> stau;
 
     /**
