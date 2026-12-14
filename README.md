@@ -38,12 +38,12 @@ constrained optimization problems.
   <img src="https://codecov.io/gh/AMICI-dev/AMICI/branch/main/graph/badge.svg" alt="Code coverage"></a>
 <a href="https://sonarcloud.io/dashboard?id=ICB-DCM_AMICI&branch=main">
   <img src="https://sonarcloud.io/api/project_badges/measure?project=ICB-DCM_AMICI&metric=sqale_index" alt="SonarCloud technical debt"></a>
-<a href="https://zenodo.org/badge/latestdoi/43677177">
-  <img src="https://zenodo.org/badge/43677177.svg" alt="Zenodo DOI"></a>
+<a href="https://doi.org/10.5281/zenodo.597928">
+  <img src="https://zenodo.org/badge/DOI/10.5281/zenodo.597928.svg" alt="Zenodo DOI"></a>
 <a href="https://amici.readthedocs.io/en/latest/?badge=latest">
  <img src="https://readthedocs.org/projects/amici/badge/?version=latest" alt="ReadTheDocs status"></a>
-<a href="https://bestpractices.coreinfrastructure.org/projects/3780">
-  <img src="https://bestpractices.coreinfrastructure.org/projects/3780/badge" alt="coreinfrastructure bestpractices badge"></a>
+<a href="https://www.bestpractices.dev/projects/3780">
+  <img src="https://www.bestpractices.dev/projects/3780/badge" alt="OpenSSF best practices badge"></a>
 
 ## Features
 
@@ -116,7 +116,7 @@ with AMICI:
 ## Publications
 
 **Citeable DOI for the latest AMICI release:**
-[![DOI](https://zenodo.org/badge/43677177.svg)](https://zenodo.org/badge/latestdoi/43677177)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.597928.svg)](https://doi.org/10.5281/zenodo.597928)
 
 There is a list of [publications using AMICI](https://amici.readthedocs.io/en/latest/references.html).
 If you used AMICI in your work, we are happy to include
