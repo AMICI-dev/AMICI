@@ -288,49 +288,49 @@ void IDASolver::root_init(int const ne) const {
 void IDASolver::set_dense_jac_fn() const {
     int status = IDASetJacFn(solver_memory_.get(), fJ);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDADlsSetDenseJacFn");
+        throw IDAException(status, "IDASetJacFn");
 }
 
 void IDASolver::set_sparse_jac_fn() const {
     int status = IDASetJacFn(solver_memory_.get(), fJSparse);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDASlsSetSparseJacFn");
+        throw IDAException(status, "IDASetJacFn");
 }
 
 void IDASolver::set_band_jac_fn() const {
     int status = IDASetJacFn(solver_memory_.get(), fJBand);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDADlsSetBandJacFn");
+        throw IDAException(status, "IDASetJacFn");
 }
 
 void IDASolver::set_jac_times_vec_fn() const {
     int status = IDASetJacTimes(solver_memory_.get(), nullptr, fJv);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDASpilsSetJacTimesVecFn");
+        throw IDAException(status, "IDASetJacTimes");
 }
 
 void IDASolver::set_dense_jac_fn_b(int const which) const {
     int status = IDASetJacFnB(solver_memory_.get(), which, fJB);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDADlsSetDenseJacFnB");
+        throw IDAException(status, "IDASetJacFnB");
 }
 
 void IDASolver::set_sparse_jac_fn_b(int const which) const {
     int status = IDASetJacFnB(solver_memory_.get(), which, fJSparseB);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDASlsSetSparseJacFnB");
+        throw IDAException(status, "IDASetJacFnB");
 }
 
 void IDASolver::set_band_jac_fn_b(int const which) const {
     int status = IDASetJacFnB(solver_memory_.get(), which, fJBandB);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDADlsSetBandJacFnB");
+        throw IDAException(status, "IDASetJacFnB");
 }
 
 void IDASolver::set_jac_times_vec_fn_b(int const which) const {
     int status = IDASetJacTimesB(solver_memory_.get(), which, nullptr, fJvB);
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDASpilsSetJacTimesVecFnB");
+        throw IDAException(status, "IDASetJacTimesB");
 }
 
 void IDASolver::set_sparse_jac_fn_ss() const {
@@ -404,7 +404,7 @@ void IDASolver::set_sens_ss_tolerances(
         solver_memory_.get(), rtol, const_cast<realtype*>(atol)
     );
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDASensEEtolerances");
+        throw IDAException(status, "IDASensSStolerances");
 }
 
 void IDASolver::set_sens_err_con(bool const error_corr) const {
@@ -863,7 +863,7 @@ void IDASolver::get_sens_dky(realtype const t, int const k) const {
         solver_memory_.get(), t, k, get_integrated_sensitivities(sx_).data()
     );
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDAGetSens");
+        throw IDAException(status, "IDAGetSensDky");
 }
 
 void IDASolver::get_b(int const which) const {
@@ -883,7 +883,7 @@ void IDASolver::get_dky_b(
         IDAGetAdjIDABmem(solver_memory_.get(), which), t, k, dky_.get_nvector()
     );
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDAGetB");
+        throw IDAException(status, "IDAGetDky");
 }
 void IDASolver::get_quad_b(int const which) const {
     realtype tDummy = 0;
@@ -906,7 +906,7 @@ void IDASolver::get_quad_dky_b(
         IDAGetAdjIDABmem(solver_memory_.get(), which), t, k, xQB_.get_nvector()
     );
     if (status != IDA_SUCCESS)
-        throw IDAException(status, "IDAGetB");
+        throw IDAException(status, "IDAGetQuadDky");
 }
 
 void IDASolver::get_quad_dky(realtype const t, int const k) const {

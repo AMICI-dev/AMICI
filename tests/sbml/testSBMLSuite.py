@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
+from amici.importers.sbml import SBMLException, SbmlImporter
 from amici.sim.sundials import (
     AMICI_SUCCESS,
     ExpData,
@@ -73,7 +74,7 @@ class CompiledCase:
     """A test case with its compiled model."""
 
     model_module: ModuleType
-    importer: amici.SbmlImporter
+    importer: SbmlImporter
     settings: CaseSettings
     #: Directory with the test case files
     case_dir: Path
@@ -96,7 +97,7 @@ def compiled_case(
             model_dir,
             generate_sensitivity_code=True,
         )
-    except amici.importers.sbml.SBMLException as err:
+    except SBMLException as err:
         # `pytest.skip` from inside a fixture correctly propagates as
         # SKIPPED to every dependent test, not as a fixture ERROR.
         pytest.skip(str(err))
@@ -280,11 +281,6 @@ def test_sbml_testsuite_case_sensitivity_forward(
         )
 
 
-@pytest.mark.filterwarnings(
-    # https://github.com/AMICI-dev/AMICI/issues/18
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
 def test_sbml_testsuite_case_sensitivity_adjoint(
     test_id: str, compiled_case: CompiledCase
 ) -> None:
@@ -307,11 +303,6 @@ def test_sbml_testsuite_case_sensitivity_adjoint(
     _run_sensitivity_check(case, test_id, check, jitter_seed=43)
 
 
-@pytest.mark.filterwarnings(
-    # https://github.com/AMICI-dev/AMICI/issues/18
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
 def test_sbml_testsuite_case_sensitivity_consistency(
     test_id: str, compiled_case: CompiledCase
 ) -> None:
@@ -346,12 +337,12 @@ def compile_model(
     test_id: str,
     model_dir: Path,
     generate_sensitivity_code: bool = False,
-) -> tuple[ModuleType, amici.SbmlImporter]:
+) -> tuple[ModuleType, SbmlImporter]:
     """Import the given test model."""
     model_dir.mkdir(parents=True, exist_ok=True)
 
     sbml_file = find_model_file(sbml_dir, test_id)
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     model_name = f"SBMLTest{test_id}"
     sbml_importer.sbml2amici(
@@ -536,13 +527,15 @@ def _run_sensitivity_check(
         # solver fails for models without states (CV_ILL_INPUT).
         sensi_solver = model.create_solver()
         apply_settings(case.settings, sensi_solver, model, test_id)
-        sensi_solver.set_absolute_tolerance(1e-16 * multiplier)
-        sensi_solver.set_relative_tolerance(1e-15 * multiplier)
-        sensi_solver.set_absolute_tolerance_b(1e-16 * multiplier)
-        sensi_solver.set_relative_tolerance_b(1e-15 * multiplier)
-        # Looser quadrature tolerances may silently corrupt the gradient
-        sensi_solver.set_absolute_tolerance_quadratures(1e-16)
-        sensi_solver.set_relative_tolerance_quadratures(1e-15)
+        sensi_solver.set_tolerances(
+            atol=1e-16 * multiplier,
+            rtol=1e-15 * multiplier,
+            atol_b=1e-16 * multiplier,
+            rtol_b=1e-15 * multiplier,
+            # Looser quadrature tolerances may silently corrupt the gradient
+            atol_quad=1e-16,
+            rtol_quad=1e-15,
+        )
         sensi_solver.set_sensitivity_order(SensitivityOrder.first)
         # The default (100 * forward max steps) lets failing backward
         # integrations run for minutes.

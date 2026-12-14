@@ -422,8 +422,7 @@ def simulate_splines(
 
     # Set solver options
     solver = amici_model.create_solver()
-    solver.set_relative_tolerance(rtol)
-    solver.set_absolute_tolerance(atol)
+    solver.set_tolerances(rtol=rtol, atol=atol)
     solver.set_max_steps(maxsteps)
     if not skip_sensitivity:
         solver.set_sensitivity_order(SensitivityOrder.first)

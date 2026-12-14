@@ -16,7 +16,13 @@ import pytest
 import sympy as sp
 from amici import import_model_module
 from amici.importers.antimony import antimony2amici, antimony2sbml
-from amici.importers.sbml import SBMLException, SbmlImporter, SymbolId, splines
+from amici.importers.sbml import (
+    SBMLException,
+    SbmlImporter,
+    SymbolId,
+    assignment_rules_to_observables,
+    splines,
+)
 from amici.importers.utils import (
     MeasurementChannel as MC,
 )
@@ -638,7 +644,7 @@ def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     #  is the conservation law total. Enable conservation laws for
     #  non-constant species, so that this is independent of the environment.
     monkeypatch.setenv("AMICI_EXPERIMENTAL_SBML_NONCONST_CLS", "1")
-    for compute_cls, unavailable in ((False, "A"), (True, "tcl_A")):
+    for compute_cls, unavailable in ((False, "A"), (True, "B, tcl_A")):
         # a state-dependent sigma that cannot be expressed in terms of the
         #  respective observable is rejected at import
         sbml_importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
@@ -678,8 +684,7 @@ def test_sigma_depending_on_assignment_rules(tempdir, monkeypatch):
     solver = model.create_solver()
     # the sigmas are small and proportional to the observables, which makes
     #  the finite-difference check sensitive to integration errors
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
 
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
@@ -745,8 +750,7 @@ def test_static_and_dynamic_expression_chains(tempdir):
     assert model.w_recursion_depth == 4
     model.set_timepoints(np.linspace(0, 5, 6))
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     edata = ExpData(rdata, 1.0, 0.0)
@@ -935,9 +939,9 @@ def test_model_module_is_set(observable_dependent_error_model):
 @pytest.fixture(scope="session")
 def model_steadystate_module():
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
-    observables = amici.assignment_rules_to_observables(
+    observables = assignment_rules_to_observables(
         sbml_importer.sbml_model,
         filter_function=lambda variable: (
             variable.getId().startswith("observable_")
@@ -981,8 +985,7 @@ def test_presimulation(sbml_example_presimulation_module):
     edata.fixed_parameters_pre_equilibration = [3, 0]
     assert isinstance(run_simulation(model, solver, edata), ReturnDataView)
 
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     check_derivatives(model, solver=solver, edata=edata, epsilon=1e-4)
 
 
@@ -1090,9 +1093,6 @@ def test_num_state_reinits_conservation_law(tempdir, monkeypatch):
     assert rdata.status == AMICI_SUCCESS
 
 
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-)
 def test_presimulation_events(tempdir):
     """Test that events are handled during presimulation."""
 
@@ -1178,9 +1178,6 @@ def test_presimulation_events(tempdir):
         )
 
 
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-)
 def test_presimulation_events_and_sensitivities(tempdir):
     """Test that presimulation with adjoint sensitivities works
     and test that events are handled during presimulation."""
@@ -1255,8 +1252,7 @@ def test_steadystate_simulation(model_steadystate_module):
     assert rdata[0].status == AMICI_SUCCESS
     assert rdata[0].id == edata[0].id
 
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     check_derivatives(
         model,
         solver=solver,
@@ -1309,7 +1305,7 @@ def model_test_likelihoods(tmp_path_factory):
     """Test model for various likelihood functions."""
     # load sbml model
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     # define observation model
     observation_model = [
@@ -1403,8 +1399,7 @@ def test_likelihoods(model_test_likelihoods):
         solver = model.create_solver()
         solver.set_sensitivity_method(sensi_method)
         solver.set_sensitivity_order(SensitivityOrder.first)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         check_derivatives(
             model,
             solver=solver,
@@ -1484,8 +1479,7 @@ def test_likelihoods_residuals(model_test_likelihoods):
     solver_fwd = model.create_solver()
     solver_fwd.set_sensitivity_method(SensitivityMethod.forward)
     solver_fwd.set_sensitivity_order(SensitivityOrder.first)
-    solver_fwd.set_relative_tolerance(1e-12)
-    solver_fwd.set_absolute_tolerance(1e-12)
+    solver_fwd.set_tolerances(rtol=1e-12, atol=1e-12)
     check_derivatives(
         model,
         solver=solver_fwd,
@@ -1517,7 +1511,7 @@ def test_likelihoods_residuals(model_test_likelihoods):
 def test_likelihoods_error():
     """Test whether wrong inputs lead to expected errors."""
     sbml_file = MODEL_STEADYSTATE_SCALED_XML
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
 
     module_name = "test_likelihoods_error"
     outdir = "test_likelihoods_error"
@@ -1577,7 +1571,7 @@ def test_sympy_exp_monkeypatch(tempdir):
             pytest.skip(f"BioModels temporarily unavailable/rate-limited: {e}")
         raise
 
-    importer = amici.SbmlImporter(model_file)
+    importer = SbmlImporter(model_file)
     module_name = "BIOMD0000000529"
 
     importer.sbml2amici(module_name, tempdir)
@@ -1686,7 +1680,7 @@ def test_code_gen_uses_cse(extract_cse, tempdir):
     old_environ = os.environ.copy()
     try:
         os.environ["AMICI_EXTRACT_CSE"] = str(extract_cse)
-        sbml_importer = amici.SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
+        sbml_importer = SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
         model_name = "test_code_gen_uses_cse"
         sbml_importer.sbml2amici(
             model_name=model_name,
@@ -1704,7 +1698,7 @@ def test_code_gen_uses_cse(extract_cse, tempdir):
 def test_code_gen_uses_lhs_symbol_ids(tempdir):
     """Check that code generation uses symbol IDs instead of plain array
     indices"""
-    sbml_importer = amici.SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
+    sbml_importer = SbmlImporter(MODEL_STEADYSTATE_SCALED_XML)
     model_name = "test_code_gen_uses_lhs_symbol_ids"
     sbml_importer.sbml2amici(
         model_name=model_name,
@@ -2026,7 +2020,7 @@ def test_model_name_of_generated_file(tempdir, model_name):
 @skip_on_valgrind
 def test_regression_2642(tempdir):
     sbml_file = Path(__file__).parent / "sbml_models" / "regression_2642.xml"
-    sbml_importer = amici.SbmlImporter(sbml_file)
+    sbml_importer = SbmlImporter(sbml_file)
     model_name = "regression_2642"
     sbml_importer.sbml2amici(
         model_name=model_name,
@@ -2452,8 +2446,7 @@ def test_dae_adjoint_sensitivities_observed_algebraic_state(
     sllh = {}
     for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver = model.create_solver()
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(method)
         rdata = run_simulation(model, solver, edata)
@@ -2812,8 +2805,7 @@ def test_dae_consistent_initial_conditions_single_timepoint(tempdir):
     for ts in ([0.0], [5.0], [0.0, 5.0]):
         model.set_timepoints(ts)
         solver = model.create_solver()
-        solver.set_relative_tolerance(1e-10)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-10, atol=1e-12)
         rdata = run_simulation(model, solver)
         assert rdata.status == AMICI_SUCCESS, ts
         x_exact = np.exp(-0.5 * np.asarray(ts))
@@ -2916,8 +2908,7 @@ def test_dae_staggered_forward_sensitivities(tempdir):
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(SensitivityMethod.forward)
         solver.set_internal_sensitivity_method(ism)
-        solver.set_relative_tolerance(1e-10)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-10, atol=1e-12)
         rdata = run_simulation(model, solver)
         assert rdata.status == AMICI_SUCCESS
         sx[ism] = rdata.sx
@@ -2967,8 +2958,7 @@ def test_dae_output_time_close_to_t0(dae_tout1_module, timepoints):
     model.set_timepoints(timepoints)
     model.set_parameter_scale(ParameterScaling.none)
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
+    solver.set_tolerances(rtol=1e-12, atol=1e-14)
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
     rdata = run_simulation(model, solver)
@@ -3004,8 +2994,7 @@ def test_dae_forward_sensitivities_consistent_initial_conditions(tmp_path):
     model.set_timepoints(t)
     model.set_parameter_scale(ParameterScaling.none)
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
+    solver.set_tolerances(rtol=1e-12, atol=1e-14)
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
     rdata = run_simulation(model, solver)
@@ -3172,8 +3161,7 @@ def test_dae_adjoint_sensitivities_algebraic_feedback(dae_model_module):
     sllh = {}
     for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver = model.create_solver()
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(method)
         rdata = run_simulation(model, solver, edata)
@@ -3498,3 +3486,80 @@ def test_assignment_rules_to_observables_csymbols():
     assert obs["value"] == (
         symbol_with_assumptions("x1") * amici_time_symbol * avogadro.evalf()
     )
+
+
+def test_sbml_ids_shadowing_special_names():
+    """SBML entities may use IDs that have special meanings elsewhere."""
+    special_ids = [
+        "INF",
+        "NaN",
+        "rem",
+        "avogadro",
+        "exponentiale",
+        "log10",
+        "pi",
+        "true",
+        "false",
+    ]
+    # x1' = -(p0 + p1 + ...) * x1, x2' = <pi/> * p_pi, with p_i renamed to
+    #  the special IDs (antimony doesn't accept these IDs)
+    ant_model = "\n".join(
+        [
+            "x1 = 1",
+            "x1' = -("
+            + " + ".join(f"p{i}" for i in range(len(special_ids)))
+            + ") * x1",
+            "x2 = 0",
+            f"x2' = pi * p{special_ids.index('pi')}",
+            *(f"p{i} = 1" for i in range(len(special_ids))),
+        ]
+    )
+    sbml_doc = libsbml.readSBMLFromString(antimony2sbml(ant_model))
+    sbml_model = sbml_doc.getModel()
+    for i, new_id in enumerate(special_ids):
+        sbml_model.getParameter(f"p{i}").setId(new_id)
+        for element in sbml_doc.getListOfAllElements():
+            element.renameSIdRefs(f"p{i}", new_id)
+
+    importer = SbmlImporter(sbml_model, from_file=False)
+    importer._build_ode_model(observation_model=[MC("obs_pi", formula="pi")])
+    symbols = importer._symbols
+
+    params = [symbol_with_assumptions(sid) for sid in special_ids]
+    assert list(symbols[SymbolId.FREE_PARAMETER]) == params
+    x1 = symbol_with_assumptions("x1")
+    assert symbols[SymbolId.SPECIES][x1]["dt"] == -sp.Add(*params) * x1
+    p_pi = symbol_with_assumptions("pi")
+    x2 = symbol_with_assumptions("x2")
+    assert symbols[SymbolId.SPECIES][x2]["dt"] == sp.pi * p_pi
+    (obs,) = symbols[SymbolId.OBSERVABLE].values()
+    assert obs["value"] == p_pi
+
+
+@pytest.mark.parametrize("sid", ["time", "True", "False"])
+def test_sbml_id_rejected(sid):
+    """SBML entities with certain IDs are not supported."""
+    sbml_doc = libsbml.readSBMLFromString(
+        antimony2sbml("x1' = -k * x1; x1 = 1; k = 1")
+    )
+    sbml_doc.getModel().getParameter("k").setId(sid)
+    for element in sbml_doc.getListOfAllElements():
+        element.renameSIdRefs("k", sid)
+
+    with pytest.raises(SBMLException, match=f"ID `{sid}`"):
+        SbmlImporter(sbml_doc.getModel(), from_file=False)._build_ode_model()
+
+
+def test_measurement_channel_id_pi():
+    """A measurement channel with ID `pi` does not affect the constant `pi`
+    in its log-likelihood."""
+    sbml_importer = SbmlImporter(
+        antimony2sbml("x1' = -k * x1; x1 = 1; k = 1"), from_file=False
+    )
+    sbml_importer._build_ode_model(
+        observation_model=[MC("pi", formula="x1", sigma="2")]
+    )
+    ((y, _),) = sbml_importer._symbols[SymbolId.OBSERVABLE].items()
+    ((_, llh),) = sbml_importer._symbols[SymbolId.LLHY].items()
+    assert str(y) == "pi"
+    assert llh["value"].has(sp.pi) and llh["value"].has(y)

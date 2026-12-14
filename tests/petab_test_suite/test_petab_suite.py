@@ -37,9 +37,6 @@ stream_handler = logging.StreamHandler()
 logger.addHandler(stream_handler)
 
 
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous ",
-)
 def test_case(case, model_type, version, jax):
     """Wrapper for _test_case for handling test outcomes"""
     if jax and petabtests.test_id_str(case) == "0007":
@@ -90,7 +87,8 @@ def _test_case(case, model_type, version, jax):
     yaml_file = case_dir / petabtests.problem_yaml_name(case)
     problem = petab.Problem.from_yaml(yaml_file)
 
-    if problem.mapping_df is not None:
+    # TODO: remove together with support for libpetab-python <= 0.11
+    if getattr(problem, "mapping_df", None) is not None:
         pytest.skip(
             "PEtab test suite cases with mapping_df are not supported yet."
         )
@@ -255,10 +253,7 @@ def check_derivatives(
         SteadyStateSensitivityMode.integrateIfNewtonFails
     )
 
-    sensi_methods = [SensitivityMethod.forward]
-    # TODO: adjoints fail for models without state variables (#3546)
-    if model.nx_solver > 0:
-        sensi_methods.append(SensitivityMethod.adjoint)
+    sensi_methods = [SensitivityMethod.forward, SensitivityMethod.adjoint]
     for edata in create_parameterized_edatas(
         amici_model=model,
         petab_problem=problem,

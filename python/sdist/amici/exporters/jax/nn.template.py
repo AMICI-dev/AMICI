@@ -3,7 +3,7 @@ import equinox as eqx
 import jax
 import jax.random as jr
 
-import amici
+import amici.exporters.jax
 
 
 class TPL_MODEL_ID(eqx.Module):

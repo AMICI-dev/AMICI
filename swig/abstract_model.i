@@ -49,9 +49,15 @@
 %ignore fdrzdp;
 %ignore fdrzdx;
 %ignore fdsigmaydp;
+%ignore fdsigmaydp_colptrs;
+%ignore fdsigmaydp_rowvals;
 %ignore fdsigmazdp;
 %ignore fdydp;
+%ignore fdydp_colptrs;
+%ignore fdydp_rowvals;
 %ignore fdydx;
+%ignore fdydx_colptrs;
+%ignore fdydx_rowvals;
 %ignore fdzdp;
 %ignore fdzdx;
 %ignore fdzdt;

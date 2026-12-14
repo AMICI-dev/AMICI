@@ -3,9 +3,11 @@ not depend on, and whose forward sensitivity equations are not integrated."""
 
 import numpy as np
 import pytest
-from amici import MeasurementChannel, SbmlImporter, import_model_module
+from amici import import_model_module
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
 from amici.importers.antimony import antimony2amici, antimony2sbml
+from amici.importers.sbml import SbmlImporter
+from amici.importers.utils import MeasurementChannel
 from amici.sim.sundials import (
     AMICI_SUCCESS,
     ExpData,
@@ -84,18 +86,13 @@ def _get_model_and_solver(model_module):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_fsa(1e-12)
-    solver.set_absolute_tolerance_fsa(1e-14)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-14, rtol_fsa=1e-12, atol_fsa=1e-14
+    )
     return model, solver
 
 
 @skip_on_valgrind
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
 @pytest.mark.parametrize(
     "ism",
     [
@@ -254,10 +251,9 @@ def test_forward_sensitivities_with_output_parameters_dae(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_fsa(1e-12)
-    solver.set_absolute_tolerance_fsa(1e-14)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-14, rtol_fsa=1e-12, atol_fsa=1e-14
+    )
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert {

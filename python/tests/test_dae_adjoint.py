@@ -22,9 +22,7 @@ def _check_adjoint_gradient(model):
     """Compare adjoint and finite-difference gradients of the llh."""
     model.set_timepoints(np.linspace(0, 5, 6))
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance_quadratures(1e-10)
+    solver.set_tolerances(rtol=1e-12, atol=1e-14, rtol_quad=1e-10)
 
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
@@ -89,8 +87,7 @@ def test_dae_adjoint_timepoints_within_roundoff(diff_obs_model_module):
     model = diff_obs_model_module.get_model()
     model.set_timepoints([0, 1, 1 + 2e-14, 2])
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     edata = ExpData(model)
     edata.set_measurements([0.1, 0.2, 0.3, 0.4])
     edata.set_noise_scales(np.ones(4))

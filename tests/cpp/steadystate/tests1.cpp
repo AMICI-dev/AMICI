@@ -5,6 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+#include <string>
+#include <utility>
+
 TEST(ExampleSteadystate, Default)
 {
     amici::simulateWithDefaultOptions();
@@ -207,6 +212,45 @@ TEST(ExampleSteadystate, SensiAdjSimPreeq)
 TEST(ExampleSteadystate, SensiAdjSimPreeqFSA)
 {
     amici::simulateVerifyWrite("/model_steadystate/sensiadjsimpreeqFSA/");
+}
+
+TEST(ExampleSteadystate, SensiAdjSimPreeqInfiniteQuadratureTolerances) {
+    // Infinite quadrature tolerances must not affect the convergence check
+    // of the backward steady-state simulation
+    auto const path = std::string("/model_steadystate/sensiadjsimpreeq/");
+    auto model = amici::generic_model::get_model();
+    auto solver = model->create_solver();
+    amici::hdf5::read_model_data_from_hdf5(
+        NEW_OPTION_FILE, *model, path + "options"
+    );
+    amici::hdf5::read_solver_settings_from_hdf5(
+        NEW_OPTION_FILE, *solver, path + "options"
+    );
+    auto const edata = amici::hdf5::read_exp_data_from_hdf5(
+        NEW_OPTION_FILE, path + "data", *model
+    );
+    solver->set_sensitivity_method_pre_equilibration(
+        amici::SensitivityMethod::adjoint
+    );
+    model->set_steady_state_sensitivity_mode(
+        amici::SteadyStateSensitivityMode::integrationOnly
+    );
+
+    auto const ref = run_simulation(*solver, edata.get(), *model);
+    ASSERT_EQ(amici::AMICI_SUCCESS, ref->status);
+    ASSERT_GT(ref->preeq_numsteps_b, 0);
+    ASSERT_GT(std::abs(ref->sllh.at(0)), 1e-3);
+
+    auto const inf = std::numeric_limits<double>::infinity();
+    for (auto const& [atol, rtol] :
+         {std::pair{inf, 1e-8}, std::pair{1e-12, inf}, std::pair{inf, inf}}) {
+        solver->set_absolute_tolerance_quadratures(atol);
+        solver->set_relative_tolerance_quadratures(rtol);
+        auto const rdata = run_simulation(*solver, edata.get(), *model);
+        ASSERT_EQ(amici::AMICI_SUCCESS, rdata->status);
+        ASSERT_GT(rdata->preeq_numsteps_b, 0);
+        amici::checkEqualArray(ref->sllh, rdata->sllh, 1e-6, 1e-4, "sllh");
+    }
 }
 
 TEST(ExampleSteadystate, SensiFwdByhandPreeq)

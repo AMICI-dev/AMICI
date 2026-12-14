@@ -5,12 +5,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import amici
 import jax
 import jax.numpy as jnp
 import numpy as np
 import optimistix
 import pytest
+from amici.importers.sbml import SBMLException
 from amici.sim.jax import JAXModel
 from amici.sim.sundials import AMICI_SUCCESS
 from sbml_cases import (
@@ -134,7 +134,7 @@ def test_sbml_testsuite_case_jax(
             expression_ids=list(model.expression_ids),
         )
         write_result_file(simulated, test_id, result_path_jax)
-    except amici.importers.sbml.SBMLException as err:
+    except SBMLException as err:
         pytest.skip(str(err))
     except NotImplementedError as err:
         if "The JAX backend does not support" in str(err):

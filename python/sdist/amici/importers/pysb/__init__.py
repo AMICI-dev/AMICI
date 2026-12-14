@@ -655,6 +655,8 @@ def ode_model_from_pysb_importer(
     for event in _events or []:
         ode.add_component(event)
 
+    ode.generate_basic_variables()
+
     _process_stoichiometric_matrix(
         model,
         ode,
@@ -663,8 +665,6 @@ def ode_model_from_pysb_importer(
         state_parameters=set(state_parameters),
         expression_parameters=set(expression_parameters),
     )
-
-    ode.generate_basic_variables()
 
     return ode
 
@@ -819,9 +819,9 @@ def _process_stoichiometric_matrix(
         pysb_model.stoichiometry_matrix[np.asarray(species_rows), :].todok(),
     )
     # don't use `.dot` since it's awfully slow
-    ode_model._eqs["dxdotdx_explicit"] = S * dflux_dx
-    ode_model._eqs["dxdotdw"] = S * dflux_dw
-    ode_model._eqs["dxdotdp_explicit"] = S * dflux_dp
+    ode_model._set_precomputed("dxdotdx_explicit", S * dflux_dx)
+    ode_model._set_precomputed("dxdotdw", S * dflux_dw)
+    ode_model._set_precomputed("dxdotdp_explicit", S * dflux_dp)
 
 
 @log_execution_time("processing PySB species", logger)

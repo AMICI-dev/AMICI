@@ -3,7 +3,8 @@ import warnings
 import amici
 import numpy as np
 import pytest
-from amici import MeasurementChannel as MC
+from amici.importers.sbml import SbmlImporter
+from amici.importers.utils import MeasurementChannel as MC
 from amici.sim.sundials import (
     AMICI_ERROR,
     AMICI_SUCCESS,
@@ -86,9 +87,7 @@ def models(tmp_path_factory):
   unit volume = 1e-3 litre;
   unit substance = 1e-3 mole;
 end"""
-    sbml_importer = amici.SbmlImporter(
-        antimony2sbml(ant_model), from_file=False
-    )
+    sbml_importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
 
     # Name of the model that will also be the name of the python module
     model_name = "model_constant_species"

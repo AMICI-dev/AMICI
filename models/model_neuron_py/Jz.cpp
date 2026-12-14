@@ -7,9 +7,9 @@ namespace amici {
 namespace model_model_neuron_py {
 
 void Jz_model_neuron_py(realtype *Jz, const int iz, const realtype *p, const realtype *k, const realtype *z, const realtype *sigmaz, const realtype *mz){
-    const realtype z1_ = z[0];
-    const realtype sigma_z1_ = sigmaz[0];
-    const realtype mz1_ = mz[0];
+    const realtype &z1_ = z[0];
+    const realtype &sigma_z1_ = sigmaz[0];
+    const realtype &mz1_ = mz[0];
 
     switch(iz) {
         case 0:

@@ -7,6 +7,9 @@ on:
 jobs:
   pypi:
     name: PyPI installation
+    # The PyPI package is the same for forks; don't run the cron job there
+    if: github.repository == 'AMICI-dev/AMICI' ||
+        github.event_name != 'schedule'
 
     strategy:
       fail-fast: false

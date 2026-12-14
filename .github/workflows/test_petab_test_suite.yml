@@ -94,19 +94,6 @@ jobs:
             --cov=amici \
             tests/petab_test_suite/test_petab_suite.py
 
-      # TODO: remove together with PEtab v1 PySB support (#3541)
-      - name: Run PEtab v1 PySB tests (pre-v2 PEtab test suite)
-        run: |
-          source ./venv/bin/activate \
-          && pip3 install --force-reinstall --no-deps \
-            --group python/sdist/pyproject.toml:petab-test-suite-v1-pysb \
-          && AMICI_PARALLEL_COMPILE="" pytest -rxXs -v \
-            --cov-report=xml:coverage.xml \
-            --cov-append \
-            --cov=amici \
-            --legacy-pysb \
-            tests/petab_test_suite/test_petab_suite.py
-
       - name: Codecov
         if: (github.event_name == 'pull_request' || github.repository_owner == 'AMICI-dev') && github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@v7

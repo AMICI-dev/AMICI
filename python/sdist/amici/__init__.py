@@ -60,31 +60,6 @@ def _get_commit_hash():
     return "unknown"
 
 
-def _imported_from_setup() -> bool:
-    """Check whether this module is imported from `setup.py`"""
-
-    from inspect import currentframe, getouterframes
-    from os import sep
-
-    # in case we are imported from setup.py, this will be the AMICI package
-    # root directory (otherwise it is most likely the Python library directory,
-    # we are not interested in)
-    package_root = os.path.realpath(os.path.dirname(os.path.dirname(__file__)))
-
-    for frame in getouterframes(currentframe(), context=0):
-        # Need to compare the full path, in case a user tries to import AMICI
-        # from a module `*setup.py`. Will still cause trouble if some package
-        # requires the AMICI extension during its installation, but seems
-        # unlikely...
-        frame_path = os.path.realpath(os.path.expanduser(frame.filename))
-        if frame_path == os.path.join(
-            package_root, "setup.py"
-        ) or frame_path.endswith(f"{sep}setuptools{sep}build_meta.py"):
-            return True
-
-    return False
-
-
 def get_model_root_dir() -> Path:
     """Get the default root directory for AMICI models.
 
@@ -152,17 +127,114 @@ with open(os.path.join(amici_path, "_installation", "version.txt")) as f:
 
 __commit__ = _get_commit_hash()
 
-if not _imported_from_setup():
-    from .importers.sbml import (  # noqa: F401
-        SbmlImporter,
-        assignment_rules_to_observables,
-    )
-    from .importers.utils import MeasurementChannel  # noqa: F401
+# Deprecated aliases, imported on first access. Importing them eagerly
+# would make `import amici` expensive (sympy, libsbml).
+# TODO: remove these and the shim below in a future release
+_DEPRECATED_ATTRIBUTES = {
+    "SbmlImporter": "amici.importers.sbml",
+    "assignment_rules_to_observables": "amici.importers.sbml",
+    "MeasurementChannel": "amici.importers.utils",
+}
 
+# Submodules that `import amici` used to import as a side effect, by package.
+_DEPRECATED_IMPLICIT_SUBMODULES = {
+    "amici": frozenset(
+        {
+            "_input_hash",
+            "_model_dir",
+            "_symbolic",
+            "constants",
+            "exporters",
+            "importers",
+            "logging",
+        }
+    ),
+    "amici.exporters": frozenset({"_mangling", "sundials"}),
+    "amici.exporters.sundials": frozenset({"cxx_functions", "cxxcodeprinter"}),
+    "amici.importers": frozenset({"_observation_model", "sbml", "utils"}),
+}
+
+
+def _import_former_eager_imports() -> None:
+    """Import the submodules that `import amici` used to import."""
+    importlib.import_module(".importers.sbml", __name__)
+    importlib.import_module(".importers.utils", __name__)
+
+
+def _called_from_handle_fromlist(depth: int) -> bool:
+    """Check whether the caller `depth` frames up is `_handle_fromlist`.
+
+    For `from package import name`, the import machinery's
+    `_handle_fromlist` first probes the attribute via `hasattr`.
+    """
     try:
-        from .jax import JAXModel
-    except (ImportError, ModuleNotFoundError):
-        JAXModel = object
+        frame = sys._getframe(depth)
+    except ValueError:
+        # no Python caller, e.g., attribute access from C
+        return False
+    return frame.f_code.co_name == "_handle_fromlist"
+
+
+def _deprecated_implicit_submodule(package: str, name: str) -> ModuleType:
+    """Import a formerly implicitly imported submodule, with a warning.
+
+    To be called from the module ``__getattr__`` of `package`.
+    """
+    if name not in _DEPRECATED_IMPLICIT_SUBMODULES.get(package, ()) or (
+        # `from package import name`: an explicit import, no warning.
+        # The import machinery imports the submodule on AttributeError.
+        _called_from_handle_fromlist(3)
+    ):
+        raise AttributeError(f"module {package!r} has no attribute {name!r}")
+
+    # Warn first: if the warning raises, it must raise on every access.
+    warnings.warn(
+        f"Accessing `{package}.{name}` without importing it is deprecated "
+        "and will stop working in a future release. Explicitly import "
+        f"the module you use, e.g., `import {package}.{name}`.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    _import_former_eager_imports()
+    return importlib.import_module(f"{package}.{name}")
+
+
+def __getattr__(name: str) -> Any:
+    if (module_name := _DEPRECATED_ATTRIBUTES.get(name)) is not None:
+        # `from amici import name` first checks `hasattr(amici, name)` and
+        # then gets the attribute: only warn for the latter, so that the
+        # warning points to the caller.
+        if not _called_from_handle_fromlist(2):
+            warnings.warn(
+                f"`amici.{name}` is deprecated and will be removed in a "
+                f"future release. Use `{module_name}.{name}` instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        # Import everything, not only `module_name`. Otherwise, a partially
+        # imported subpackage would hide its submodules from the
+        # deprecation shim.
+        _import_former_eager_imports()
+        # not cached in `globals()`, so that every access warns
+        return getattr(importlib.import_module(module_name), name)
+
+    if name in _DEPRECATED_IMPLICIT_SUBMODULES[__name__]:
+        return _deprecated_implicit_submodule(__name__, name)
+
+    if name == "JAXModel":
+        # warn only once for `from amici import JAXModel`
+        if _called_from_handle_fromlist(2):
+            return object
+        warnings.warn(
+            "`amici.JAXModel` is deprecated and will be removed in a future "
+            "release. It has been `object` since `amici.jax` was moved. "
+            "Use `amici.sim.jax.JAXModel` instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return object
+
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class add_path:

@@ -7,9 +7,9 @@ namespace amici {
 namespace model_model_events_py {
 
 void Jy_model_events_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my){
-    const realtype y1_ = y[0];
-    const realtype sigma_y1_ = sigmay[0];
-    const realtype my1_ = my[0];
+    const realtype &y1_ = y[0];
+    const realtype &sigma_y1_ = sigmay[0];
+    const realtype &my1_ = my[0];
 
     switch(iy) {
         case 0:

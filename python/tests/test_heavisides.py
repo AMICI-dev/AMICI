@@ -14,12 +14,6 @@ from util import (
     check_trajectories_without_sensitivities,
 )
 
-pytestmark = pytest.mark.filterwarnings(
-    # https://github.com/AMICI-dev/AMICI/issues/18
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
-)
-
 
 @pytest.fixture(
     params=[
@@ -427,7 +421,7 @@ def test_nested_piecewise_in_condition(tempdir):
 def test_adjoint_sensitivities_heaviside_dependent_observable(tempdir):
     """Test adjoint sensitivities for an observable that depends on a
     Heaviside function that changes during the simulation."""
-    from amici import MeasurementChannel as MC
+    from amici.importers.utils import MeasurementChannel as MC
     from amici.sim.sundials import (
         ExpData,
         ParameterScaling,
@@ -466,8 +460,7 @@ def test_adjoint_sensitivities_heaviside_dependent_observable(tempdir):
 
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     for sensi_meth in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver.set_sensitivity_method(sensi_meth)
         rdata = run_simulation(model, solver, edata)
@@ -481,7 +474,7 @@ def test_adjoint_sensitivities_heaviside_dependent_observable(tempdir):
 def test_piecewise_sensitivities_with_conservation_law(tempdir):
     """Sensitivities at a switch of a condition on a model expression,
     for a model with a conservation law."""
-    from amici import MeasurementChannel as MC
+    from amici.importers.utils import MeasurementChannel as MC
     from amici.sim.sundials import (
         ExpData,
         SensitivityMethod,
@@ -513,8 +506,7 @@ def test_piecewise_sensitivities_with_conservation_law(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
 

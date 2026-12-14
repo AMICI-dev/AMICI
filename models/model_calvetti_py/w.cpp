@@ -7,20 +7,20 @@ namespace amici {
 namespace model_model_calvetti_py {
 
 void w_model_calvetti_py(realtype *w, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *tcl, const realtype *spl, bool include_static){
-    const realtype V1_ = x[0];
-    const realtype V2_ = x[1];
-    const realtype V3_ = x[2];
-    const realtype f1_ = x[3];
-    const realtype f2_ = x[4];
-    const realtype f3_ = x[5];
-    const realtype V1ss_ = k[0];
-    const realtype R1ss_ = k[1];
-    const realtype V2ss_ = k[2];
-    const realtype R2ss_ = k[3];
-    const realtype V3ss_ = k[4];
-    const realtype R3ss_ = k[5];
-    const realtype Heaviside_0_ = h[0];
-    const realtype Heaviside_2_ = h[2];
+    const realtype &V1_ = x[0];
+    const realtype &V2_ = x[1];
+    const realtype &V3_ = x[2];
+    const realtype &f1_ = x[3];
+    const realtype &f2_ = x[4];
+    const realtype &f3_ = x[5];
+    const realtype &V1ss_ = k[0];
+    const realtype &R1ss_ = k[1];
+    const realtype &V2ss_ = k[2];
+    const realtype &R2ss_ = k[3];
+    const realtype &V3ss_ = k[4];
+    const realtype &R3ss_ = k[5];
+    const realtype &Heaviside_0_ = h[0];
+    const realtype &Heaviside_2_ = h[2];
 
     realtype &C1ss_ = w[0];
     realtype &L1_ = w[1];

@@ -7,16 +7,12 @@ import libsbml
 import numpy as np
 import pytest
 import sympy as sp
-from amici import (
-    MeasurementChannel as MC,
-)
-from amici import (
-    import_model_module,
-)
+from amici import import_model_module
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
 from amici.importers.antimony import antimony2amici, antimony2sbml
 from amici.importers.sbml import SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
+from amici.importers.utils import MeasurementChannel as MC
 from amici.importers.utils import amici_time_symbol
 from amici.sim.sundials import (
     AMICI_SUCCESS,
@@ -38,12 +34,6 @@ from util import (
     check_trajectories_with_adjoint_sensitivities,
     check_trajectories_with_forward_sensitivities,
     check_trajectories_without_sensitivities,
-)
-
-pytestmark = pytest.mark.filterwarnings(
-    # https://github.com/AMICI-dev/AMICI/issues/18
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-    "right hand sides .*:UserWarning",
 )
 
 
@@ -902,8 +892,7 @@ def test_event_assignment_with_expressions(tempdir):
     model.set_timepoints(np.linspace(0.5, 4.5, 9))
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     k, p = model.get_free_parameters()
@@ -1147,9 +1136,6 @@ def test_event_outputs_at_last_timepoint(tempdir):
                 )
 
 
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-)
 @skip_on_valgrind
 def test_event_priorities(tempdir):
     """Test SBML event priorities."""
@@ -1195,8 +1181,7 @@ def test_event_priorities(tempdir):
     model.set_timepoints([0, 1 + 1e-6, 2])
 
     solver = model.create_solver()
-    solver.set_absolute_tolerance(1e-16)
-    solver.set_relative_tolerance(1e-14)
+    solver.set_tolerances(atol=1e-16, rtol=1e-14)
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
 
@@ -1300,8 +1285,7 @@ def test_switches_triggered_by_event_assignments(tempdir):
             solver = model.create_solver()
             solver.set_sensitivity_order(SensitivityOrder.first)
             solver.set_sensitivity_method(sens_method)
-            solver.set_relative_tolerance(1e-12)
-            solver.set_absolute_tolerance(1e-12)
+            solver.set_tolerances(rtol=1e-12, atol=1e-12)
             rdata = run_simulation(model, solver, edata=edata)
             err_msg = f"{trigger_id}, {sens_method}"
             assert rdata.status == AMICI_SUCCESS, err_msg
@@ -1344,8 +1328,7 @@ def test_switches_triggered_by_event_assignments(tempdir):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(rdata.y[-1], y, rtol=1e-8)
@@ -1434,8 +1417,7 @@ def test_event_assignment_switch_flipped_before_execution(
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(rdata.y[-1], [v], rtol=1e-8)
@@ -1514,8 +1496,7 @@ def test_switch_crossed_back_by_event_assignment(tempdir, dae):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS, sens_method
         assert_allclose(rdata.y[-1], y, rtol=1e-8)
@@ -1615,8 +1596,7 @@ def test_event_output_sensitivities(tempdir):
     assert np.all(np.abs(sllh_expected) > 0.1)
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     for sensi_meth in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver.set_sensitivity_method(sensi_meth)
@@ -1847,8 +1827,7 @@ def test_adjoint_sensitivities_state_dependent_event(
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sensi_meth)
         solver.set_interpolation_type(interpolation_type)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS, sensi_meth
         sllh[sensi_meth] = rdata.sllh
@@ -1957,8 +1936,7 @@ def test_posteq_event_outputs(tempdir):
     )
     model.set_timepoints([0.5, 2.0, np.inf])
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
 
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
@@ -2026,9 +2004,7 @@ def test_presim_event_outputs(tempdir):
     )
     model = import_model_module(model_name, tempdir).get_model()
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
-    solver.set_relative_tolerance_quadratures(1e-10)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12, rtol_quad=1e-10)
     point = np.asarray(model.get_free_parameters())
 
     # E2 occurs during the main simulation, or not at all
@@ -2257,8 +2233,7 @@ def test_heaviside_reinit_after_preeq(tempdir):
     timepoints = np.array([0.0, 1.0, 2.0, 3.0, 5.0])
     model.set_timepoints(timepoints)
     solver = model.create_solver()
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance(1e-10)
+    solver.set_tolerances(atol=1e-14, rtol=1e-10)
 
     # pre-equilibration: no drug, switch at t=0
     # main simulation: drug on, switched on at t=2
@@ -2333,8 +2308,7 @@ def test_event_measurement_without_event(tempdir):
     edata = _event_output_problem(model, [0.3])
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     function, _ = run_simulation_to_function_and_derivative(
         amici_model=model,
@@ -2533,8 +2507,7 @@ def test_root_after_reinit_ignores_just_fired_event(tempdir):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-10)
-        solver.set_absolute_tolerance(1e-14)
+        solver.set_tolerances(rtol=1e-10, atol=1e-14)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(
@@ -2623,8 +2596,7 @@ def test_simultaneous_events_sensitivities(tempdir, from_trigger, e1_first):
     model.set_timepoints(np.linspace(0, 4, 9))
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     # E2 uses the value of x before E1, unless E1 is executed first and
@@ -2697,8 +2669,7 @@ def test_simultaneous_events_heaviside_crossed_by_assignment(tempdir):
     model.set_timepoints(np.linspace(0, 6, 13))
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     # the switch is on right after the events
@@ -2763,8 +2734,7 @@ def test_trigger_time_values_after_secondary_event(tempdir, levels):
     model.set_timepoints(np.linspace(0, 4, 9))
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.by_id("v")[-1], 0.9 / 3, rtol=1e-8)
@@ -2849,8 +2819,7 @@ def test_adjoint_sensitivities_event_outputs(tempdir):
     assert model.n_max_event() > 1
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
 
     # E1 occurs once
@@ -2953,8 +2922,7 @@ def test_explicit_trigger_time_changed_by_events(tempdir):
     )
     v_expected = np.where(timepoints < 30, 0, 1)
     solver = model.create_solver()
-    solver.set_absolute_tolerance(1e-16)
-    solver.set_relative_tolerance(1e-8)
+    solver.set_tolerances(atol=1e-16, rtol=1e-8)
     for edata in create_edatas():
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
@@ -2977,8 +2945,7 @@ def test_explicit_trigger_time_changed_by_events(tempdir):
         3 + (x_100 - 3) * np.exp(-(timepoints - 100)),
     )
     solver = model.create_solver()
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance(1e-10)
+    solver.set_tolerances(atol=1e-14, rtol=1e-10)
     edata, edata_preeq = create_edatas()
     for cur_edata in (edata, edata_preeq):
         rdata = run_simulation(model, solver, cur_edata)
@@ -3043,8 +3010,7 @@ def test_explicit_trigger_time_preequilibration(tempdir):
     edata.fixed_parameters_pre_equilibration = [1.0]
 
     solver = model.create_solver()
-    solver.set_absolute_tolerance(1e-14)
-    solver.set_relative_tolerance(1e-10)
+    solver.set_tolerances(atol=1e-14, rtol=1e-10)
     rdata = run_simulation(model, solver, edata)
     assert rdata.status == AMICI_SUCCESS
 
@@ -3141,8 +3107,7 @@ def test_explicit_trigger_time_and_or(tempdir, order):
         assert np.any(sx_expected[:, par_ids.index(pid), :] != 0) == any(d)
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
     rdata = run_simulation(model, solver)
@@ -3223,8 +3188,7 @@ def test_adjoint_sensitivities_outputs_of_multiple_events(tempdir):
 
         for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
             solver = model.create_solver()
-            solver.set_relative_tolerance(1e-12)
-            solver.set_absolute_tolerance(1e-12)
+            solver.set_tolerances(rtol=1e-12, atol=1e-12)
             solver.set_sensitivity_order(SensitivityOrder.first)
             solver.set_sensitivity_method(method)
             rdata = run_simulation(model, solver, edata)
@@ -3271,8 +3235,7 @@ def test_adjoint_sensitivities_outputs_of_repeated_events(tempdir):
     )
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
 
     rdatas = {}
@@ -3332,8 +3295,7 @@ def test_adjoint_sensitivities_event_outputs_presim_preeq(tempdir):
     edata.fixed_parameters = [1.0]
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     # tight enough for the steady-state convergence time not to affect the
     # finite differences
@@ -3469,8 +3431,7 @@ def test_dae_event_reinitialization(tempdir):
         for rtol in (1e-6, 1e-12):
             msg = f"{t_output=}, {rtol=}"
             solver = model.create_solver()
-            solver.set_relative_tolerance(rtol)
-            solver.set_absolute_tolerance(rtol / 100)
+            solver.set_tolerances(rtol=rtol, atol=rtol / 100)
             rdata = run_simulation(model, solver)
             assert rdata.status == AMICI_SUCCESS, msg
             assert_allclose(
@@ -3535,10 +3496,9 @@ def test_dae_event_forward_sensitivities(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
-    solver.set_relative_tolerance_fsa(1e-10)
-    solver.set_absolute_tolerance_fsa(1e-10)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-12, rtol_fsa=1e-10, atol_fsa=1e-10
+    )
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.x, analytical_solution(*pars), rtol=1e-8)
@@ -3582,10 +3542,9 @@ def test_dae_algebraic_rule_piecewise(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
-    solver.set_relative_tolerance_fsa(1e-10)
-    solver.set_absolute_tolerance_fsa(1e-10)
+    solver.set_tolerances(
+        rtol=1e-12, atol=1e-12, rtol_fsa=1e-10, atol_fsa=1e-10
+    )
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.x, np.stack([x, y], axis=1), rtol=1e-8)
@@ -3723,8 +3682,7 @@ def test_dae_algebraic_rule_piecewise_adjoint(tempdir, trigger_state):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(
@@ -3747,8 +3705,7 @@ def _check_dae_sensitivities(model, t, fd=False, label=""):
 
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdatas = {}
     for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver.set_sensitivity_method(method)
@@ -4067,8 +4024,7 @@ def test_dae_event_adjoint_sensitivities(tempdir):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata)
         assert rdata.status == AMICI_SUCCESS, method
         sllh[method] = rdata.sllh
@@ -4322,8 +4278,7 @@ def test_dae_explicit_and_solver_tracked_events(tempdir):
         assert model.ne - model.ne_solver == 3
         model.set_timepoints(t)
         solver = model.create_solver()
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdatas[dae] = run_simulation(model, solver)
         assert rdatas[dae].status == AMICI_SUCCESS
 
@@ -4386,8 +4341,7 @@ def test_event_crosses_own_trigger_back(tempdir):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(rdata.by_id("x"), x, rtol=1e-8)
@@ -4535,8 +4489,7 @@ def test_bouncing_ball(tempdir):
         solver = model.create_solver()
         solver.set_sensitivity_order(SensitivityOrder.first)
         solver.set_sensitivity_method(sens_method)
-        solver.set_relative_tolerance(1e-12)
-        solver.set_absolute_tolerance(1e-12)
+        solver.set_tolerances(rtol=1e-12, atol=1e-12)
         rdata = run_simulation(model, solver, edata=edata)
         assert rdata.status == AMICI_SUCCESS
         assert_allclose(
@@ -5240,9 +5193,6 @@ def test_event_cascade_assigns_trigger_onto_threshold_twice(tempdir):
 
 
 @skip_on_valgrind
-@pytest.mark.filterwarnings(
-    "ignore:Adjoint sensitivity analysis for models with discontinuous "
-)
 @pytest.mark.parametrize("dae", [True, False], ids=["dae", "ode"])
 def test_switch_after_root_at_stop_time(tempdir, dae):
     """Switches and events apply independently of the output timepoints.
@@ -5478,8 +5428,7 @@ def test_event_time_sensitivities_with_time_varying_spline(tempdir):
     model = import_model_module(model_name, tempdir).get_model()
     model.set_timepoints(np.linspace(0, 10, 6))
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     assert rdata.by_id("q")[-1] > 0
@@ -5590,8 +5539,7 @@ def test_triggers_gated_by_event_invariant_conditions(tempdir):
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.adjoint)
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     rdata = run_simulation(model, solver, edata=edata)
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.sllh[ip], expected_sllh, rtol=1e-6)
@@ -5703,8 +5651,7 @@ def test_dae_adjoint_event_output_algebraic_state(tempdir):
     assert np.all(np.abs(sllh_expected) > 0.1)
 
     solver = model.create_solver()
-    solver.set_relative_tolerance(1e-12)
-    solver.set_absolute_tolerance(1e-12)
+    solver.set_tolerances(rtol=1e-12, atol=1e-12)
     solver.set_sensitivity_order(SensitivityOrder.first)
     for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
         solver.set_sensitivity_method(method)
@@ -5778,8 +5725,7 @@ def test_dae_sensitivity_error_control_after_event(tempdir):
     solver.set_sensitivity_order(SensitivityOrder.first)
     solver.set_sensitivity_method(SensitivityMethod.forward)
     solver.set_internal_sensitivity_method(InternalSensitivityMethod.staggered)
-    solver.set_relative_tolerance(1e-6)
-    solver.set_absolute_tolerance(1e-8)
+    solver.set_tolerances(rtol=1e-6, atol=1e-8)
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
     sx = rdata.sx[:, 0, model.get_state_ids().index("x")]

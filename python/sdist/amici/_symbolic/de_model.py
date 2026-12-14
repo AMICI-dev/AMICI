@@ -18,6 +18,7 @@ from sympy import ImmutableDenseMatrix, MutableDenseMatrix
 
 from amici.exporters.sundials.cxx_functions import (
     nobody_functions,
+    row_functions,
     sensi_functions,
     sparse_functions,
     var_in_function_signature,
@@ -84,10 +85,75 @@ IGNORE_CHAIN_RULE = {
 #  itself (see `DEModel._close_w`). These are the equations for which the
 #  chain rule via `w` is applied in Python, see `DEModel._derivative`.
 W_CLOSED = ("y", "root")
+# Equations that can be set via `DEModel._set_precomputed`, with the names
+#  of the variables that determine their shape.
+PRECOMPUTABLE = {
+    "dxdotdx_explicit": ("x", "x"),
+    "dxdotdw": ("x", "w"),
+    "dxdotdp_explicit": ("x", "p"),
+}
 
 __all__ = [
     "DEModel",
 ]
+
+
+def _eliminate_from_sigma(
+    eq_sigma: sp.Expr,
+    sym_y: sp.Symbol,
+    eq_y: sp.Expr,
+    syms_unavailable: Sequence[sp.Symbol],
+) -> sp.Expr:
+    """Try to express a sigma that depends on symbols that are not available
+    in sigmas (e.g., states) in terms of its observable instead.
+
+    :param eq_sigma: The sigma expression.
+    :param sym_y: The observable symbol.
+    :param eq_y: The observable formula.
+    :param syms_unavailable: The symbols that are not available in sigmas.
+    :return: An equivalent sigma expression without these symbols, or
+        ``eq_sigma`` if none was found.
+    """
+    set_unavailable = set(syms_unavailable)
+
+    def has_unavailable(expr: sp.Expr) -> bool:
+        return bool(expr.free_symbols & set_unavailable)
+
+    # the observable formula occurs as is
+    if has_unavailable(eq_y) and not has_unavailable(
+        candidate := eq_sigma.subs(eq_y, sym_y)
+    ):
+        return candidate
+
+    # solve the observable formula for an unavailable symbol and substitute
+    #  (in the given order, for deterministic results)
+    for sym_to_eliminate in syms_unavailable:
+        if (
+            sym_to_eliminate not in eq_sigma.free_symbols
+            or sym_to_eliminate not in eq_y.free_symbols
+        ):
+            continue
+        try:
+            replacement = sp.solve(sp.Eq(sym_y, eq_y), sym_to_eliminate)
+        except NotImplementedError:
+            # can't solve
+            continue
+        if len(replacement) != 1:
+            continue
+        candidate = eq_sigma.subs(sym_to_eliminate, replacement[0])
+        # The substitution may leave symbols that only cancel after
+        #  simplification. Cancelling first avoids removable singularities
+        #  that expansion may introduce (e.g., `n1 / y` vs.
+        #  `n1 * y / (y - 1) - n1 - n1 / (y - 1) + n1 / y`).
+        for simplify in (
+            lambda expr: expr,
+            lambda expr: sp.bottom_up(expr, sp.cancel),
+            sp.together,
+            sp.expand,
+        ):
+            if not has_unavailable(simplified := simplify(candidate)):
+                return simplified
+    return eq_sigma
 
 
 class DEModel:
@@ -757,6 +823,32 @@ class DEModel:
             matrix of symbolic formulas
         """
         return self._substitute_splines_for_eq(name, self._eq_raw(name))
+
+    def _set_precomputed(self, name: str, value: sp.MatrixBase) -> None:
+        """
+        Set the formulas of an equation instead of computing them.
+
+        `value` must be mathematically equal to what :meth:`eq` would
+        compute. It is used as is, without simplification.
+        Must be called before the equation is computed. The model components
+        must not be changed afterwards.
+
+        :param name:
+            name of the equation, one of ``PRECOMPUTABLE``
+
+        :param value:
+            the formulas
+        """
+        if name not in PRECOMPUTABLE:
+            raise ValueError(f"Equation {name!r} can't be precomputed.")
+        if name in self._eqs:
+            raise RuntimeError(f"Equation {name!r} was already computed.")
+        shape = tuple(len(self.sym(var)) for var in PRECOMPUTABLE[name])
+        if value.shape != shape:
+            raise ValueError(
+                f"Expected shape {shape} for {name!r}, got {value.shape}."
+            )
+        self._eqs[name] = value
 
     def _substitute_splines_for_eq(
         self, name: str, raw: sp.Matrix | list[sp.Matrix]
@@ -1650,11 +1742,12 @@ class DEModel:
                 self._sparseeqs[name].append(sparse_list)
                 self._sparsesyms[name].append(symbol_list)
                 self._syms[name].append(sparse_matrix)
-        elif name == "dsigmaydy":
+        elif name in ("dsigmaydy", *row_functions):
             # Stored with compressed rows, i.e., as the transposed matrix in
             #  compressed sparse column format, for direct access to the
-            #  derivatives of each sigma. The matrix is (`ny` x `ny`), so it
-            #  is never represented densely.
+            #  derivatives of each observable (sigma). These matrices have
+            #  `ny` rows, so they are never represented densely. `dydx` is
+            #  already transposed (`nx` x `ny`).
             (
                 symbol_col_ptrs,
                 symbol_row_vals,
@@ -1662,9 +1755,10 @@ class DEModel:
                 symbol_list,
                 sparse_matrix,
             ) = csc_matrix(
-                matrix.T,
+                matrix if name == "dydx" else matrix.T,
                 rownames=colnames,
                 colnames=rownames,
+                pattern_only=name in nobody_functions,
                 taken_names=taken_names,
                 sparse_output=True,
             )
@@ -2324,48 +2418,37 @@ class DEModel:
             substitute_w = self._get_expression_substituter()
             self._eqs[name] = self._eqs[name].applyfunc(substitute_w)
 
-            # states in sigmay are currently only supported if they can be
+            # States, conservation law totals, Heaviside functions, and
+            #  splines in sigmay are currently only supported if they can be
             #  expressed in terms of the respective observable. sigmaz is
-            #  evaluated without the event observables, so states are not
+            #  evaluated without the event observables, so they are not
             #  supported there.
-            syms_x = self.sym("x")
+            syms_unavailable_ordered = [
+                *self.sym("x"),
+                *self.sym("tcl"),
+                *self.sym("h"),
+                *self.sym("spl"),
+            ]
+            syms_unavailable = set(syms_unavailable_ordered)
             syms_yz = self.sym(name.removeprefix("sigma"))
             if name == "sigmay":
                 for i, (sym_y, eq_sigma_y) in enumerate(
                     zip(syms_yz, self._eqs[name], strict=True)
                 ):
-                    free_syms = eq_sigma_y.free_symbols
-                    if not (xs := [x for x in syms_x if x in free_syms]):
+                    if not eq_sigma_y.free_symbols & syms_unavailable:
                         continue
-                    # Can we replace x symbols by an equivalent observable?
+                    # Can we replace them by an equivalent observable?
                     #  (currently, only the matching observable is supported)
-                    x_to_eliminate = xs[0]
-                    eq_y = substitute_w(self.eq("y")[i])
+                    self._eqs[name][i] = _eliminate_from_sigma(
+                        eq_sigma_y,
+                        sym_y,
+                        substitute_w(self.eq("y")[i]),
+                        syms_unavailable_ordered,
+                    )
 
-                    try:
-                        # solve for the next best x symbol and substitute
-                        #  (maybe try another one if we fail?)
-                        replacement = sp.solve(
-                            sp.Eq(sym_y, eq_y), x_to_eliminate
-                        )
-                    except NotImplementedError:
-                        # can't solve
-                        replacement = []
-
-                    if len(replacement) == 1:
-                        self._eqs[name][i] = self._eqs[name][i].subs(
-                            x_to_eliminate, replacement[0]
-                        )
-
-            # Report all symbols that are not available in sigma{y,z}: states
+            # Report all symbols that are not available in sigma{y,z}: those
             #  that could not be replaced, and anything else the substituted
             #  expressions may have introduced
-            syms_unavailable = {
-                *syms_x,
-                *self.sym("tcl"),
-                *self.sym("h"),
-                *self.sym("spl"),
-            }
             if name == "sigmaz":
                 syms_unavailable |= {*syms_yz, *self.sym("y")}
             else:
@@ -2389,19 +2472,18 @@ class DEModel:
                 if name == "sigmay":
                     supported = (
                         "Sigmas may only depend on parameters, time, and the "
-                        "respective observable. States are only supported if "
-                        "they can be expressed in terms of the respective "
-                        "observable."
+                        "respective observable. States, conservation law "
+                        "totals, events (piecewise or Heaviside functions), "
+                        "and splines are only supported if they can be "
+                        "expressed in terms of the respective observable."
                     )
                 else:
                     supported = (
                         "Sigmas of event observables may only depend on "
-                        "parameters and time."
+                        "parameters and time. States, conservation law "
+                        "totals, events, and splines are not supported."
                     )
-                raise NotImplementedError(
-                    f"{supported} Conservation law totals, events, and "
-                    f"splines are not supported. However, {msg}."
-                )
+                raise NotImplementedError(f"{supported} However, {msg}.")
 
         if name == "root":
             # Events are processed after the model has been set up.
