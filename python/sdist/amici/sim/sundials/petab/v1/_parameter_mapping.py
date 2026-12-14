@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 from collections.abc import Collection, Iterator
 from typing import Any
 
@@ -47,12 +48,6 @@ from amici.sim._parameter_mapping import (
     ParameterMappingForCondition,
 )
 from amici.sim.sundials import AmiciModel
-
-try:
-    import pysb
-except ImportError:
-    pysb = None
-
 
 logger = logging.getLogger(__name__)
 
@@ -396,7 +391,9 @@ def _set_initial_state(
             value = float(value)
         except (ValueError, TypeError):
             if sp.nsimplify(value).is_Atom and (
-                pysb is None or not isinstance(value, pysb.Component)
+                # a PySB component implies that pysb has been imported
+                (pysb := sys.modules.get("pysb")) is None
+                or not isinstance(value, pysb.Component)
             ):
                 # Get rid of multiplication with one
                 value = sp.nsimplify(value)
@@ -505,6 +502,7 @@ def _get_initial_state_pysb(
     Get the initial value of an PySB model entity as defined in the model
     (not considering any condition table overrides).
     """
+    import pysb
     from pysb.pattern import match_complex_pattern
 
     species_idx = int(re.match(r"__s(\d+)$", element_id)[1])

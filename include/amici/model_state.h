@@ -68,6 +68,31 @@ inline bool operator==(ModelState const& a, ModelState const& b) {
 }
 
 /**
+ * @brief Inputs for which `ModelStateDerived::w_` was last evaluated.
+ *
+ * `w` depends on the time, the state, and the constants of the model only.
+ * Solvers evaluate it repeatedly for the same inputs, e.g., in each
+ * nonlinear-solver iteration of the backward problem, where the forward state
+ * is the same, and for the quadratures. See `Model::fw`.
+ */
+struct WInputs {
+    /** whether `ModelStateDerived::w_` was evaluated for these inputs */
+    bool valid{false};
+    /** time */
+    realtype t{0.0};
+    /** state (dimension: `nx_solver`) */
+    std::vector<realtype> x;
+    /** unscaled parameters (dimension: `np`) */
+    std::vector<realtype> p;
+    /** fixed parameters (dimension: `nk`) */
+    std::vector<realtype> k;
+    /** Heaviside variables (dimension: `ne`) */
+    std::vector<realtype> h;
+    /** total quantities of conservation laws (dimension: `ncl`) */
+    std::vector<realtype> tcl;
+};
+
+/**
  * @brief Storage for `amici::Model` quantities computed based on
  * `amici::ModelState` for a specific timepoint.
  *
@@ -124,6 +149,7 @@ struct ModelStateDerived {
         , dydp_(other.dydp_)
         , dydx_(other.dydx_)
         , w_(other.w_)
+        , w_inputs_(other.w_inputs_)
         , sx_(other.sx_)
         , sy_(other.sy_)
         , x_rdata_(other.x_rdata_)
@@ -158,7 +184,8 @@ struct ModelStateDerived {
         , all_observables_(other.all_observables_)
         , w_vector_(other.w_vector_)
         , w_vector_tmp_(other.w_vector_tmp_)
-        , w_vector_tmp2_(other.w_vector_tmp2_) {
+        , w_vector_tmp2_(other.w_vector_tmp2_)
+        , w_in_xdot_(other.w_in_xdot_) {
         // Update the SUNContext of all SUNDIALS objects
         J_.set_ctx(sunctx_);
         JB_.set_ctx(sunctx_);
@@ -393,6 +420,9 @@ struct ModelStateDerived {
     /** temporary storage of w data across functions (dimension: nw) */
     std::vector<realtype> w_;
 
+    /** inputs for which `w_` was last evaluated */
+    WInputs w_inputs_;
+
     /** temporary storage for flattened sx,
      * (dimension: `nx_solver` x `nplist`, row-major)
      */
@@ -540,6 +570,13 @@ struct ModelStateDerived {
     /** Temporary storage for Model::add_vector_dwdp_product (dimension: `nw`)
      */
     std::vector<realtype> w_vector_tmp2_;
+
+    /**
+     * For each expression, whether `xdot` depends on it, directly or through
+     * other expressions (dimension: `nw`, or empty if not determined yet).
+     * See Model::w_in_xdot.
+     */
+    std::vector<char> w_in_xdot_;
 };
 
 /**

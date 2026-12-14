@@ -212,6 +212,14 @@ def test_pregenerated_model_py(sub_test, case):
         rdata = run_simulation(model, solver, edata)
         # check whether activation changes chi2
         assert chi2_ref != rdata.chi2
+        if rdata.FIM is not None:
+            assert np.any(rdata.FIM)
+            np.testing.assert_allclose(
+                rdata.FIM,
+                rdata.sres.T @ rdata.sres,
+                rtol=1e-10,
+                atol=1e-12 * np.abs(rdata.FIM).max(),
+            )
 
         if (
             edata

@@ -81,6 +81,7 @@ jobs:
       run: |
         scripts/run-python-tests.sh \
           test_pregenerated_models.py \
+          test_splines.py \
           test_splines_short.py \
           test_misc.py
 
@@ -167,6 +168,7 @@ jobs:
         AMICI_PARALLEL_COMPILE=1 scripts/run-python-tests.sh \
           -n logical --dist=worksteal \
           --ignore=test_pregenerated_models.py \
+          --ignore=test_splines.py \
           --ignore=test_splines_short.py \
           --ignore=test_misc.py
 

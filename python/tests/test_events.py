@@ -1,5 +1,6 @@
 """Tests for SBML events, including piecewise expressions."""
 
+import itertools
 from copy import deepcopy
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from fiddy import check_gradient
 from numpy.testing import assert_allclose
 from scipy.optimize import brentq
 from util import (
+    check_solver_reuse_across_sensitivity_settings,
     check_trajectories_with_adjoint_sensitivities,
     check_trajectories_with_forward_sensitivities,
     check_trajectories_without_sensitivities,
@@ -1105,6 +1107,9 @@ def test_event_outputs_at_last_timepoint(tempdir):
     for thr, t1, sensi_meths in [
         # E1 occurs at T
         (6.0, T, all_sensi_meths),
+        # E1 occurs within roundoff before T, too close to integrate to T
+        # afterwards. The state at the trigger time is used for T.
+        (6.0, np.nextafter(T, 0), all_sensi_meths),
         # E2 occurs once before T (x is reset to q >= thr), E1 doesn't occur
         (2.5, 6.0, all_sensi_meths),
         # E2 is located within roundoff before T. The root-finding of the
@@ -1133,6 +1138,64 @@ def test_event_outputs_at_last_timepoint(tempdir):
             if sensi_meth != SensitivityMethod.none:
                 assert_allclose(
                     rdata.sllh, sllh, rtol=1e-6, atol=1e-10, err_msg=msg
+                )
+
+    # E1 occurs within roundoff before an earlier output timepoint: same
+    # results as for E1 occurring at that timepoint
+    model.set_free_parameter_by_id("thr", 6.0)
+    ref_sllh = []
+    for sensi_meth in all_sensi_meths[1:]:
+        solver.set_sensitivity_method(sensi_meth)
+        rdatas = []
+        for t1 in (2.0, np.nextafter(2.0, 0)):
+            model.set_free_parameter_by_id("t1", t1)
+            rdatas.append(run_simulation(model, solver, edata))
+            assert rdatas[-1].status == AMICI_SUCCESS, (t1, sensi_meth.name)
+        ref, rdata = rdatas
+        msg = sensi_meth.name
+        # E1 updates x and y at 2
+        assert_allclose(ref.by_id("y"), [k, p, p + k * (T - 2)], err_msg=msg)
+        assert_allclose(rdata.x, ref.x, rtol=1e-14, err_msg=msg)
+        assert_allclose(rdata.z, ref.z, rtol=1e-14, err_msg=msg)
+        assert_allclose(rdata.rz, ref.rz, rtol=1e-14, atol=1e-14, err_msg=msg)
+        assert_allclose(rdata.llh, ref.llh, rtol=1e-14, err_msg=msg)
+        assert np.sum(np.abs(ref.sllh) > 0.1) >= 3
+        assert_allclose(rdata.sllh, ref.sllh, rtol=1e-8, err_msg=msg)
+        ref_sllh.append(ref.sllh)
+    assert_allclose(*ref_sllh, rtol=1e-6)
+
+    # E2 is located within the root-finding tolerance before an earlier
+    # output timepoint. Depending on the step sizes, the solver may report the
+    # root at that timepoint only after its output was recorded. The output
+    # includes the event updates nevertheless.
+    # Reference: E2 clearly before 2, i.e., located before recording the
+    # output at 2. Outputs and sensitivities are continuous in thr there.
+    model.set_free_parameter_by_id("t1", 6.0)
+    model.set_free_parameter_by_id("thr", 2.0 - 1e-6)
+    solver.set_sensitivity_method(SensitivityMethod.forward)
+    ref = run_simulation(model, solver, edata)
+    assert ref.status == AMICI_SUCCESS
+    assert np.sum(np.abs(ref.sllh) > 0.1) >= 3
+    for j in (4, 8, 40):
+        thr = 2.0 - j * np.spacing(2.0)
+        model.set_free_parameter_by_id("thr", thr)
+        for sensi_meth in all_sensi_meths:
+            solver.set_sensitivity_method(sensi_meth)
+            rdata = run_simulation(model, solver, edata)
+            msg = f"thr=2-{j}ulp, {sensi_meth.name}"
+            assert rdata.status == AMICI_SUCCESS, msg
+            # E2 resets x to q at thr
+            assert_allclose(
+                rdata.by_id("x"),
+                [k, q, q + k * T - thr],
+                rtol=1e-8,
+                err_msg=msg,
+            )
+            assert_allclose(rdata.by_id("y"), [k, 2 * k, k * T], err_msg=msg)
+            assert_allclose(rdata.llh, ref.llh, rtol=1e-5, err_msg=msg)
+            if sensi_meth != SensitivityMethod.none:
+                assert_allclose(
+                    rdata.sllh, ref.sllh, rtol=1e-5, atol=1e-5, err_msg=msg
                 )
 
 
@@ -1640,7 +1703,6 @@ def test_event_outputs_splines(spline_in):
             )
         ],
     )
-    de_model.generate_basic_variables()
     if spline_in == "other_trigger":
         de_model.eq("z")
         de_model.eq("rz")
@@ -1840,6 +1902,34 @@ def test_adjoint_sensitivities_state_dependent_event(
 
 
 @skip_on_valgrind
+def test_solver_reuse_across_sensitivity_settings(
+    state_dependent_event_model_module,
+):
+    """Changing sensitivity settings between simulations with the same
+    solver gives the same results as a new solver."""
+    model = state_dependent_event_model_module.get_model()
+    t = np.linspace(0.5, 5.0, 10)
+    model.set_timepoints(t)
+    edata = ExpData(model)
+    edata.set_measurements(np.full(len(t), 0.5))
+    edata.set_noise_scales(np.ones(len(t)))
+    # the event fires twice
+    assert run_simulation(model, model.create_solver()).by_id("x")[-1] > 1.0
+
+    check_solver_reuse_across_sensitivity_settings(
+        model,
+        model.create_solver(),
+        edatas={
+            SensitivityMethod.forward: edata,
+            SensitivityMethod.adjoint: edata,
+        },
+        plists=([0, 1], [1], [1, 0]),
+        fields=("x", "llh", "sllh", "sx", "sy", "sx0"),
+        nonzero_fsa_fields=("sx",),
+    )
+
+
+@skip_on_valgrind
 def test_posteq_events_are_handled(tempdir):
     """Test that events are handled during post-equilibration."""
 
@@ -1972,6 +2062,35 @@ def test_posteq_event_outputs(tempdir):
         check_gradient(function, point, rdata.sllh).assert_success(
             always_print=True
         )
+
+    # An output timepoint within roundoff after E1, followed by
+    # post-equilibration or another output timepoint: same results as for an
+    # output at the trigger time
+    rdatas = {}
+    for t_last in (np.inf, 2.0):
+        for t in (1.0, np.nextafter(1.0, 2.0)):
+            model.set_timepoints([0.5, t, t_last])
+            edata.set_timepoints([0.5, t, t_last])
+            for sensi_method in (
+                SensitivityMethod.forward,
+                SensitivityMethod.adjoint,
+            ):
+                solver.set_sensitivity_method(sensi_method)
+                rdata = run_simulation(model, solver, edata)
+                msg = (t_last, t, sensi_method)
+                assert rdata.status == AMICI_SUCCESS, msg
+                rdatas[msg] = rdata
+    for (t_last, _, sensi_method), rdata in rdatas.items():
+        msg = str((t_last, sensi_method))
+        # same method, output at the trigger time
+        ref = rdatas[t_last, 1.0, sensi_method]
+        assert_allclose(rdata.x, ref.x, rtol=1e-14, atol=1e-14, err_msg=msg)
+        assert_allclose(rdata.z, ref.z, rtol=1e-14, err_msg=msg)
+        assert_allclose(rdata.llh, ref.llh, rtol=1e-14, err_msg=msg)
+        assert np.all(np.abs(ref.sllh) > 0.1), msg
+        assert_allclose(rdata.sllh, ref.sllh, rtol=1e-8, err_msg=msg)
+        ref = rdatas[t_last, 1.0, SensitivityMethod.forward]
+        assert_allclose(rdata.sllh, ref.sllh, rtol=1e-6, err_msg=msg)
 
 
 @skip_on_valgrind
@@ -5800,3 +5919,103 @@ def test_gated_trigger_moved_below_threshold(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert_allclose(rdata.by_id("nc"), [0, 0, 1], rtol=0, atol=0)
     assert_allclose(rdata.by_id("na"), [0, 0, 1], rtol=0, atol=0)
+
+
+@skip_on_valgrind
+def test_events_with_conservation_laws_for_constant_species(tempdir):
+    """Conservation laws for constant species in models with events.
+
+    The constant species `B` and `D` enter the event assignments, triggers,
+    event observables, a noise formula and a `piecewise` rate law, and their
+    initial values depend on parameters. They are eliminated via conservation
+    laws. `C` is constant between events, but changed by `E2`, so it is not
+    eliminated. Results must match those without conservation laws.
+    """
+    ant_model = r"""
+    b0 = 1; d0 = 1.2; k1 = 0.8; kb = 0.5
+    species A = 2; species $B = b0; species $C = 1; species $D = d0
+    R1: A -> ; k1 * A * B * C * piecewise(2, time > 3 * B, 1)
+    ar := 3 * B
+    E1: at (A < B), t0=false: A = A + kb * B
+    E2: at (time > D + 1): A = A + D, C = 2 * C
+    """
+    observation_model = [
+        MC("obs_A", formula="A"),
+        MC("obs_B", formula="B", sigma="0.1 * B"),
+        MC("obs_C", formula="C"),
+        MC("z1", formula="A * B", event_id="E1"),
+        MC("z2", formula="ar * D", event_id="E2"),
+    ]
+    models = {}
+    for cls in (True, False):
+        model_name = f"test_events_constant_species_cl_{cls}"
+        model_dir = Path(tempdir, model_name)
+        antimony2amici(
+            ant_model,
+            model_name=model_name,
+            output_dir=model_dir,
+            observation_model=observation_model,
+            compute_conservation_laws=cls,
+        )
+        model = import_model_module(model_name, model_dir).get_model()
+        model.set_timepoints(np.linspace(0, 6, 13))
+        models[cls] = model
+
+    assert models[True].nx_rdata == models[False].nx_rdata == 4
+    assert models[True].nx_solver == 2
+    assert models[False].nx_solver == 4
+
+    rdata = run_simulation(models[False], models[False].create_solver())
+    assert rdata.status == AMICI_SUCCESS
+    edata = ExpData(rdata, 1.0, 1.0, 42)
+    # use the noise formula of `obs_B`, which depends on the eliminated `B`
+    edata.set_noise_scales(
+        np.nan, list(models[True].get_observable_ids()).index("obs_B")
+    )
+
+    par_ids = list(models[True].get_free_parameter_ids())
+    # all parameters, and a reordered subset
+    plists = [
+        list(range(len(par_ids))),
+        [par_ids.index("kb"), par_ids.index("d0"), par_ids.index("b0")],
+    ]
+    for plist, sensi_meth in itertools.product(
+        plists, (SensitivityMethod.forward, SensitivityMethod.adjoint)
+    ):
+        rdatas = {}
+        for cls, model in models.items():
+            model.set_parameter_list(plist)
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sensi_meth)
+            solver.set_relative_tolerance(1e-12)
+            solver.set_absolute_tolerance(1e-12)
+            solver.set_relative_tolerance_b(1e-12)
+            solver.set_absolute_tolerance_b(1e-12)
+            solver.set_relative_tolerance_quadratures(1e-10)
+            solver.set_absolute_tolerance_quadratures(1e-12)
+            rdatas[cls] = run_simulation(model, solver, edata)
+            assert rdatas[cls].status == AMICI_SUCCESS
+
+        fields = ["x", "z", "rz", "sigmay", "llh", "sllh"]
+        if sensi_meth == SensitivityMethod.forward:
+            fields += ["sx", "sz", "srz", "ssigmay"]
+        for field in fields:
+            assert_allclose(
+                rdatas[True][field],
+                rdatas[False][field],
+                rtol=1e-6,
+                atol=1e-8,
+                err_msg=f"{plist} {sensi_meth}: {field}",
+            )
+        # the parameters that only enter via `B`/`D` / the event assignment
+        for par_id in ("b0", "d0", "kb"):
+            ip = plist.index(par_ids.index(par_id))
+            assert rdatas[True].sllh[ip] != 0, par_id
+        if sensi_meth == SensitivityMethod.forward:
+            for par_id in ("b0", "d0"):
+                ip = plist.index(par_ids.index(par_id))
+                assert np.any(rdatas[True].sz[:, ip, :] != 0), par_id
+            ip = plist.index(par_ids.index("b0"))
+            iy = list(models[True].get_observable_ids()).index("obs_B")
+            assert np.all(rdatas[True].ssigmay[:, ip, iy] != 0)

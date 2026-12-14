@@ -325,7 +325,9 @@ def pysb2amici(
         if set to ``True``, conservation laws are automatically computed and
         applied such that the state-jacobian of the ODE right-hand-side has
         full rank. This option should be set to ``True`` when using the Newton
-        algorithm to compute steady states
+        algorithm to compute steady states.
+        For models with events, only constant species that are not changed by
+        event assignments are eliminated.
 
     :param compile:
         If ``True``, build the python module for the generated model. If false,
@@ -637,14 +639,20 @@ def ode_model_from_pysb_importer(
         state_parameters=state_parameters,
         expression_parameters=expression_parameters,
     )
+    # events need to be known before processing conservation laws, as event
+    # assignment targets must not be eliminated
+    for event in _events or []:
+        ode.add_component(event)
     if compute_conservation_laws and _events:
         logger.warning(
-            "Conservation laws are currently not supported for models "
-            "with events, and will be turned off."
+            "Conservation laws for non-constant species are currently not "
+            "supported for models with events, and will be turned off. "
+            "Constant species are still eliminated."
         )
-        compute_conservation_laws = False
     if compute_conservation_laws:
-        _process_pysb_conservation_laws(model, ode, all_names)
+        _process_pysb_conservation_laws(
+            model, ode, all_names, moieties=not _events
+        )
     expression_names = _process_pysb_observables(model, ode, renames)
     expression_names |= _process_pysb_expressions(model, ode, renames)
     all_names |= {str(state.get_sym()) for state in ode.states()}
@@ -652,10 +660,7 @@ def ode_model_from_pysb_importer(
         model, ode, observation_model, expression_names, renames, all_names
     )
 
-    for event in _events or []:
-        ode.add_component(event)
-
-    ode.generate_basic_variables()
+    ode.finalize()
 
     _process_stoichiometric_matrix(
         model,
@@ -1124,29 +1129,38 @@ def _process_observation_model(
         if channel.formula is not None:
             local_syms[channel.id] = y_syms[channel.id]
 
-    resolved = set(local_syms.values()) | set(y_syms.values())
-    # Placeholders for parsing strings, so that names equal to the (renamed)
-    #  model symbols, but not in `local_syms`, are not resolved.
+    # Placeholders, so that names equal to the (renamed) model symbols, but
+    #  not in `local_syms`, are not resolved.
     placeholders = {name: sp.Dummy(name) for name in local_syms}
     from_placeholders = {
         placeholders[name]: s for name, s in local_syms.items()
     }
 
     def sympify(expr: sp.Basic | str | float) -> sp.Expr:
+        # Symbols are resolved by name, also in sympy expressions. E.g., a
+        #  symbol `t` is not the model time, even if it equals
+        #  `amici_time_symbol`.
         if isinstance(expr, str):
             # `t` would otherwise be the model time symbol
             expr = sympify_str(expr, {"t": sp.Symbol("t"), **placeholders})
-            unresolved = expr.free_symbols - from_placeholders.keys()
-            expr = expr.xreplace(from_placeholders)
         else:
             expr = sp.sympify(expr)
-            unresolved = expr.free_symbols - resolved
-        if unknown := {s.name for s in unresolved} - local_syms.keys():
+            expr = expr.xreplace(
+                {
+                    s: placeholders[s.name]
+                    for s in expr.free_symbols
+                    if s.name in placeholders
+                }
+            )
+        unknown = {
+            s.name for s in expr.free_symbols - from_placeholders.keys()
+        }
+        expr = expr.xreplace(from_placeholders)
+        if unknown:
             raise ValueError(
                 f"Unknown symbols in observation model formula {expr}: "
                 f"{', '.join(sorted(unknown))}."
             )
-        expr = expr.xreplace({s: local_syms[s.name] for s in unresolved})
         return _parse_special_functions(expr)
 
     w_defs = {w.get_sym(): w.get_val() for w in ode_model.expressions()}
@@ -1177,36 +1191,38 @@ def _process_observation_model(
             sigma = sigma.xreplace(subs)
         return sigma.xreplace({ref: y})
 
+    # The channels for the shared observation model processing, with
+    #  formulas and sigmas already in terms of the model symbols. Converting
+    #  them twice would resolve the model symbols by name again, so the
+    #  shared code gets `sp.sympify`, which leaves them unchanged.
     channels = []
     for channel in observation_model:
+        formula = (
+            local_syms[channel.id]
+            if channel.formula is None
+            else sympify(channel.formula)
+        )
         sigma = channel.sigma
         if sigma is not None:
             sigma = sympify(sigma)
-            ref = (
-                local_syms[channel.id]
-                if channel.formula is None
-                else sympify(channel.formula)
-            )
-            if ref in w_defs:
-                sigma = to_observable(sigma, ref, y_syms[channel.id])
+            if formula in w_defs:
+                sigma = to_observable(sigma, formula, y_syms[channel.id])
         channels.append(
             MeasurementChannel(
                 str(y_syms[channel.id]),
                 name=channel.name or channel.id,
-                formula=local_syms[channel.id]
-                if channel.formula is None
-                else channel.formula,
+                formula=formula,
                 noise_distribution=channel.noise_distribution,
                 sigma=sigma,
             )
         )
 
     symbols = {SymbolId.EVENT: {}}
-    add_observables(symbols, channels, sympify)
+    add_observables(symbols, channels, sp.sympify)
     add_log_likelihoods(
         symbols,
         channels,
-        sympify,
+        sp.sympify,
         lambda name: make_name_unique(name, all_names),
         str_symbols={str(y_syms[c.id]): c.id for c in observation_model},
     )
@@ -1263,7 +1279,10 @@ def _resolve_custom_noise_distributions(
 
 @log_execution_time("computing PySB conservation laws", logger)
 def _process_pysb_conservation_laws(
-    pysb_model: pysb.Model, ode_model: DEModel, all_names: set[str]
+    pysb_model: pysb.Model,
+    ode_model: DEModel,
+    all_names: set[str],
+    moieties: bool = True,
 ) -> None:
     """
     Removes species according to conservation laws to ensure that the
@@ -1278,24 +1297,29 @@ def _process_pysb_conservation_laws(
     :param all_names:
         names already claimed in the model so far, see `all_names` in
         `ode_model_from_pysb_importer`
-    """
 
-    monomers_without_conservation_law = set()
-    for rule in pysb_model.rules:
-        monomers_without_conservation_law |= _get_unconserved_monomers(
-            rule, pysb_model
+    :param moieties:
+        Whether to compute conservation laws for non-constant species.
+        Otherwise, only constant species are eliminated.
+    """
+    conservation_laws = []
+    if moieties:
+        monomers_without_conservation_law = set()
+        for rule in pysb_model.rules:
+            monomers_without_conservation_law |= _get_unconserved_monomers(
+                rule, pysb_model
+            )
+
+        monomers_without_conservation_law |= (
+            _compute_monomers_with_fixed_initial_conditions(pysb_model)
         )
 
-    monomers_without_conservation_law |= (
-        _compute_monomers_with_fixed_initial_conditions(pysb_model)
-    )
-
-    cl_prototypes = _generate_cl_prototypes(
-        monomers_without_conservation_law, pysb_model, ode_model
-    )
-    conservation_laws = _construct_conservation_from_prototypes(
-        cl_prototypes, pysb_model, all_names
-    )
+        cl_prototypes = _generate_cl_prototypes(
+            monomers_without_conservation_law, pysb_model, ode_model
+        )
+        conservation_laws = _construct_conservation_from_prototypes(
+            cl_prototypes, pysb_model, all_names
+        )
     _add_conservation_for_constant_species(
         ode_model, conservation_laws, all_names
     )
@@ -1816,7 +1840,7 @@ def _add_conservation_for_constant_species(
     """
 
     for ix in range(ode_model.num_states_rdata()):
-        if ode_model.state_is_constant(ix):
+        if ode_model.state_is_eliminable_constant(ix):
             conservation_laws.append(
                 {
                     "state": symbol_with_assumptions(f"__s{ix}"),

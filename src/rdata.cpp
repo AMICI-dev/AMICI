@@ -363,7 +363,8 @@ void ReturnData::process_forward_problem(
     // process timepoint data
     realtype tf = fwd.get_final_time();
     for (int it = 0; it < model.nt(); it++) {
-        if (model.get_timepoint(it) <= tf) {
+        if (model.get_timepoint(it) <= tf
+            || fwd.has_simulation_state_timepoint(it)) {
             auto const& simulation_state
                 = fwd.get_simulation_state_timepoint(it);
             model.set_model_state(simulation_state.mod);
@@ -593,7 +594,7 @@ void ReturnData::process_backward_problem(
     if (sllh.empty())
         return;
 
-    auto simulation_state = fwd.get_initial_simulation_state();
+    auto const& simulation_state = fwd.get_initial_simulation_state();
     model.set_model_state(simulation_state.mod);
 
     std::vector<realtype> llhS0(model.nJ * model.nplist(), 0.0);
@@ -1244,28 +1245,25 @@ void ReturnData::fFIM(
      * on the Boehm2014 Benchmark example.
      */
 
+    // residual sensitivities of the current measurement (dimension: nplist)
+    std::vector<realtype> sr(nplist);
+    std::vector<realtype> sre(sigma_res ? nplist : 0);
     edata.for_each_measurement(it, [&](int const iy, realtype const m) {
         auto y = y_it.at(iy);
         auto s = sigmay_it.at(iy);
         auto os = to_observable_scaling(model.get_noise_distribution(iy));
-        // auto r = amici::fres(y, m, s);
         for (int ip = 0; ip < nplist; ++ip) {
-            auto dy_i = sy_it.at(iy + ny * ip);
             auto ds_i = ssigmay_it.at(iy + ny * ip);
-            auto sr_i = amici::fsres(y, dy_i, m, s, ds_i, os);
-            realtype sre_i = 0.0;
+            sr[ip] = amici::fsres(y, sy_it.at(iy + ny * ip), m, s, ds_i, os);
             if (sigma_res)
-                sre_i = fsres_error(s, ds_i, sigma_offset);
+                sre[ip] = fsres_error(s, ds_i, sigma_offset);
+        }
+        for (int ip = 0; ip < nplist; ++ip) {
             for (int jp = 0; jp < nplist; ++jp) {
-                auto dy_j = sy_it.at(iy + ny * jp);
-                auto ds_j = ssigmay_it.at(iy + ny * jp);
-                auto sr_j = amici::fsres(y, dy_j, m, s, ds_j, os);
-                FIM.at(ip + nplist * jp) += sr_i * sr_j;
-                if (sigma_res) {
-                    auto sre_j = fsres_error(s, ds_j, sigma_offset);
-                    FIM.at(ip + nplist * jp) += sre_i * sre_j;
-                }
-                /*+ ds_i*ds_j*(2*pow(r/pow(s,2.0), 2.0) - 1/pow(s,2.0));*/
+                auto& fim = FIM[ip + nplist * jp];
+                fim += sr[ip] * sr[jp];
+                if (sigma_res)
+                    fim += sre[ip] * sre[jp];
             }
         }
     });

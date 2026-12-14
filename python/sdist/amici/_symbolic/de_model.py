@@ -404,6 +404,7 @@ class DEModel:
         set_log_level(logger, verbose)
 
         self._static_indices: dict[str, list[int]] = {}
+        self._finalized: bool = False
 
     def differential_states(self) -> list[DifferentialState]:
         """Get all differential states."""
@@ -481,6 +482,13 @@ class DEModel:
         """Get all states."""
         return self._differential_states + self._algebraic_states
 
+    def _check_not_finalized(self) -> None:
+        """Raise if the model structure was frozen by :meth:`finalize`."""
+        if self._finalized:
+            raise RuntimeError(
+                "The model structure can't be changed after `finalize()`."
+            )
+
     def add_component(
         self, component: ModelQuantity, insert_first: bool | None = False
     ) -> None:
@@ -514,6 +522,7 @@ class DEModel:
             ObservableParameter,
         }:
             raise ValueError(f"Invalid component type {type(component)}")
+        self._check_not_finalized()
 
         component_list = getattr(
             self,
@@ -608,6 +617,7 @@ class DEModel:
             Sympy function representation of `spline` from
             ``spline.ode_model_symbol()``.
         """
+        self._check_not_finalized()
         self._splines.append(spline)
         self.add_component(
             Expression(
@@ -830,8 +840,8 @@ class DEModel:
 
         `value` must be mathematically equal to what :meth:`eq` would
         compute. It is used as is, without simplification.
-        Must be called before the equation is computed. The model components
-        must not be changed afterwards.
+        Must be called after :meth:`finalize` and before the equation is
+        computed.
 
         :param name:
             name of the equation, one of ``PRECOMPUTABLE``
@@ -841,6 +851,10 @@ class DEModel:
         """
         if name not in PRECOMPUTABLE:
             raise ValueError(f"Equation {name!r} can't be precomputed.")
+        if not self._finalized:
+            raise RuntimeError(
+                f"Equation {name!r} can't be set before `finalize()`."
+            )
         if name in self._eqs:
             raise RuntimeError(f"Equation {name!r} was already computed.")
         shape = tuple(len(self.sym(var)) for var in PRECOMPUTABLE[name])
@@ -1533,12 +1547,26 @@ class DEModel:
             [sp.Symbol(f"{name}{i}", real=True) for i in range(length)]
         )
 
-    def generate_basic_variables(self) -> None:
+    def finalize(self) -> None:
         """
-        Generates the symbolic identifiers for all variables in
-        ``DEModel._variable_prototype``
+        Complete the model structure and freeze it.
+
+        Adds the events for the Heaviside functions in the model, orders the
+        events, and generates the symbols of the basic variables.
+
+        Components can only be added before this step, and equations can
+        only be computed afterwards. Symbols, values, and names generated
+        before this step are regenerated.
         """
+        self._check_not_finalized()
         self.parse_events()
+        # symbols, values, and names generated before may be outdated, e.g.,
+        #  `x` before adding a conservation law
+        self._syms.clear()
+        self._vals.clear()
+        self._names.clear()
+        # reordering the events requires computing equations
+        self._finalized = True
         self._reorder_events()
 
         for var in self._variable_prototype:
@@ -1560,6 +1588,7 @@ class DEModel:
         and replaces the formulae of the found roots by identifiers of AMICI's
         Heaviside function implementation in the right-hand side
         """
+        self._check_not_finalized()
         # Track all roots functions in the right-hand side
         roots = copy.deepcopy(self._events)
         for state in self._differential_states:
@@ -1835,6 +1864,10 @@ class DEModel:
         :param name:
             name of the symbolic variable
         """
+        if not self._finalized:
+            raise RuntimeError(
+                f"Equation {name!r} can't be computed before `finalize()`."
+            )
         match_deriv = DERIVATIVE_PATTERN.match(name)
         time_symbol = sp.Matrix([amici_time_symbol])
 
@@ -2727,7 +2760,10 @@ class DEModel:
 
     def _event_derivative(self, eq: str, var: str) -> list[sp.Matrix]:
         """
-        Computes the partial derivatives of a per-event equation.
+        Computes the derivatives of a per-event equation.
+
+        These are partial derivatives, except for the dependence via the
+        conservation-law totals `tcl` for derivatives w.r.t. `p`.
 
         :param eq:
             name of the per-event symbolic variable that defines the formula
@@ -2739,14 +2775,25 @@ class DEModel:
         :return:
             derivatives, one per event
         """
-        if chain_vars := self._chain_variables(eq, var):
+        chain_vars = self._chain_variables(eq, var)
+        if unsupported := [cv for cv in chain_vars if cv != "tcl"]:
             raise NotImplementedError(
-                f"Chain rule via {chain_vars} for per-event equation `{eq}`."
+                f"Chain rule via {unsupported} for per-event equation `{eq}`."
             )
+        # `tcl` doesn't depend on `x` or `t`
+        via_tcl = "tcl" in chain_vars and var == "p"
         sym_var = (
             sp.Matrix([amici_time_symbol]) if var == "t" else self.sym(var)
         )
-        return [smart_jacobian(expr, sym_var) for expr in self.eq(eq)]
+        derivatives = []
+        for expr in self.eq(eq):
+            derivative = smart_jacobian(expr, sym_var)
+            if via_tcl and not smart_is_zero_matrix(
+                dtcl := smart_jacobian(expr, self.sym("tcl"))
+            ):
+                derivative += smart_multiply(dtcl, self.sym("dtcldp"))
+            derivatives.append(derivative)
+        return derivatives
 
     @staticmethod
     def _compute_w_recursion_depth(dwdw: sp.Matrix) -> int:
@@ -2973,6 +3020,27 @@ class DEModel:
             return False
 
         return state.get_dt().is_zero
+
+    def state_is_eliminable_constant(self, ix: int) -> bool:
+        """
+        Checks whether the state can be replaced by a conservation law.
+
+        This is the case for states that are constant over time and that
+        aren't changed by event assignments.
+
+        :param ix:
+            state index
+
+        :return:
+            boolean indicating whether the state can be eliminated
+        """
+        if not self.state_is_constant(ix):
+            return False
+
+        state_sym = self.states()[ix].get_sym()
+        return not any(
+            state_sym in event.assignment_targets for event in self._events
+        )
 
     def conservation_law_has_multispecies(self, tcl: ConservationLaw) -> bool:
         """
@@ -3206,6 +3274,7 @@ class DEModel:
             dict representation of the hybridization information in the PEtab YAML file, see
             https://petab-sciml.readthedocs.io/latest/format.html#problem-yaml-file
         """
+        self._check_not_finalized()
         from petab.v2.math import sympify_petab
 
         def parse_petab_math(formula, sym_locals: dict[str, sp.Symbol]):
@@ -3509,6 +3578,8 @@ class DEModel:
 
         if not reorder:
             return w_toposorted
+
+        self._check_not_finalized()
 
         # ensure no symbols or equations that depend on `w` have been generated
         #  yet, otherwise the re-ordering might break dependencies

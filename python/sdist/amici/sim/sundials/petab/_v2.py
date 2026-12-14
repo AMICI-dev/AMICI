@@ -165,7 +165,7 @@ class ExperimentManager:
         self._obs_ids_bare_noise_placeholder: set[str] = {
             obs.id
             for obs in self._petab_problem.observables
-            if _has_bare_noise_placeholder(self._petab_problem, obs)
+            if _has_bare_noise_placeholder(obs)
         }
         self._id_to_experiment: dict[str, v2.Experiment] = {
             exp.id: exp for exp in self._petab_problem.experiments

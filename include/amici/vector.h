@@ -3,6 +3,7 @@
 
 #include <ostream>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <amici/exception.h>
@@ -115,9 +116,8 @@ class AmiVector {
      * @param other vector from which the data will be moved
      */
     AmiVector(AmiVector&& other) noexcept
-        : vec_(std::move(other.vec_)) {
-        synchronise_nvector(other.get_ctx());
-    }
+        : vec_(std::move(other.vec_))
+        , nvec_(std::exchange(other.nvec_, nullptr)) {}
 
     /**
      * @brief destructor
@@ -131,6 +131,14 @@ class AmiVector {
      * @return left hand side
      */
     AmiVector& operator=(AmiVector const& other);
+
+    /**
+     * @brief move assignment operator
+     *
+     * @param other right hand side
+     * @return left hand side
+     */
+    AmiVector& operator=(AmiVector&& other) noexcept;
 
     /**
      * @brief operator *= (element-wise multiplication)
@@ -382,6 +390,13 @@ class AmiVectorArray {
      */
     AmiVectorArray(AmiVectorArray const& vaold);
 
+    /**
+     * @brief move constructor
+     *
+     * @param other object to move from
+     */
+    AmiVectorArray(AmiVectorArray&& other) noexcept = default;
+
     ~AmiVectorArray() = default;
 
     /**
@@ -391,6 +406,14 @@ class AmiVectorArray {
      * @return left hand side
      */
     AmiVectorArray& operator=(AmiVectorArray const& other);
+
+    /**
+     * @brief move assignment operator
+     *
+     * @param other right hand side
+     * @return left hand side
+     */
+    AmiVectorArray& operator=(AmiVectorArray&& other) noexcept = default;
 
     /**
      * @brief accessor to data of AmiVector elements

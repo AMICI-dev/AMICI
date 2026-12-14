@@ -504,10 +504,11 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void
     fz(realtype* z, int ie, realtype t, realtype const* x, realtype const* p,
-       realtype const* k, realtype const* h);
+       realtype const* k, realtype const* h, realtype const* tcl);
 
     /**
      * @brief Model-specific implementation of fsz
@@ -537,10 +538,11 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void
     frz(realtype* rz, int ie, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h);
+        realtype const* k, realtype const* h, realtype const* tcl);
 
     /**
      * @brief Model-specific implementation of fsrz
@@ -571,11 +573,14 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip parameter index w.r.t. which the derivative is requested
      */
     virtual void fdzdp(
         realtype* dzdp, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h, int ip
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl, realtype const* dtcldp, int ip
     );
 
     /**
@@ -589,10 +594,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdzdx(
         realtype* dzdx, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -605,10 +612,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdzdt(
         realtype* dzdt, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -622,11 +631,14 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip parameter index w.r.t. which the derivative is requested
      */
     virtual void fdrzdp(
         realtype* drzdp, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h, int ip
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl, realtype const* dtcldp, int ip
     );
 
     /**
@@ -639,10 +651,12 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      */
     virtual void fdrzdx(
         realtype* drzdx, int ie, realtype t, realtype const* x,
-        realtype const* p, realtype const* k, realtype const* h
+        realtype const* p, realtype const* k, realtype const* h,
+        realtype const* tcl
     );
 
     /**
@@ -654,6 +668,7 @@ class AbstractModel {
      * @param p parameter vector
      * @param k constant vector
      * @param h Heaviside vector
+     * @param tcl total abundances for conservation laws
      * @param ie event index
      * @param xdot new model right hand side
      * @param xdot_eval model right hand side at `x_eval`
@@ -661,8 +676,8 @@ class AbstractModel {
      */
     virtual void fdeltax(
         realtype* deltax, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, int ie, realtype const* xdot,
-        realtype const* xdot_eval, realtype const* x_eval
+        realtype const* k, realtype const* h, realtype const* tcl, int ie,
+        realtype const* xdot, realtype const* xdot_eval, realtype const* x_eval
     );
 
     /**
@@ -684,6 +699,7 @@ class AbstractModel {
      * @param sx_eval state sensitivity at `x_eval`
      * @param stau event-time sensitivity
      * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param x_eval state at which the event assignments are evaluated
      */
     virtual void fdeltasx(
@@ -691,7 +707,8 @@ class AbstractModel {
         realtype const* k, realtype const* h, realtype const* w, int ip, int ie,
         realtype const* xdot, realtype const* xdot_eval,
         realtype const* xdot_pre, realtype const* sx, realtype const* sx_eval,
-        realtype const* stau, realtype const* tcl, realtype const* x_eval
+        realtype const* stau, realtype const* tcl, realtype const* dtcldp,
+        realtype const* x_eval
     );
 
     /**
@@ -787,6 +804,8 @@ class AbstractModel {
      * @param k constant vector
      * @param h Heaviside vector
      * @param dx time derivative of state (DAE only)
+     * @param tcl total abundances for conservation laws
+     * @param dtcldp sensitivities of the total abundances
      * @param ip sensitivity index
      * @param ie event index
      * @param x_eval state at which the event assignments are evaluated
@@ -794,8 +813,9 @@ class AbstractModel {
      */
     virtual void fdeltaqB(
         realtype* deltaqB, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* dx, int ip,
-        int ie, realtype const* x_eval, realtype const* xB
+        realtype const* k, realtype const* h, realtype const* dx,
+        realtype const* tcl, realtype const* dtcldp, int ip, int ie,
+        realtype const* x_eval, realtype const* xB
     );
 
     /**
@@ -840,8 +860,8 @@ class AbstractModel {
     virtual void fdtaudp(
         realtype* dtaudp, realtype t, realtype const* x, realtype const* p,
         realtype const* k, realtype const* h, realtype const* w,
-        realtype const* dx, realtype const* tcl, realtype const* dtcldp,
-        int ip, int ie
+        realtype const* dx, realtype const* tcl, realtype const* dtcldp, int ip,
+        int ie
     );
 
     /**

@@ -11,6 +11,7 @@ from amici.sim.sundials import (
     ExpData,
     SensitivityMethod,
     SensitivityOrder,
+    Solver,
     import_model_module,
     run_simulation,
 )
@@ -208,3 +209,66 @@ def modify_solver_attrs(solver):
             cval = val + random.random()
 
         getattr(solver, attr)(cval)
+
+
+def check_solver_reuse_across_sensitivity_settings(
+    model: AmiciModel,
+    solver: Solver,
+    edatas: dict[SensitivityMethod, ExpData],
+    plists: tuple[list[int], list[int], list[int]],
+    fields: tuple[str, ...],
+    nonzero_fields: tuple[str, ...] = (),
+    nonzero_fsa_fields: tuple[str, ...] = (),
+):
+    """Check simulations with changing sensitivity settings on one solver.
+
+    Changes the sensitivity order, method, and parameter list between
+    simulations with the same solver, and compares the results to those of
+    a fresh clone of the solver.
+
+    :param edatas: experimental data for each sensitivity method
+    :param plists: the full parameter list, a subset, and a differently
+        ordered list
+    :param fields: the `ReturnData` fields to compare
+    :param nonzero_fields: fields that must not be all zero for first-order
+        sensitivities, to ensure that the comparison is meaningful
+    :param nonzero_fsa_fields: as `nonzero_fields`, but only checked for
+        forward sensitivities
+    """
+    fsa, asa = SensitivityMethod.forward, SensitivityMethod.adjoint
+    none, first = SensitivityOrder.none, SensitivityOrder.first
+    full, subset, reordered = plists
+    for order, method, plist in [
+        (none, fsa, full),
+        (first, fsa, full),
+        (none, fsa, full),
+        (first, asa, full),
+        (first, fsa, subset),
+        (none, asa, subset),
+        (first, fsa, reordered),
+    ]:
+        model.set_parameter_list(plist)
+        solver.set_sensitivity_order(order)
+        solver.set_sensitivity_method(method)
+        rdata = run_simulation(model, solver, edatas[method])
+        rdata_ref = run_simulation(model, solver.clone(), edatas[method])
+        assert rdata.status == AMICI_SUCCESS
+        assert rdata_ref.status == AMICI_SUCCESS
+        if order == first:
+            assert np.all(np.abs(rdata.sllh) > 1e-3)
+            for field in nonzero_fields:
+                assert np.any(np.abs(rdata[field]) > 1e-3), field
+        if order == first and method == fsa:
+            for field in nonzero_fsa_fields:
+                assert np.any(np.abs(rdata[field]) > 1e-3), field
+        for field in fields:
+            if rdata[field] is None:
+                assert rdata_ref[field] is None, field
+                continue
+            assert_allclose(
+                rdata[field],
+                rdata_ref[field],
+                rtol=1e-12,
+                atol=1e-14,
+                err_msg=f"{field} {order} {method} {plist}",
+            )

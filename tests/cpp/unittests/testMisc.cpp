@@ -13,6 +13,7 @@
 #include <initializer_list>
 #include <limits>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -673,6 +674,55 @@ TEST_F(AmiVectorTest, AssignEmpty) {
     ASSERT_EQ(av.get_nvector(), nullptr);
 }
 
+static_assert(std::is_nothrow_move_constructible_v<SimulationState>);
+static_assert(std::is_nothrow_move_assignable_v<SimulationState>);
+
+TEST_F(AmiVectorTest, Move) {
+    sundials::Context sunctx;
+    AmiVector av(vec1, sunctx);
+    auto const* const data = av.data();
+
+    AmiVector moved(std::move(av));
+    ASSERT_EQ(moved.data(), data);
+    ASSERT_EQ(N_VGetArrayPointer(moved.get_nvector()), moved.data());
+    ASSERT_EQ(N_VGetLength(moved.get_nvector()), moved.size());
+    ASSERT_EQ(av.get_nvector(), nullptr);
+
+    AmiVector target(vec2, sunctx);
+    target = std::move(moved);
+    ASSERT_EQ(target.data(), data);
+    ASSERT_EQ(N_VGetArrayPointer(target.get_nvector()), target.data());
+    ASSERT_EQ(moved.get_nvector(), nullptr);
+    ASSERT_EQ(target.at(2), 4);
+
+    // moved-from object can be reassigned
+    moved = target;
+    ASSERT_EQ(N_VGetArrayPointer(moved.get_nvector()), moved.data());
+    ASSERT_EQ(moved.at(2), 4);
+}
+
+TEST_F(AmiVectorTest, VectorArrayMove) {
+    sundials::Context sunctx;
+    AmiVectorArray ava(4, 3, sunctx);
+    ava.data(1)[2] = 42.0;
+    auto const* const data1 = ava.data(1);
+    N_Vector const nvec1 = ava.get_nvector(1);
+
+    AmiVectorArray moved(std::move(ava));
+    ASSERT_EQ(moved.data(1), data1);
+    ASSERT_EQ(moved.get_nvector(1), nvec1);
+
+    AmiVectorArray target(2, 1, sunctx);
+    target = std::move(moved);
+    ASSERT_EQ(target.size(), 3);
+    ASSERT_EQ(target.data(1), data1);
+    ASSERT_EQ(target.data(1)[2], 42.0);
+    for (int i = 0; i < target.size(); ++i) {
+        ASSERT_EQ(N_VGetArrayPointer(target.get_nvector(i)), target.data(i));
+        ASSERT_EQ(target.get_nvector_array()[i], target[i].get_nvector());
+    }
+}
+
 TEST_F(AmiVectorTest, VectorArray) {
     sundials::Context sunctx;
     AmiVectorArray ava(4, 3, sunctx);
@@ -787,15 +837,25 @@ TEST_F(SunMatrixWrapperTest, TransposeMultiply) {
         {1.2744, 1.7505}, c_reordered, TEST_ATOL, TEST_RTOL, "columns"
     );
 
-    // rows for which the vector is zero are skipped, even if not finite
-    A_sparse.set_data(2, std::numeric_limits<double>::quiet_NaN());
+    // all entries are used, also where the vector is zero: the infinite
+    // entry in the last row of the first column gives a non-finite result
+    A_sparse.set_data(2, std::numeric_limits<double>::infinity());
     std::vector<double> c_nan{0.0, 0.0};
     std::vector<double> const a_zero{0.82, 0.91, 0.0};
     A_sparse.transpose_multiply(c_nan, a_zero);
-    checkEqualArray(
-        {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_nan,
-        TEST_ATOL, TEST_RTOL, "zero rows skipped"
-    );
+    ASSERT_TRUE(std::isnan(c_nan[0]));
+    ASSERT_NEAR(0.03 * 0.82 + 0.44 * 0.91, c_nan[1], TEST_ATOL);
+
+    // rows that are not used are left out, whatever the vector is there
+    std::vector<char> const use_rows{1, 1, 0};
+    for (auto const& vec : {a_zero, a}) {
+        std::vector<double> c_used{0.0, 0.0};
+        A_sparse.transpose_multiply(c_used, vec, {}, use_rows);
+        checkEqualArray(
+            {0.69 * 0.82 + 0.32 * 0.91, 0.03 * 0.82 + 0.44 * 0.91}, c_used,
+            TEST_ATOL, TEST_RTOL, "unused rows left out"
+        );
+    }
 
     // dense matrices are not supported
     ASSERT_THROW(A.transpose_multiply(c, a), std::domain_error);
