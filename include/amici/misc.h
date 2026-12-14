@@ -242,6 +242,20 @@ auto unravel_index(size_t flat_idx, size_t num_cols)
     -> std::pair<size_t, size_t>;
 
 /**
+ * @brief Check if the next stop time is too close to the current time to
+ * integrate to it.
+ *
+ * Uses the criterion of IDAS (`IDASolve`, `IDACalcIC`), which covers the
+ * one of CVODES (`cvHin`). Within this distance, the state at `cur_t` is
+ * used for `t_next`.
+ *
+ * @param cur_t Current time.
+ * @param t_next Next stop time.
+ * @return True if too close, false otherwise.
+ */
+bool is_next_t_too_close(realtype cur_t, realtype t_next);
+
+/**
  * @brief Check if two spans are equal, treating NaNs in the same position as
  * equal.
  *
