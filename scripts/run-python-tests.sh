@@ -17,6 +17,5 @@ source "${amici_path}"/venv/bin/activate
 # PEtab tests are run separately
 pytest \
   --ignore-glob=*petab* \
-  --ignore-glob=*test_splines.py \
   --durations=10 \
   $@
