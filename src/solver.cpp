@@ -14,7 +14,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <utility>
 
 namespace amici {
 using std::isnan;
@@ -1425,15 +1424,31 @@ void Solver::add_adj_discontinuity(realtype const t) const {
         adj_discontinuities_.push_back(t);
 }
 
-std::pair<realtype, realtype>
-Solver::get_adj_discontinuities(realtype const tB, realtype const tBout) const {
+realtype Solver::select_adj_solution_sides(
+    realtype const tB, realtype const tBout
+) const {
     auto const& discs = adj_discontinuities_;
-    auto const nan = std::numeric_limits<realtype>::quiet_NaN();
     auto const next = std::ranges::upper_bound(discs, tBout);
-    return {
-        std::ranges::binary_search(discs, tB) ? tB : nan,
-        next != discs.begin() && *std::prev(next) < tB ? *std::prev(next) : nan
-    };
+    adj_solution_before_
+        = std::ranges::binary_search(discs, tB) ? tB : std::nan("");
+    adj_solution_after_ = next != discs.begin() && *std::prev(next) < tB
+                              ? *std::prev(next)
+                              : std::nan("");
+    return adj_solution_after_;
+}
+
+void Solver::reset_adj_solution_sides() const {
+    adj_solution_before_ = std::nan("");
+    adj_solution_after_ = std::nan("");
+}
+
+realtype Solver::get_adj_interpolation_time(realtype const t) const {
+    constexpr auto inf = std::numeric_limits<realtype>::infinity();
+    if (t == adj_solution_before_)
+        return std::nextafter(t, -inf);
+    if (t == adj_solution_after_)
+        return std::nextafter(t, inf);
+    return std::nan("");
 }
 
 bool Solver::get_init_done_b(int const which) const {

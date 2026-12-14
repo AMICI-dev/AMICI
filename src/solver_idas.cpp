@@ -15,57 +15,27 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <limits>
 #include <sstream>
 
 namespace amici {
 
 constexpr auto ONE = SUN_RCONST(1.0);
 
-/*
- * Interpolation of the forward solution at its discontinuities.
- *
- * At a discontinuity, two data points with the same time hold the forward
- * solution before and after the discontinuity (see
- * `IDASolver::store_post_discontinuity_point`). Backward problems that are
- * integrated to a discontinuity must be evaluated with the solution after
- * the discontinuity there, and backward problems that are integrated from a
- * discontinuity with the solution before it.
- *
- * IDAS interpolates the forward solution between two consecutive data
- * points: those of the previous interpolation, if the time is not outside
- * of their interval, and otherwise those whose interval contains the time or
- * ends at it (`IDAAfindIndex` in idaa.c). At a discontinuity, the result
- * thus depends on the previous interpolation. IDAS calls the function that
- * interpolates through a pointer in its adjoint memory. The function below
- * replaces it.
- */
 namespace {
 
 /**
  * The IDAS functions that interpolate the forward solution, by interpolation
- * type. They are internal to IDAS and taken from its adjoint memory.
+ * type. They are internal to IDAS and taken from its adjoint memory, through
+ * which IDAS calls them.
  */
 std::atomic<IDAAGetYFn> idas_get_hermite{nullptr};
 std::atomic<IDAAGetYFn> idas_get_polynomial{nullptr};
 
 /**
- * Times of discontinuities of the forward solution at which the backward
- * problems that are integrated in this thread are evaluated with the forward
- * solution before and after the discontinuity, respectively (NaN: none).
- */
-struct AdjSolutionSides {
-    /** time that the backward problems are integrated from */
-    realtype before{std::numeric_limits<realtype>::quiet_NaN()};
-    /** time that the backward problems are integrated to */
-    realtype after{std::numeric_limits<realtype>::quiet_NaN()};
-};
-thread_local AdjSolutionSides adj_solution_sides;
-
-/**
  * @brief Interpolate the forward solution, on the side of a discontinuity
- * given by `adj_solution_sides` (wraps `IDAAhermiteGetY` and
- * `IDAApolynomialGetY`).
+ * that the solver selected (wraps `IDAAhermiteGetY` and `IDAApolynomialGetY`,
+ * see `Solver::get_adj_interpolation_time`; data points are selected by
+ * `IDAAfindIndex` in idaa.c).
  * @param ida_mem IDAS memory
  * @param t time
  * @param yy forward solution
@@ -78,21 +48,19 @@ int adj_data_get(
     IDAMem const ida_mem, sunrealtype const t, N_Vector const yy,
     N_Vector const yp, N_Vector* const yyS, N_Vector* const ypS
 ) {
-    auto const& get = ida_mem->ida_adj_mem->ia_interpType == IDA_HERMITE
+    auto const get = (ida_mem->ida_adj_mem->ia_interpType == IDA_HERMITE
                           ? idas_get_hermite
-                          : idas_get_polynomial;
-    auto const& sides = adj_solution_sides;
-    if (t == sides.before || t == sides.after) {
-        // Interpolating at the next representable time on the respective
-        // side selects the data points on that side. `t` is at the end of
-        // their interval, so that they are used for `t`, too.
-        constexpr auto inf = std::numeric_limits<realtype>::infinity();
-        auto const t_side = std::nextafter(t, t == sides.before ? -inf : inf);
-        if (auto const status = get.load()(ida_mem, t_side, yy, yp, yyS, ypS);
+                          : idas_get_polynomial)
+                         .load();
+    auto const solver
+        = static_cast<Solver::user_data_type*>(ida_mem->ida_user_data)->second;
+    if (auto const t_side = solver->get_adj_interpolation_time(t);
+        !std::isnan(t_side)) {
+        if (auto const status = get(ida_mem, t_side, yy, yp, yyS, ypS);
             status != IDA_SUCCESS)
             return status;
     }
-    return get.load()(ida_mem, t, yy, yp, yyS, ypS);
+    return get(ida_mem, t, yy, yp, yyS, ypS);
 }
 
 /**
@@ -1128,32 +1096,20 @@ void IDASolver::solve_b(realtype const tBout, int const itaskB) const {
                             ? ida_mem->ida_adj_mem
                             : nullptr;
     auto const idaB_mem = ia_mem ? ia_mem->IDAB_mem : nullptr;
+    auto const t_disc
+        = idaB_mem ? select_adj_solution_sides(idaB_mem->IDA_mem->ida_tn, tBout)
+                   : std::nan("");
 
-    // Evaluate the backward problems with the forward solution before a
-    // discontinuity at the time they are integrated from, and after a
-    // discontinuity at the time they are integrated to (see `adj_data_get`).
-    if (idaB_mem) {
-        auto const [before, after]
-            = get_adj_discontinuities(idaB_mem->IDA_mem->ida_tn, tBout);
-        adj_solution_sides = {.before = before, .after = after};
-    }
-    auto const t_disc = adj_solution_sides.after;
-
-    // `IDASolveB` integrates the backward problems to `tBout` by steps that
-    // may go beyond it, up to the start of the check point that holds the
-    // forward solution, and interpolates their solution at `tBout`. A step
-    // beyond a discontinuity of the forward solution would evaluate the
-    // backward problems with the forward solution on the other side of it,
-    // and the error test may then prevent any step from reaching `tBout`.
-    // For this call, let the check point start at the discontinuity, so
-    // that `IDASolveB` stops there.
+    // `IDASolveB` stops at the start of the check point that holds the
+    // forward solution. For this call, let it start at the discontinuity (see
+    // `select_adj_solution_sides`).
     auto const ck_mem = ia_mem ? ia_mem->ck_mem : nullptr;
     bool const stop_at_disc = itaskB == IDA_NORMAL && ck_mem
                               && ck_mem == ia_mem->ia_ckpntData
                               && t_disc > ck_mem->ck_t0;
     auto const ck_t0 = ck_mem ? ck_mem->ck_t0 : t_disc;
     auto const restore = gsl::finally([&] {
-        adj_solution_sides = {};
+        reset_adj_solution_sides();
         if (stop_at_disc)
             ck_mem->ck_t0 = ck_t0;
     });
@@ -1288,10 +1244,10 @@ void IDASolver::calc_ic_b(int const which, realtype const tout1) const {
               ->ida_tn;
     AmiVector x(x_.size(), sunctx_);
     AmiVector dx(x_.size(), sunctx_);
-    // The backward problem is integrated from `tB`. At a discontinuity,
-    // this is the forward solution before it (see `adj_data_get`).
-    adj_solution_sides.before = get_adj_discontinuities(tB, tB).first;
-    auto const reset_sides = gsl::finally([] { adj_solution_sides = {}; });
+    // The backward problem is integrated from `tB`
+    select_adj_solution_sides(tB, tB);
+    auto const reset_sides
+        = gsl::finally([this] { reset_adj_solution_sides(); });
     int status = IDAGetAdjY(
         solver_memory_.get(), tB, x.get_nvector(), dx.get_nvector()
     );

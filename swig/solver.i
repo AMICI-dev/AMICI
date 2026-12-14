@@ -38,6 +38,7 @@ using namespace amici;
 %ignore calc_ic_b;
 %ignore sens_toggle_off;
 %ignore solve_b;
+%ignore get_adj_interpolation_time;
 %ignore step;
 %ignore run;
 %ignore run_b;
