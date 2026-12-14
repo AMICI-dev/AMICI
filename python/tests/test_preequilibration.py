@@ -442,11 +442,11 @@ def test_solver_reuse_across_sensitivity_settings(preeq_fixture):
     sensitivities) presimulation.
     """
     model, solver, edata, *_ = preeq_fixture
-    y = edata.get_measurements()
-    stdy = edata.get_noise_scales()
     edata.set_timepoints([*edata.get_timepoints(), np.inf])
-    edata.set_measurements(np.hstack([y, y[0]]))
-    edata.set_noise_scales(np.hstack([stdy, stdy[0]]))
+    # fixed measurements, so that no entry of `sllh` is close to zero
+    #  (smallest |sllh| ~0.04)
+    edata.set_measurements([0.5, 0.6, 0.6])
+    edata.set_noise_scales([0.1, 0.1, 0.1])
     # adjoint presimulation with reinitialization is not supported
     edata_asa = ExpData(edata)
     edata_asa.t_presim = 0.0

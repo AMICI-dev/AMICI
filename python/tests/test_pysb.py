@@ -270,7 +270,8 @@ def get_data(model):
     )
 
     rdata = run_simulation(model, solver)
-    edata = ExpData(rdata, 0.1, 0.0)
+    # fixed seed for reproducible tests
+    edata = ExpData(rdata, 0.1, 0.0, 1)
     edata.t_presim = 2
     edata.fixed_parameters = [10, 2]
     edata.fixed_parameters_presimulation = [3, 2]
