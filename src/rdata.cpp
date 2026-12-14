@@ -1089,32 +1089,30 @@ void ReturnData::fres(
     std::vector<realtype> sigmay_it(ny, 0.0);
     model.get_observable_sigma(sigmay_it, it, &edata);
 
-    auto observedData = edata.get_measurements_ptr(it);
-    for (int iy = 0; iy < nytrue; ++iy) {
+    edata.for_each_measurement(it, [&](int const iy, realtype const my) {
         int iyt = iy + it * edata.nytrue();
-        if (!edata.is_set_measurement(it, iy))
-            continue;
-
         res.at(iyt) = amici::fres(
-            y_it.at(iy), observedData[iy], sigmay_it.at(iy),
+            y_it.at(iy), my, sigmay_it.at(iy),
             to_observable_scaling(model.get_noise_distribution(iy))
         );
 
         if (sigma_res)
             res.at(iyt + nt * nytrue)
                 = fres_error(sigmay_it.at(iy), sigma_offset);
-    }
+    });
 }
 
 void ReturnData::fchi2(int const it, ExpData const& edata) {
     if (res.empty() || isnan(chi2))
         return;
 
-    for (int iy = 0; iy < nytrue; ++iy) {
-        int iyt_true = iy + it * nytrue;
-        chi2 += pow(res.at(iyt_true), 2);
-        if (sigma_res && edata.is_set_measurement(it, iy))
-            chi2 += pow(res.at(iyt_true + nt * nytrue), 2) - sigma_offset;
+    for (int iy = 0; iy < nytrue; ++iy)
+        chi2 += pow(res.at(iy + it * nytrue), 2);
+    if (sigma_res) {
+        edata.for_each_measurement(it, [&](int const iy, realtype) {
+            chi2 += pow(res.at(iy + it * nytrue + nt * nytrue), 2)
+                    - sigma_offset;
+        });
     }
 }
 
@@ -1155,16 +1153,13 @@ void ReturnData::fsres(
     std::vector<realtype> ssigmay_it(ny * nplist, 0.0);
     model.get_observable_sigma_sensitivity(ssigmay_it, sy_it, it, &edata);
 
-    auto observedData = edata.get_measurements_ptr(it);
-    for (int iy = 0; iy < nytrue; ++iy) {
-        if (!edata.is_set_measurement(it, iy))
-            continue;
+    edata.for_each_measurement(it, [&](int const iy, realtype const my) {
         for (int ip = 0; ip < nplist; ++ip) {
             int idx = (iy + it * edata.nytrue()) * nplist + ip;
 
             sres.at(idx) = amici::fsres(
-                y_it.at(iy), sy_it.at(iy + ny * ip), observedData[iy],
-                sigmay_it.at(iy), ssigmay_it.at(iy + ny * ip),
+                y_it.at(iy), sy_it.at(iy + ny * ip), my, sigmay_it.at(iy),
+                ssigmay_it.at(iy + ny * ip),
                 to_observable_scaling(model.get_noise_distribution(iy))
             );
 
@@ -1178,7 +1173,7 @@ void ReturnData::fsres(
                 );
             }
         }
-    }
+    });
 }
 
 void ReturnData::fFIM(
@@ -1250,16 +1245,11 @@ void ReturnData::fFIM(
      * on the Boehm2014 Benchmark example.
      */
 
-    auto observedData = edata.get_measurements_ptr(it);
-
     // residual sensitivities of the current measurement (dimension: nplist)
     std::vector<realtype> sr(nplist);
     std::vector<realtype> sre(sigma_res ? nplist : 0);
-    for (int iy = 0; iy < nytrue; ++iy) {
-        if (!edata.is_set_measurement(it, iy))
-            continue;
+    edata.for_each_measurement(it, [&](int const iy, realtype const m) {
         auto y = y_it.at(iy);
-        auto m = observedData[iy];
         auto s = sigmay_it.at(iy);
         auto os = to_observable_scaling(model.get_noise_distribution(iy));
         for (int ip = 0; ip < nplist; ++ip) {
@@ -1276,7 +1266,7 @@ void ReturnData::fFIM(
                     fim += sre[ip] * sre[jp];
             }
         }
-    }
+    });
 }
 
 ModelContext::ModelContext(Model* model)

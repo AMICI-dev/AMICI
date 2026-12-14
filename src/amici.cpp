@@ -103,6 +103,16 @@ std::unique_ptr<ReturnData> run_simulation(
     bool bwd_success = true;
 
     try {
+        if (edata
+            && (edata->nytrue() != model.nytrue
+                || edata->nztrue() != model.nztrue)) {
+            throw AmiException(
+                "ExpData is for %d observables and %d event observables, but "
+                "the model has %d and %d.",
+                edata->nytrue(), edata->nztrue(), model.nytrue, model.nztrue
+            );
+        }
+
         fwd = std::make_unique<ForwardProblem>(edata, &model, &solver);
         fwd->run();
 

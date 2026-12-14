@@ -7,8 +7,10 @@ using namespace amici;
 %}
 
 %ignore ConditionContext;
-%ignore get_measurements_ptr;
-%ignore get_noise_scales_ptr;
+%ignore get_data_observables;
+%ignore get_sparse_measurements;
+%ignore get_sparse_noise_scales;
+%ignore for_each_measurement;
 %ignore check_sigma_positivity;
 
 %feature("pythonprepend") amici::ExpData::ExpData %{
