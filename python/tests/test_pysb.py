@@ -1298,3 +1298,28 @@ def test_pysb_observation_model_errors() -> None:
                 MeasurementChannel("y2", formula="2 * y1"),
             ]
         )
+
+
+def test_petab_v1_output_parameter_order():
+    """PEtab v1 import adds output parameters to the PySB model in a
+    deterministic order."""
+    import pandas as pd
+    import petab.v1 as petab
+    from amici.importers.petab.v1._pysb_import import _add_observation_model
+
+    model = pysb.Model("petab_v1_output_parameter_order")
+    a = pysb.Monomer("A")
+    pysb.Observable("a_obs", a())
+    p_ids = [f"p{c}" for c in "jihgfedcba"]
+    s_ids = [f"s{c}" for c in "jihgfedcba"]
+    observable_df = pd.DataFrame(
+        {
+            petab.OBSERVABLE_ID: ["obs"],
+            petab.OBSERVABLE_FORMULA: [" + ".join(p_ids) + " + a_obs"],
+            petab.NOISE_FORMULA: [" + ".join(s_ids)],
+        }
+    ).set_index(petab.OBSERVABLE_ID)
+
+    _add_observation_model(model, petab.Problem(observable_df=observable_df))
+
+    assert model.parameters.keys() == sorted(p_ids) + sorted(s_ids)
