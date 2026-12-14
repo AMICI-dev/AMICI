@@ -660,7 +660,7 @@ def ode_model_from_pysb_importer(
         model, ode, observation_model, expression_names, renames, all_names
     )
 
-    ode.generate_basic_variables()
+    ode.finalize()
 
     _process_stoichiometric_matrix(
         model,
