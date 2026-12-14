@@ -3244,7 +3244,11 @@ def test_adjoint_undefined_derivative_of_unused_expression(tempdir):
     model.set_always_check_finite(False)
     solver = model.create_solver()
     solver.set_sensitivity_order(SensitivityOrder.first)
-    edata = ExpData(run_simulation(model, solver), 0.1, 0.0)
+    rdata = run_simulation(model, solver)
+    edata = ExpData(rdata, 0.1, 0.0)
+    # Fixed data: with random noise, the gradient sometimes has a small
+    # entry for which the adjoint/forward difference exceeds `rtol`.
+    edata.set_measurements(rdata.y.flatten() + np.array([0.1, -0.05]))
 
     sllh = {}
     for method in (SensitivityMethod.forward, SensitivityMethod.adjoint):
