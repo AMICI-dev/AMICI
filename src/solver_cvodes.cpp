@@ -14,7 +14,9 @@
 #include <klu.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 #include <limits>
 #include <span>
@@ -112,6 +114,187 @@ STATIC_ASSERT_EQUAL(amici::AMICI_FIRST_SRHSFUNC_ERR, CV_FIRST_SRHSFUNC_ERR);
 STATIC_ASSERT_EQUAL(amici::AMICI_REPTD_SRHSFUNC_ERR, CV_REPTD_SRHSFUNC_ERR);
 STATIC_ASSERT_EQUAL(amici::AMICI_UNREC_SRHSFUNC_ERR, CV_UNREC_SRHSFUNC_ERR);
 STATIC_ASSERT_EQUAL(amici::AMICI_RTFUNC_FAIL, CV_RTFUNC_FAIL);
+
+/*
+ * Storage of the forward solution for adjoint sensitivity analysis.
+ *
+ * CVODES stores the forward solution after each step in one of
+ * `ca_nsteps + 1` data points per check point, and allocates the data of all
+ * of them when the first point is stored (`CVAhermiteMalloc` and
+ * `CVApolynomialMalloc` in cvodea.c). AMICI keeps all forward data in a
+ * single check point (see `CVodeSolver::adj_init`), i.e., `ca_nsteps` is the
+ * maximum number of steps, of which a simulation typically takes a small
+ * fraction.
+ *
+ * CVODES calls the functions that allocate, free and store the data points
+ * through pointers in its adjoint memory. The functions below replace them,
+ * so that the data of a point is allocated when the point is stored for the
+ * first time. A data point without data has `content == nullptr`.
+ */
+namespace {
+
+/**
+ * The CVODES functions that store a data point, by interpolation type. They
+ * are internal to CVODES and taken from its adjoint memory.
+ */
+std::atomic<cvaIMStorePntFn> cvodes_store_hermite{nullptr};
+std::atomic<cvaIMStorePntFn> cvodes_store_polynomial{nullptr};
+
+/**
+ * Whether allocating the data of a data point failed in this thread. `CVodeF`
+ * ignores the return value of the function that stores a point.
+ */
+thread_local bool adj_data_point_alloc_failed = false;
+
+/**
+ * @brief Free the data of a data point of the forward solution, if any.
+ * @param cv_mem CVODES memory
+ * @param d data point
+ */
+void free_adj_data_point(CVodeMem const cv_mem, CVdtpntMem const d) {
+    if (!d->content)
+        return;
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    if (ca_mem->ca_IMtype == CV_HERMITE) {
+        auto const content = static_cast<CVhermiteDataMem>(d->content);
+        N_VDestroy(content->y);
+        N_VDestroy(content->yd);
+        if (ca_mem->ca_IMstoreSensi) {
+            N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
+            N_VDestroyVectorArray(content->ySd, cv_mem->cv_Ns);
+        }
+    } else {
+        auto const content = static_cast<CVpolynomialDataMem>(d->content);
+        N_VDestroy(content->y);
+        if (ca_mem->ca_IMstoreSensi)
+            N_VDestroyVectorArray(content->yS, cv_mem->cv_Ns);
+    }
+    std::free(d->content);
+    d->content = nullptr;
+}
+
+/**
+ * @brief Allocate the data of a data point of the forward solution, unless
+ * it is allocated already.
+ * @param cv_mem CVODES memory
+ * @param d data point
+ * @return CV_SUCCESS or CV_MEM_FAIL
+ */
+int alloc_adj_data_point(CVodeMem const cv_mem, CVdtpntMem const d) {
+    if (d->content)
+        return CV_SUCCESS;
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    auto const store_sensi = ca_mem->ca_IMstoreSensi;
+    bool complete;
+    if (ca_mem->ca_IMtype == CV_HERMITE) {
+        auto const content = static_cast<CVhermiteDataMem>(
+            std::calloc(1, sizeof(struct CVhermiteDataMemRec))
+        );
+        if (!content)
+            return CV_MEM_FAIL;
+        d->content = content;
+        content->y = N_VClone(cv_mem->cv_tempv);
+        content->yd = N_VClone(cv_mem->cv_tempv);
+        complete = content->y && content->yd;
+        if (store_sensi) {
+            content->yS = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+            content->ySd = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+            complete = complete && content->yS && content->ySd;
+        }
+    } else {
+        auto const content = static_cast<CVpolynomialDataMem>(
+            std::calloc(1, sizeof(struct CVpolynomialDataMemRec))
+        );
+        if (!content)
+            return CV_MEM_FAIL;
+        d->content = content;
+        content->y = N_VClone(cv_mem->cv_tempv);
+        complete = content->y != nullptr;
+        if (store_sensi) {
+            content->yS = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+            complete = complete && content->yS;
+        }
+    }
+    if (!complete) {
+        free_adj_data_point(cv_mem, d);
+        return CV_MEM_FAIL;
+    }
+    return CV_SUCCESS;
+}
+
+/**
+ * @brief Allocate what interpolating the forward solution needs besides the
+ * data points (replaces `CVAhermiteMalloc` and `CVApolynomialMalloc`).
+ * @param cv_mem CVODES memory
+ * @return whether the allocation succeeded
+ */
+sunbooleantype adj_data_malloc(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    ca_mem->ca_ytmp = N_VClone(cv_mem->cv_tempv);
+    if (!ca_mem->ca_ytmp)
+        return SUNFALSE;
+    if (ca_mem->ca_IMstoreSensi) {
+        ca_mem->ca_yStmp = N_VCloneVectorArray(cv_mem->cv_Ns, cv_mem->cv_tempv);
+        if (!ca_mem->ca_yStmp) {
+            N_VDestroy(ca_mem->ca_ytmp);
+            return SUNFALSE;
+        }
+    }
+    for (long int i = 0; i <= ca_mem->ca_nsteps; ++i)
+        ca_mem->dt_mem[i]->content = nullptr;
+    return SUNTRUE;
+}
+
+/**
+ * @brief Free what `adj_data_malloc` and `adj_data_store` allocated
+ * (replaces `CVAhermiteFree` and `CVApolynomialFree`).
+ * @param cv_mem CVODES memory
+ */
+void adj_data_free(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    N_VDestroy(ca_mem->ca_ytmp);
+    if (ca_mem->ca_IMstoreSensi)
+        N_VDestroyVectorArray(ca_mem->ca_yStmp, cv_mem->cv_Ns);
+    for (long int i = 0; i <= ca_mem->ca_nsteps; ++i)
+        free_adj_data_point(cv_mem, ca_mem->dt_mem[i]);
+}
+
+/**
+ * @brief Store the forward solution in a data point, allocating its data if
+ * necessary (wraps `CVAhermiteStorePnt` and `CVApolynomialStorePnt`).
+ * @param cv_mem CVODES memory
+ * @param d data point
+ * @return CV_SUCCESS, CV_MEM_FAIL, or the error of the CVODES function
+ */
+int adj_data_store(CVodeMem const cv_mem, CVdtpntMem const d) {
+    if (alloc_adj_data_point(cv_mem, d) != CV_SUCCESS) {
+        adj_data_point_alloc_failed = true;
+        return CV_MEM_FAIL;
+    }
+    auto const& store = cv_mem->cv_adj_mem->ca_IMtype == CV_HERMITE
+                            ? cvodes_store_hermite
+                            : cvodes_store_polynomial;
+    return store.load()(cv_mem, d);
+}
+
+/**
+ * @brief Allocate the data of the data points of the forward solution when
+ * they are stored, instead of all of them up front.
+ * @param cv_mem CVODES memory for which `CVodeAdjInit` was called
+ */
+void allocate_adj_data_points_when_stored(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    if (ca_mem->ca_IMstore == adj_data_store)
+        return;
+    auto& store = ca_mem->ca_IMtype == CV_HERMITE ? cvodes_store_hermite
+                                                  : cvodes_store_polynomial;
+    store.store(ca_mem->ca_IMstore);
+    ca_mem->ca_IMmalloc = adj_data_malloc;
+    ca_mem->ca_IMfree = adj_data_free;
+    ca_mem->ca_IMstore = adj_data_store;
+}
+
+} // namespace
 
 /*
  * The following static members are callback function to CVODES.
@@ -669,7 +852,11 @@ int CVodeSolver::reInit_post_process(
          to the end of the internal step (cv_tn), not to the root time *t
          on a root return. */
         dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]->t = cv_mem->cv_tn;
-        ca_mem->ca_IMstore(cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]);
+        if (ca_mem->ca_IMstore(
+                cv_mem, dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps]
+            )
+            != CV_SUCCESS)
+            throw CvodeException(CV_MEM_FAIL, "reInitPostProcess");
 
         /* Set t1 field of the current check point structure
          for the case in which there will be no future
@@ -767,6 +954,9 @@ void CVodeSolver::store_post_discontinuity_point() const {
     // (`reInit_post_process`) follows it instead of overwriting it.
     ++cv_mem->cv_nst;
     auto const dt_pnt = ca_mem->dt_mem[cv_mem->cv_nst % ca_mem->ca_nsteps];
+    // The data of a data point are allocated when it is first stored
+    if (alloc_adj_data_point(cv_mem, dt_pnt) != CV_SUCCESS)
+        throw CvodeException(CV_MEM_FAIL, "store_post_discontinuity_point");
     dt_pnt->t = cv_mem->cv_tn;
     // After `reinit`, the first column of the Nordsieck array, `cv_zn[0]`,
     // holds the new state.
@@ -972,6 +1162,10 @@ void CVodeSolver::adj_init() const {
             solver_memory_.get(), static_cast<int>(maxsteps_ + 1),
             static_cast<int>(interp_type_)
         );
+        if (status == CV_SUCCESS)
+            allocate_adj_data_points_when_stored(
+                static_cast<CVodeMem>(solver_memory_.get())
+            );
         set_adj_init_done();
     }
     if (status != CV_SUCCESS)
@@ -1073,9 +1267,12 @@ int CVodeSolver::solve_f(
             return CV_ROOT_RETURN;
         }
     }
+    adj_data_point_alloc_failed = false;
     int status = CVodeF(
         solver_memory_.get(), tout, x_.get_nvector(), &t_, itask, ncheckPtr
     );
+    if (adj_data_point_alloc_failed)
+        throw CvodeException(CV_MEM_FAIL, "CVodeF");
     if (status < 0) // status > 0 is okay and is used for e.g. root return
         throw IntegrationFailure(status, t_);
     solver_was_called_F_ = true;
