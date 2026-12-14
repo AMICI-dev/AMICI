@@ -20,6 +20,7 @@ import xarray
 from amici.sim.sundials import (
     AMICI_FIRST_RHSFUNC_ERR,
     AMICI_NOT_RUN,
+    AMICI_SUCCESS,
     CVodeSolver,
     DoubleVector,
     ExpData,
@@ -826,7 +827,7 @@ def test_python_exceptions(sbml_example_presimulation_module):
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_FIRST_RHSFUNC_ERR
 
-    edata = ExpData(1, 1, 1, [1])
+    edata = ExpData(model)
     rdatas = run_simulations(
         model, solver, [edata, edata], failfast=True, num_threads=1
     )
@@ -1011,7 +1012,9 @@ def test_reporting_mode_obs_llh(sbml_example_presimulation_module):
         SensitivityMethod.adjoint,
     ):
         solver.set_sensitivity_method(sens_method)
-        rdata = run_simulation(model, solver, ExpData(1, 1, 1, [1]))
+        edata = ExpData(model.nytrue, model.nztrue, model.n_max_event(), [1])
+        rdata = run_simulation(model, solver, edata)
+        assert rdata.status == AMICI_SUCCESS
         assert rdata.rdata_reporting == RDataReporting.observables_likelihood
 
         assert rdata.y.size > 0

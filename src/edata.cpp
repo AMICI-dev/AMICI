@@ -382,10 +382,14 @@ void ExpData::set_sparse_data(
     };
     std::ranges::sort(order, {}, key);
 
+    // The current data are only replaced once all entries are checked.
     std::vector<int> indexptrs(nt() + 1, 0);
-    data_observables_.clear();
-    measurements_.clear();
-    noise_scales_.clear();
+    std::vector<int> sorted_observables;
+    std::vector<realtype> sorted_measurements;
+    std::vector<realtype> sorted_noise_scales;
+    sorted_observables.reserve(n);
+    sorted_measurements.reserve(n);
+    sorted_noise_scales.reserve(n);
     for (std::size_t k = 0; k < n; ++k) {
         auto const i = order[k];
         if (k > 0 && key(order[k - 1]) == key(i))
@@ -396,12 +400,15 @@ void ExpData::set_sparse_data(
         if (isnan(measurements[i]) && isnan(noise_scales[i]))
             continue;
         ++indexptrs[time_indices[i] + 1];
-        data_observables_.push_back(observable_indices[i]);
-        measurements_.push_back(measurements[i]);
-        noise_scales_.push_back(noise_scales[i]);
+        sorted_observables.push_back(observable_indices[i]);
+        sorted_measurements.push_back(measurements[i]);
+        sorted_noise_scales.push_back(noise_scales[i]);
     }
     std::partial_sum(indexptrs.begin(), indexptrs.end(), indexptrs.begin());
     data_indexptrs_ = std::move(indexptrs);
+    data_observables_ = std::move(sorted_observables);
+    measurements_ = std::move(sorted_measurements);
+    noise_scales_ = std::move(sorted_noise_scales);
     measurements_cleared_ = false;
     noise_scales_cleared_ = false;
 }

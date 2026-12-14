@@ -314,14 +314,23 @@ TEST_F(ExpDataTest, SparseData) {
     edata.set_timepoints(timepoints);
     ASSERT_FALSE(edata.is_set_measurement(1, 0));
 
+    // invalid input leaves the data as they are
+    auto const edata_before = edata;
     ASSERT_THROW(
         edata.set_sparse_data({0, 0}, {1, 1}, {1.0, 2.0}, {nan, nan}),
+        AmiException
+    );
+    ASSERT_THROW(
+        edata.set_sparse_data(
+            {0, 1, 1}, {0, 1, 1}, {7.0, 8.0, 9.0}, {nan, nan, nan}
+        ),
         AmiException
     );
     ASSERT_THROW(edata.set_sparse_data({nt}, {0}, {1.0}, {nan}), AmiException);
     ASSERT_THROW(edata.set_sparse_data({0}, {ny}, {1.0}, {nan}), AmiException);
     ASSERT_THROW(edata.set_sparse_data({0}, {0}, {1.0}, {-1.0}), AmiException);
     ASSERT_THROW(edata.set_sparse_data({0}, {0}, {}, {}), AmiException);
+    ASSERT_TRUE(edata == edata_before);
 }
 
 TEST_F(ExpDataTest, SettersGetters) {

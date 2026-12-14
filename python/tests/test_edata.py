@@ -1,8 +1,12 @@
 """Tests related to amici.ExpData via Python"""
 
+import re
+
 import numpy as np
 import pytest
 from amici.sim.sundials import (
+    AMICI_ERROR,
+    AMICI_SUCCESS,
     ExpData,
     ParameterScaling,
     SensitivityOrder,
@@ -81,5 +85,43 @@ def test_set_sparse_data():
     dense.set_noise_scales(edata.get_noise_scales())
     assert dense == edata
 
+    # invalid input leaves the data as they are, also if the error is only
+    # found after the first entries
     with pytest.raises(RuntimeError, match="Duplicate"):
         edata.set_sparse_data([0, 0], [1, 1], [1.0, 2.0], [nan, nan])
+    with pytest.raises(RuntimeError, match="Duplicate"):
+        edata.set_sparse_data(
+            [0, 1, 1], [0, 1, 1], [7.0, 8.0, 9.0], [nan, nan, nan]
+        )
+    assert dense == edata
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize(
+    "extra_observables, extra_event_observables", [(1, 0), (-1, 0), (0, 1)]
+)
+def test_edata_observables_differ_from_model(
+    model_units_module, extra_observables, extra_event_observables
+):
+    """A simulation fails if the ExpData is for another number of
+    observables or event observables than the model has."""
+    model = model_units_module.get_model()
+    model.set_timepoints([1.0, 2.0])
+    solver = model.create_solver()
+    assert model.nytrue > 0
+
+    rdata = run_simulation(model, solver, ExpData(model))
+    assert rdata.status == AMICI_SUCCESS
+
+    edata = ExpData(
+        model.nytrue + extra_observables,
+        model.nztrue + extra_event_observables,
+        model.n_max_event(),
+        model.get_timepoints(),
+    )
+    rdata = run_simulation(model, solver, edata)
+    assert rdata.status == AMICI_ERROR
+    assert any(
+        re.search(r"ExpData is for \d+ observables", m.message)
+        for m in rdata.messages
+    )
