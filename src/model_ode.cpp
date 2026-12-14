@@ -383,6 +383,11 @@ void Model_ODE::fJBv(
     //  vector-matrix products, without forming J or dwdx.
     auto const x_pos = compute_x_pos(x);
     fdwdx_partial(t, N_VGetArrayPointerConst(x_pos), false);
+    if (auto& dwdx_partial = derived_state_.dwdx_hierarchical_.at(0);
+        always_check_finite_ && nw > 0 && dwdx_partial.data()
+        && dwdx_partial.capacity()) {
+        check_finite(dwdx_partial, ModelQuantity::dwdx, t);
+    }
     auto const v_span = gsl::span<realtype const>(
         N_VGetArrayPointerConst(v), gsl::narrow<std::size_t>(nx_solver)
     );

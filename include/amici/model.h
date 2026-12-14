@@ -2713,13 +2713,33 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Apply the chain rule through `dwdw` to a vector:
-     * `v = sum_{k=0}^{w_recursion_depth} (dwdw^T)^k * v`.
+     * `v = sum_{k=0}^{depth} (dwdw^T)^k * v`.
      *
      * Requires the values of fdwdw for the current state.
      *
      * @param v Vector (dimension: `nw`), overwritten
+     * @param depth Length of the longest chain of expressions to follow
      */
-    void apply_dwdw_chain_transposed(gsl::span<realtype> v);
+    void apply_dwdw_chain_transposed(gsl::span<realtype> v, int depth);
+
+    /**
+     * @brief The expressions that `xdot` depends on, directly or through
+     * other expressions.
+     *
+     * In add_vector_dwdp_product and add_vector_dwdx_product, the vector is
+     * always zero for all other expressions. The derivatives of those are
+     * left out of the products, as they do not enter `dxdot/dp` or the
+     * Jacobian. For example, an expression that is only used by an observable
+     * may be undefined at some time point.
+     *
+     * Determined from the sparsity patterns of `dxdotdw` and `dwdw` on first
+     * use.
+     *
+     * @return For each expression, whether `xdot` depends on it (dimension:
+     * `nw`). Empty, meaning all expressions, as long as the sparsity
+     * patterns are not set.
+     */
+    gsl::span<char const> w_in_xdot();
 
     /**
      * @brief Compute state derivative for recurring terms in xdot.
