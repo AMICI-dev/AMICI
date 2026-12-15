@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
+#include <limits>
 #include <memory>
 
 namespace amici {
@@ -302,6 +304,8 @@ void Solver::setup(
         } else {
             /* Allocate space for the adjoint computation */
             adj_init();
+            // No forward solution is stored yet
+            adj_discontinuities_.clear();
         }
     }
 
@@ -1412,6 +1416,40 @@ bool Solver::get_init_done() const { return initialized_; }
 bool Solver::get_sens_init_done() const { return sens_initialized_; }
 
 bool Solver::get_adj_init_done() const { return adj_initialized_; }
+
+void Solver::add_adj_discontinuity(realtype const t) const {
+    // Reinitializing the forward problem more than once at the same time
+    // adds a single discontinuity
+    if (adj_discontinuities_.empty() || adj_discontinuities_.back() < t)
+        adj_discontinuities_.push_back(t);
+}
+
+realtype Solver::select_adj_solution_sides(
+    realtype const tB, realtype const tBout
+) const {
+    auto const& discs = adj_discontinuities_;
+    auto const next = std::ranges::upper_bound(discs, tBout);
+    adj_solution_before_
+        = std::ranges::binary_search(discs, tB) ? tB : std::nan("");
+    adj_solution_after_ = next != discs.begin() && *std::prev(next) < tB
+                              ? *std::prev(next)
+                              : std::nan("");
+    return adj_solution_after_;
+}
+
+void Solver::reset_adj_solution_sides() const {
+    adj_solution_before_ = std::nan("");
+    adj_solution_after_ = std::nan("");
+}
+
+realtype Solver::get_adj_interpolation_time(realtype const t) const {
+    constexpr auto inf = std::numeric_limits<realtype>::infinity();
+    if (t == adj_solution_before_)
+        return std::nextafter(t, -inf);
+    if (t == adj_solution_after_)
+        return std::nextafter(t, inf);
+    return std::nan("");
+}
 
 bool Solver::get_init_done_b(int const which) const {
     return static_cast<int>(initializedB_.size()) > which

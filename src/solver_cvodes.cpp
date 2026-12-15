@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -240,6 +241,59 @@ void allocate_adj_data_points_when_stored(CVodeMem const cv_mem) {
     ca_mem->ca_IMmalloc = adj_data_malloc;
     ca_mem->ca_IMfree = adj_data_free;
     ca_mem->ca_IMstore = adj_data_store;
+}
+
+/**
+ * The CVODES functions that interpolate the forward solution, by
+ * interpolation type. They are internal to CVODES and taken from its adjoint
+ * memory, through which CVODES calls them (as those that store the data
+ * points).
+ */
+std::atomic<cvaIMGetYFn> cvodes_get_hermite{nullptr};
+std::atomic<cvaIMGetYFn> cvodes_get_polynomial{nullptr};
+
+/**
+ * @brief Interpolate the forward solution, on the side of a discontinuity
+ * that the solver selected (wraps `CVAhermiteGetY` and `CVApolynomialGetY`,
+ * see `Solver::get_adj_interpolation_time`; data points are selected by
+ * `CVAfindIndex` in cvodea.c).
+ * @param cv_mem CVODES memory
+ * @param t time
+ * @param y forward solution
+ * @param yS forward sensitivities, or nullptr
+ * @return CV_SUCCESS, or the error of the CVODES function
+ */
+int adj_data_get(
+    CVodeMem const cv_mem, sunrealtype const t, N_Vector const y,
+    N_Vector* const yS
+) {
+    auto const get
+        = (cv_mem->cv_adj_mem->ca_IMtype == CV_HERMITE ? cvodes_get_hermite
+                                                       : cvodes_get_polynomial)
+              .load();
+    auto const solver
+        = static_cast<Solver::user_data_type*>(cv_mem->cv_user_data)->second;
+    if (auto const t_side = solver->get_adj_interpolation_time(t);
+        !std::isnan(t_side)) {
+        if (auto const status = get(cv_mem, t_side, y, yS);
+            status != CV_SUCCESS)
+            return status;
+    }
+    return get(cv_mem, t, y, yS);
+}
+
+/**
+ * @brief Interpolate the forward solution with `adj_data_get`.
+ * @param cv_mem CVODES memory for which `CVodeAdjInit` was called
+ */
+void select_adj_solution_side_at_discontinuities(CVodeMem const cv_mem) {
+    auto const ca_mem = cv_mem->cv_adj_mem;
+    if (ca_mem->ca_IMget == adj_data_get)
+        return;
+    auto& get = ca_mem->ca_IMtype == CV_HERMITE ? cvodes_get_hermite
+                                                : cvodes_get_polynomial;
+    get.store(ca_mem->ca_IMget);
+    ca_mem->ca_IMget = adj_data_get;
 }
 
 } // namespace
@@ -935,6 +989,7 @@ void CVodeSolver::store_post_discontinuity_point() const {
     // for which the forward solution can be interpolated. As in `CVodeF`.
     ca_mem->ck_mem->ck_t1 = cv_mem->cv_tn;
     ca_mem->ca_tfinal = cv_mem->cv_tn;
+    add_adj_discontinuity(cv_mem->cv_tn);
 }
 
 void CVodeSolver::reinit(
@@ -1100,10 +1155,11 @@ void CVodeSolver::adj_init() const {
             solver_memory_.get(), static_cast<int>(maxsteps_ + 1),
             static_cast<int>(interp_type_)
         );
-        if (status == CV_SUCCESS)
-            allocate_adj_data_points_when_stored(
-                static_cast<CVodeMem>(solver_memory_.get())
-            );
+        if (status == CV_SUCCESS) {
+            auto const cv_mem = static_cast<CVodeMem>(solver_memory_.get());
+            allocate_adj_data_points_when_stored(cv_mem);
+            select_adj_solution_side_at_discontinuities(cv_mem);
+        }
         set_adj_init_done();
     }
     if (status != CV_SUCCESS)
@@ -1218,6 +1274,37 @@ int CVodeSolver::solve_f(
 }
 
 void CVodeSolver::solve_b(realtype const tBout, int const itaskB) const {
+    auto const cv_mem = static_cast<CVodeMem>(solver_memory_.get());
+    auto const ca_mem
+        = cv_mem->cv_adjMallocDone == SUNTRUE ? cv_mem->cv_adj_mem : nullptr;
+    auto const cvB_mem = ca_mem ? ca_mem->cvB_mem : nullptr;
+    auto const t_disc
+        = cvB_mem ? select_adj_solution_sides(cvB_mem->cv_mem->cv_tn, tBout)
+                  : std::nan("");
+
+    // `CVodeB` stops at the start of the check point that holds the forward
+    // solution. For this call, let it start at the discontinuity (see
+    // `select_adj_solution_sides`), and have CVODES return the solution at the
+    // stop time, instead of that at the end of the last step, which is only
+    // within rounding distance of it (see `CVodeSetInterpolateStopTime`).
+    auto const ck_mem = ca_mem ? ca_mem->ck_mem : nullptr;
+    bool const stop_at_disc = itaskB == CV_NORMAL && ck_mem
+                              && ck_mem == ca_mem->ca_ckpntData
+                              && t_disc > ck_mem->ck_t0;
+    auto const ck_t0 = ck_mem ? ck_mem->ck_t0 : t_disc;
+    auto const set_stop_at_disc = [&](bool const stop) {
+        ck_mem->ck_t0 = stop ? t_disc : ck_t0;
+        for (auto b = cvB_mem; b; b = b->cv_next)
+            b->cv_mem->cv_tstopinterp = stop ? SUNTRUE : SUNFALSE;
+    };
+    auto const restore = gsl::finally([&] {
+        reset_adj_solution_sides();
+        if (stop_at_disc)
+            set_stop_at_disc(false);
+    });
+    if (stop_at_disc)
+        set_stop_at_disc(true);
+
     if (force_reinit_postprocess_B_)
         reinit_post_process_b(tBout);
     int status = CVodeB(solver_memory_.get(), tBout, itaskB);

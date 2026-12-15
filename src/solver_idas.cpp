@@ -13,12 +13,71 @@
 #include <klu.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <sstream>
 
 namespace amici {
 
 constexpr auto ONE = SUN_RCONST(1.0);
+
+namespace {
+
+/**
+ * The IDAS functions that interpolate the forward solution, by interpolation
+ * type. They are internal to IDAS and taken from its adjoint memory, through
+ * which IDAS calls them.
+ */
+std::atomic<IDAAGetYFn> idas_get_hermite{nullptr};
+std::atomic<IDAAGetYFn> idas_get_polynomial{nullptr};
+
+/**
+ * @brief Interpolate the forward solution, on the side of a discontinuity
+ * that the solver selected (wraps `IDAAhermiteGetY` and `IDAApolynomialGetY`,
+ * see `Solver::get_adj_interpolation_time`; data points are selected by
+ * `IDAAfindIndex` in idaa.c).
+ * @param ida_mem IDAS memory
+ * @param t time
+ * @param yy forward solution
+ * @param yp derivative of the forward solution
+ * @param yyS forward sensitivities, or nullptr
+ * @param ypS derivatives of the forward sensitivities, or nullptr
+ * @return IDA_SUCCESS, or the error of the IDAS function
+ */
+int adj_data_get(
+    IDAMem const ida_mem, sunrealtype const t, N_Vector const yy,
+    N_Vector const yp, N_Vector* const yyS, N_Vector* const ypS
+) {
+    auto const get = (ida_mem->ida_adj_mem->ia_interpType == IDA_HERMITE
+                          ? idas_get_hermite
+                          : idas_get_polynomial)
+                         .load();
+    auto const solver
+        = static_cast<Solver::user_data_type*>(ida_mem->ida_user_data)->second;
+    if (auto const t_side = solver->get_adj_interpolation_time(t);
+        !std::isnan(t_side)) {
+        if (auto const status = get(ida_mem, t_side, yy, yp, yyS, ypS);
+            status != IDA_SUCCESS)
+            return status;
+    }
+    return get(ida_mem, t, yy, yp, yyS, ypS);
+}
+
+/**
+ * @brief Interpolate the forward solution with `adj_data_get`.
+ * @param ida_mem IDAS memory for which `IDAAdjInit` was called
+ */
+void select_adj_solution_side_at_discontinuities(IDAMem const ida_mem) {
+    auto const ia_mem = ida_mem->ida_adj_mem;
+    if (ia_mem->ia_getY == adj_data_get)
+        return;
+    auto& get = ia_mem->ia_interpType == IDA_HERMITE ? idas_get_hermite
+                                                     : idas_get_polynomial;
+    get.store(ia_mem->ia_getY);
+    ia_mem->ia_getY = adj_data_get;
+}
+
+} // namespace
 
 // Ensure AMICI options and return codes are in sync with SUNDIALS
 static_assert((int)InternalSensitivityMethod::simultaneous == IDA_SIMULTANEOUS);
@@ -738,6 +797,7 @@ void IDASolver::store_post_discontinuity_point() const {
     // `IDASolveF`.
     ia_mem->ck_mem->ck_t1 = ida_mem->ida_tn;
     ia_mem->ia_tfinal = ida_mem->ida_tn;
+    add_adj_discontinuity(ida_mem->ida_tn);
 }
 
 void IDASolver::reinit(
@@ -924,6 +984,10 @@ void IDASolver::adj_init() const {
             solver_memory_.get(), static_cast<int>(maxsteps_ + 1),
             static_cast<int>(interp_type_)
         );
+        if (status == IDA_SUCCESS)
+            select_adj_solution_side_at_discontinuities(
+                static_cast<IDAMem>(solver_memory_.get())
+            );
         set_adj_init_done();
     }
     if (status != IDA_SUCCESS)
@@ -1027,6 +1091,31 @@ int IDASolver::solve_f(
 }
 
 void IDASolver::solve_b(realtype const tBout, int const itaskB) const {
+    auto const ida_mem = static_cast<IDAMem>(solver_memory_.get());
+    auto const ia_mem = ida_mem->ida_adjMallocDone == SUNTRUE
+                            ? ida_mem->ida_adj_mem
+                            : nullptr;
+    auto const idaB_mem = ia_mem ? ia_mem->IDAB_mem : nullptr;
+    auto const t_disc
+        = idaB_mem ? select_adj_solution_sides(idaB_mem->IDA_mem->ida_tn, tBout)
+                   : std::nan("");
+
+    // `IDASolveB` stops at the start of the check point that holds the
+    // forward solution. For this call, let it start at the discontinuity (see
+    // `select_adj_solution_sides`).
+    auto const ck_mem = ia_mem ? ia_mem->ck_mem : nullptr;
+    bool const stop_at_disc = itaskB == IDA_NORMAL && ck_mem
+                              && ck_mem == ia_mem->ia_ckpntData
+                              && t_disc > ck_mem->ck_t0;
+    auto const ck_t0 = ck_mem ? ck_mem->ck_t0 : t_disc;
+    auto const restore = gsl::finally([&] {
+        reset_adj_solution_sides();
+        if (stop_at_disc)
+            ck_mem->ck_t0 = ck_t0;
+    });
+    if (stop_at_disc)
+        ck_mem->ck_t0 = t_disc;
+
     if (force_reinit_postprocess_B_)
         reinit_post_process_b(tBout);
     int status = IDASolveB(solver_memory_.get(), tBout, itaskB);
@@ -1155,6 +1244,10 @@ void IDASolver::calc_ic_b(int const which, realtype const tout1) const {
               ->ida_tn;
     AmiVector x(x_.size(), sunctx_);
     AmiVector dx(x_.size(), sunctx_);
+    // The backward problem is integrated from `tB`
+    select_adj_solution_sides(tB, tB);
+    auto const reset_sides
+        = gsl::finally([this] { reset_adj_solution_sides(); });
     int status = IDAGetAdjY(
         solver_memory_.get(), tB, x.get_nvector(), dx.get_nvector()
     );

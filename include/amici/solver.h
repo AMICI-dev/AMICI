@@ -216,6 +216,27 @@ class Solver {
     virtual void solve_b(realtype tBout, int itaskB) const = 0;
 
     /**
+     * @brief Get the time at which the stored forward solution has to be
+     * interpolated before interpolating it at `t`, so that the latter is on
+     * the side of a discontinuity at `t` that select_adj_solution_sides()
+     * selected.
+     *
+     * At a discontinuity, two data points with the same time hold the forward
+     * solution before and after the discontinuity. SUNDIALS interpolates the
+     * forward solution between two consecutive data points: those of the
+     * previous interpolation, if the time is not outside of their interval,
+     * and otherwise those whose interval contains the time or ends at it. At
+     * a discontinuity, the result thus depends on the previous interpolation.
+     * Interpolating at the next representable time on one side selects the
+     * data points on that side, and `t` is at the end of their interval.
+     *
+     * @param t time at which the forward solution is interpolated
+     * @return the next representable time before or after `t`, or NaN if no
+     * side of a discontinuity at `t` is selected
+     */
+    realtype get_adj_interpolation_time(realtype t) const;
+
+    /**
      * @brief Disable rootfinding
      */
     virtual void turn_off_root_finding() const = 0;
@@ -1963,6 +1984,43 @@ class Solver {
     bool get_adj_init_done() const;
 
     /**
+     * @brief Record a discontinuity of the forward solution for which the
+     * solution before and after the discontinuity are both stored for
+     * adjoint sensitivity analysis.
+     *
+     * @param t time of the discontinuity
+     */
+    void add_adj_discontinuity(realtype t) const;
+
+    /**
+     * @brief Select the sides of the discontinuities of the stored forward
+     * solution with which the backward problems are evaluated when they are
+     * integrated from `tB` to `tBout` (see get_adj_interpolation_time()).
+     *
+     * The backward problems are evaluated with the forward solution before a
+     * discontinuity at `tB`, and with the forward solution after a
+     * discontinuity at the time they are integrated to. SUNDIALS integrates
+     * them to `tBout` by steps that may go beyond it, and interpolates their
+     * solution at `tBout`. A step beyond a discontinuity would evaluate them
+     * with the forward solution on the other side of it, and the error test
+     * may then prevent any step from reaching `tBout`. The backward
+     * integration thus has to stop at the returned discontinuity.
+     *
+     * @param tB time that the backward problems are integrated from
+     * @param tBout time that the backward problems are integrated to
+     * @return time of the last discontinuity of the forward solution that is
+     * earlier than `tB` and not later than `tBout`, i.e., `tBout` itself or
+     * the first discontinuity that integration beyond `tBout` would reach
+     * (NaN if there is none)
+     */
+    realtype select_adj_solution_sides(realtype tB, realtype tBout) const;
+
+    /**
+     * @brief Undo select_adj_solution_sides().
+     */
+    void reset_adj_solution_sides() const;
+
+    /**
      * @brief checks whether memory for the backward problem has been allocated
      *
      * @param which adjoint problem index
@@ -2220,6 +2278,27 @@ class Solver {
 
     /** flag to force reInitPostProcessB before next call to solveB */
     mutable bool force_reinit_postprocess_B_{false};
+
+    /**
+     * Times of the discontinuities of the forward solution that is stored
+     * for adjoint sensitivity analysis, in increasing order (see
+     * add_adj_discontinuity())
+     */
+    mutable std::vector<realtype> adj_discontinuities_;
+
+    /**
+     * Time of a discontinuity of the forward solution at which the backward
+     * problems are evaluated with the forward solution before it (NaN: none,
+     * see select_adj_solution_sides())
+     */
+    mutable realtype adj_solution_before_{std::nan("")};
+
+    /**
+     * Time of a discontinuity of the forward solution at which the backward
+     * problems are evaluated with the forward solution after it (NaN: none,
+     * see select_adj_solution_sides())
+     */
+    mutable realtype adj_solution_after_{std::nan("")};
 
     /**
      * Buffer for the root directions (see apply_root_directions()),

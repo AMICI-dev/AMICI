@@ -5922,6 +5922,138 @@ def test_gated_trigger_moved_below_threshold(tempdir):
 
 
 @skip_on_valgrind
+@pytest.mark.parametrize("trigger", ["state", "clock", "fixed_clock", "dae"])
+def test_adjoint_sensitivities_rhs_jumps(tempdir, trigger):
+    """Adjoint sensitivities with events that change the right-hand side.
+
+    ``x`` changes direction at each of about 100 events, triggered by
+    ``x`` itself (``state``, the trigger is crossed back right after each
+    event), by a clock ``y`` (``clock``), or by a clock that does not depend
+    on ``k`` (``fixed_clock``, no event time sensitivities; ``dae``, where
+    the direction is an algebraic state). The backward problem must be
+    evaluated with the forward solution after an event up to the event time,
+    and with the one before it below. Otherwise, the adjoint sensitivities
+    differ from the forward sensitivities by much more than the tolerances.
+    """
+    models = {
+        "state": """
+            k = 1; r = 1; x = 0.5
+            x' = k * r
+            E1: at x > 1: r = -1
+            E2: at x < 0: r = 1
+            """,
+        "clock": """
+            k = 1; r = 1; x = 0.5; y = 0.5
+            x' = k * r
+            y' = k
+            E1: at y > 1: r = -r, y = 0
+            """,
+        "fixed_clock": """
+            k = 1; r = 1; x = 0.5; y = 0.5
+            x' = k * r
+            y' = 1
+            E1: at y > 1: r = -r, y = 0
+            """,
+        "dae": """
+            k = 1; r = 1; x = 0.5; y = 0.5; z = 1
+            x' = k * z
+            y' = 1
+            r' = 0
+            0 = z - r
+            E1: at y > 1: r = -r, y = 0
+            """,
+    }
+    model_name = f"test_adjoint_sensitivities_rhs_jumps_{trigger}"
+    antimony2amici(
+        models[trigger],
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[MC("obs_x", formula="x")],
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_timepoints([100.25])
+    rdata = run_simulation(model, model.create_solver())
+    edata = ExpData(rdata, 1, 0, 0)
+    edata.set_measurements(rdata.by_id("obs_x") + 0.1)
+    edata.set_noise_scales([1.0])
+    for interpolation in (
+        InterpolationType.hermite,
+        InterpolationType.polynomial,
+    ):
+        sllh = {}
+        for sens_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sens_method)
+            solver.set_interpolation_type(interpolation)
+            solver.set_relative_tolerance(1e-12)
+            rdata = run_simulation(model, solver, edata)
+            assert rdata.status == AMICI_SUCCESS
+            sllh[sens_method] = rdata.sllh
+        assert_allclose(
+            sllh[SensitivityMethod.adjoint],
+            sllh[SensitivityMethod.forward],
+            rtol=1e-9,
+            err_msg=str(interpolation),
+        )
+
+
+@skip_on_valgrind
+def test_adjoint_sensitivities_output_just_after_event(tempdir):
+    """Adjoint sensitivities with an output just after an event.
+
+    The backward problem is integrated from the output to the event over a
+    few representable times: so few that the event time counts as reached
+    (up to 4), slightly more, and more than that, but still within the
+    rounding distance that CVODES allows around a time to stop at.
+    """
+    t_event = 1024.0
+    model_name = "test_adjoint_sensitivities_output_just_after_event"
+    antimony2amici(
+        f"""
+        k = 1; r = 1; x = 0
+        x' = k * r
+        E1: at time >= {t_event}: r = 3
+        """,
+        model_name=model_name,
+        output_dir=tempdir,
+        observation_model=[MC("obs_x", formula="x")],
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    for increments in (1, 3, 5, 8, 200):
+        t_output = t_event
+        for _ in range(increments):
+            t_output = np.nextafter(t_output, np.inf)
+        model.set_timepoints([t_output])
+        rdata = run_simulation(model, model.create_solver())
+        assert rdata.status == AMICI_SUCCESS
+        edata = ExpData(rdata, 1, 0, 0)
+        edata.set_measurements(rdata.by_id("obs_x") + 0.1)
+        edata.set_noise_scales([1.0])
+        sllh = {}
+        for sens_method in (
+            SensitivityMethod.forward,
+            SensitivityMethod.adjoint,
+        ):
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sens_method)
+            solver.set_relative_tolerance(1e-12)
+            rdata = run_simulation(model, solver, edata)
+            assert rdata.status == AMICI_SUCCESS, (increments, sens_method)
+            sllh[sens_method] = rdata.sllh
+        assert_allclose(
+            sllh[SensitivityMethod.adjoint],
+            sllh[SensitivityMethod.forward],
+            rtol=1e-9,
+            err_msg=str(increments),
+        )
+
+
+@skip_on_valgrind
 def test_events_with_conservation_laws_for_constant_species(tempdir):
     """Conservation laws for constant species in models with events.
 
