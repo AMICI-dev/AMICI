@@ -3,6 +3,7 @@
 import pytest
 import sympy as sp
 from amici._symbolic.sympy_utils import (
+    _MIN_PARALLEL_ELEMENTS,
     _custom_pow_eval_derivative,
     _get_mp_context,
     _get_n_procs,
@@ -28,6 +29,11 @@ def nprocs(request, monkeypatch):
 def _simplify(x):
     """Module-level (i.e. picklable) simplification function."""
     return sp.simplify(x)
+
+
+def _diff_x(expr):
+    """Module-level (i.e. picklable) derivative with respect to ``x``."""
+    return expr.diff(sp.Symbol("x"))
 
 
 @skip_on_valgrind
@@ -168,6 +174,46 @@ def test_parallel_applyfunc(nprocs, n_elements, sparse):
 
     assert type(actual) is type(obj)
     assert actual == obj.applyfunc(_simplify)
+
+
+@skip_on_valgrind
+@pytest.mark.parametrize("nprocs", [1, 2], indirect=True)
+def test_pool_uses_pow_patch(nprocs):
+    """Derivatives computed in the worker pool must use the ``Pow``
+    derivative patch (https://github.com/AMICI-dev/AMICI/issues/3735),
+    also after the workers computed unpatched derivatives (see
+    https://github.com/AMICI-dev/AMICI/issues/3737)."""
+    x, k, h = sp.symbols("x K h")
+    # enough elements for the pool to be used
+    n = 2 * _MIN_PARALLEL_ELEMENTS
+    eq = sp.Matrix([(x / k) ** h * sp.Symbol(f"z{i}") for i in range(n)])
+
+    def patch():
+        return _monkeypatched(
+            sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
+        )
+
+    # sympy's cache doesn't record which rule a derivative was computed
+    #  with. Start with an empty cache and new workers.
+    sp.core.cache.clear_cache()
+    _shutdown_pool()
+    with patch():
+        expected = eq.jacobian([x])
+    sp.core.cache.clear_cache()
+    # the test only means something if the patch changes the result
+    assert expected != eq.jacobian([x])
+
+    # unpatched work first, so that its derivatives may get cached
+    smart_jacobian(eq, sp.Matrix([x]))
+    # only the caches of the workers are under test here
+    sp.core.cache.clear_cache()
+
+    with patch():
+        jacobian = smart_jacobian(eq, sp.Matrix([x]))
+        applied = _parallel_applyfunc(eq, _diff_x)
+
+    assert sp.Matrix(jacobian) == expected
+    assert applied == expected
 
 
 @skip_on_valgrind

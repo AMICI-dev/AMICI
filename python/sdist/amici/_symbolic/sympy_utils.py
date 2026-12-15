@@ -101,7 +101,9 @@ def _get_pool(n_procs: int) -> "Pool":
             _shutdown_pool()
 
         if _pool is None:
-            _pool = _get_mp_context().Pool(n_procs)
+            _pool = _get_mp_context().Pool(
+                n_procs, initializer=_patch_pow_derivative
+            )
             _pool_config = (n_procs, os.getpid())
 
         return _pool
@@ -148,6 +150,17 @@ def _custom_pow_eval_derivative(self, s):
         (self.base, sp.And(sp.Eq(self.base, 0), sp.Eq(dbase, 0))),
         (part2, True),
     )
+
+
+def _patch_pow_derivative() -> None:
+    """Use :func:`_custom_pow_eval_derivative` for the rest of the process.
+
+    Initializer for the import worker pool. The workers don't inherit the
+    patch from :func:`_monkeypatch_sympy` in the calling process. Patching
+    them permanently, rather than per task, also keeps their sympy cache
+    free of derivatives computed by sympy's own rule.
+    """
+    sp.Pow._eval_derivative = _custom_pow_eval_derivative
 
 
 @contextlib.contextmanager
