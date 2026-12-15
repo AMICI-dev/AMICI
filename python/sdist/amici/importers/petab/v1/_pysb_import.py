@@ -81,7 +81,8 @@ def _add_observation_model(
 
             changed_formula = False
             sym = _sympify(formula)
-            for s in sym.free_symbols:
+            # sorted for deterministic parameter order
+            for s in sorted(sym.free_symbols, key=str):
                 if not isinstance(s, pysb.Component):
                     if jax:
                         name = re.sub(placeholder_pattern, r"\1", str(s))
