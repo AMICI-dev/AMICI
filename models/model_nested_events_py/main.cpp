@@ -1,7 +1,7 @@
 #include <iostream>
 
-#include "wrapfunctions.h" /* model-provided functions */
-#include <amici/amici.h>   /* AMICI base functions */
+#include <amici/amici.h>
+#include <amici/generic_model.h>
 
 template <class T>
 std::ostream& operator<<(std::ostream& os, std::vector<T> const& v) {

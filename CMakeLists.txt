@@ -223,6 +223,7 @@ set(AMICI_SRC_LIST
     include/amici/event.h
     include/amici/exception.h
     include/amici/forwardproblem.h
+    include/amici/generic_model.h
     include/amici/hdf5.h
     include/amici/logging.h
     include/amici/misc.h
@@ -347,10 +348,8 @@ if(NOT AMICI_PYTHON_BUILD_EXT_ONLY)
             ${template_dir}//main.template.cpp
             ${template_dir}//model_header.template.h
             ${template_dir}//model.template.cpp
-            ${template_dir}//wrapfunctions.template.h
-            ${template_dir}//wrapfunctions.template.cpp
+            ${template_dir}//generic_model.template.cpp
             ${template_dir}//CMakeLists_model.cmake
-            ${template_dir}//modelname.template.i
     COMMENT "Dummy target for SWIG files")
   set_target_properties(
     fileTemplates PROPERTIES INCLUDE_DIRECTORIES

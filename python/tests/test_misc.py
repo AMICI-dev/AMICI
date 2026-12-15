@@ -1,14 +1,13 @@
 """Miscellaneous AMICI Python interface tests"""
 
 import os
-import re
 import shutil
 import subprocess
 import sys
-import warnings
 from pathlib import Path
 
 import amici
+import numpy as np
 import pytest
 import sympy as sp
 from amici._installation.custom_commands import AmiciBuildPy
@@ -20,8 +19,10 @@ from amici.importers.utils import (
     sympify_str,
 )
 from amici.sim.sundials import (
+    AMICI_SUCCESS,
     ParameterScaling,
     parameter_scaling_from_int_vector,
+    run_simulation,
 )
 from amici.testing import skip_on_valgrind
 from setuptools import Distribution
@@ -105,73 +106,45 @@ def test_cmake_compilation(sbml_example_presimulation_module):
 
 @skip_on_valgrind
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX shell")
-def test_model_rebuild_reruns_swig_on_swig_change(tmp_path, monkeypatch):
-    """Check that rebuilding a model reruns SWIG if the SWIG version changed,
-    even if the SWIG executable path and the interface file didn't.
+def test_model_build_without_swig(tmp_path, monkeypatch):
+    """Check that building a model doesn't use SWIG.
 
     Also checks that the build uses cmake and ninja of the current Python
     environment.
     """
-    from amici.exporters.sundials import compile as compile_module
-    from amici.exporters.sundials.compile import build_model_extension
+    from amici._installation.build_tools import _get_env_tool_dir
     from amici.importers.antimony import antimony2amici
 
-    # The fake SWIG version below would otherwise fail the version check.
-    monkeypatch.setattr(
-        compile_module, "_check_swig_version", lambda swig: None
-    )
-
-    real_swig = os.environ.get("SWIG") or shutil.which("swig")
-
-    # SWIG wrapper that can report a fake version and logs code generation
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_version_file = bin_dir / "fake_version"
-    swig_runs_file = bin_dir / "swig_runs"
-    swig = bin_dir / "swig"
-    swig.write_text(
-        "#!/bin/sh\n"
-        f'if [ "$1" = "-version" ] && [ -f "{fake_version_file}" ]; then\n'
-        f'  echo "SWIG Version $(cat "{fake_version_file}")"; exit 0\n'
-        "fi\n"
-        f'case " $* " in *" -python "*) echo run >> "{swig_runs_file}";; esac\n'
-        f'exec "{real_swig}" "$@"\n'
-    )
-    swig.chmod(0o755)
-    monkeypatch.setenv("SWIG", str(swig))
-
-    # Also check that the model build uses cmake and ninja of the current
-    #  Python environment, not broken ones that come first on PATH.
-    from amici._installation.build_tools import _get_env_tool_dir
-
+    # broken cmake and ninja that come first on PATH
     if _get_env_tool_dir("cmake") and _get_env_tool_dir("ninja"):
+        bin_dir = tmp_path / "bin"
         for tool in ("cmake", "ninja"):
             _write_fake_tool(bin_dir, tool)
         monkeypatch.setenv(
             "PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         )
 
-    module_name = "test_model_rebuild_reruns_swig"
+    module_name = "test_model_build_without_swig"
     model_dir = tmp_path / module_name
     antimony2amici(
         "x = 1; x' = -x",
         model_name=module_name,
         output_dir=model_dir,
     )
-    assert swig_runs_file.read_text().count("run") == 1
+    # Not checked via a broken swig on PATH: the build prepends the
+    #  environment's scripts directory, which usually contains swig.
+    cmake_cache = model_dir / "build_model_ext" / "CMakeCache.txt"
+    cmake_cache = cmake_cache.read_text()
+    assert "ENABLE_SWIG:BOOL=ON" in cmake_cache
+    assert "SWIG_EXECUTABLE" not in cmake_cache
 
-    # rebuild with a "different" SWIG version, without regenerating the model
-    fake_version_file.write_text("9.9.9")
-    build_model_extension(model_dir)
-    assert swig_runs_file.read_text().count("run") == 2
-
-    # the CMake cache must not keep the previous SWIG version
-    (cmake_cache,) = model_dir.rglob("CMakeCache.txt")
-    assert re.search(
-        r"^SWIG_VERSION:STRING=9\.9\.9$",
-        cmake_cache.read_text(),
-        re.MULTILINE,
-    )
+    model_module = amici.import_model_module(module_name, model_dir)
+    model = model_module.get_model()
+    assert model.module is model_module
+    model.set_timepoints([0.0, 1.0])
+    rdata = run_simulation(model, model.create_solver())
+    assert rdata.status == AMICI_SUCCESS
+    assert rdata.x[-1, 0] == pytest.approx(np.exp(-1), rel=1e-4)
 
 
 @skip_on_valgrind
@@ -215,56 +188,6 @@ def test_get_default_argument():
     assert amici._get_default_argument(lambda x=1: x, "x") == 1
 
 
-def _write_fake_swig(path: Path) -> Path:
-    """Create a fake ``swig`` executable that only reports its version."""
-    path.mkdir(parents=True, exist_ok=True)
-    swig = path / "swig"
-    swig.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "-version" ]; then echo "SWIG Version 1.2.3"; exit 0; fi\n'
-        "exit 1\n"
-    )
-    swig.chmod(0o755)
-    return swig
-
-
-@skip_on_valgrind
-@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX shell")
-def test_model_build_uses_env_swig(tmp_path, monkeypatch):
-    """Check that model compilation uses the SWIG of the current Python
-    environment, not the first one on PATH."""
-    from amici._installation.build_tools import get_env_swig
-    from amici.exporters.sundials import compile as compile_module
-
-    if (env_swig := get_env_swig()) is None:
-        pytest.skip("no swig in the current Python environment")
-
-    fake_swig = _write_fake_swig(tmp_path / "bin")
-    monkeypatch.delenv("SWIG", raising=False)
-    monkeypatch.setenv(
-        "PATH", f"{fake_swig.parent}{os.pathsep}{os.environ['PATH']}"
-    )
-
-    # record the environment of the build command instead of building
-    build_envs = []
-    orig_run = subprocess.run
-
-    def run(args, **kwargs):
-        if args[0] == sys.executable:
-            build_envs.append(kwargs["env"])
-            return subprocess.CompletedProcess(args, 0, stdout=b"")
-        return orig_run(args, **kwargs)
-
-    monkeypatch.setattr(compile_module.subprocess, "run", run)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        compile_module.build_model_extension(tmp_path)
-
-    assert len(build_envs) == 1
-    assert build_envs[0]["SWIG"] == env_swig != str(fake_swig)
-
-
 def _write_fake_tool(directory: Path, name: str) -> Path:
     """Write a dummy executable ``name`` to ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -288,7 +211,6 @@ def test_use_env_build_tools(tmp_path, monkeypatch):
     monkeypatch.setattr(
         build_tools, "_get_env_tool_dir", lambda name: str(env_dirs[name])
     )
-    monkeypatch.setattr(build_tools, "get_env_swig", lambda: "/env/swig")
     other_dir = tmp_path / "other"
     _write_fake_tool(other_dir, "cmake")
 
@@ -300,15 +222,13 @@ def test_use_env_build_tools(tmp_path, monkeypatch):
     build_tools.use_env_build_tools(env)
     assert which("cmake", env) == str(env_dirs["cmake"] / "cmake")
     assert which("ninja", env) == str(env_dirs["ninja"] / "ninja")
-    assert env["SWIG"] == "/env/swig"
 
     # a different cmake comes first on PATH, the env one later
     orig_path = os.pathsep.join(map(str, [other_dir, *env_dirs.values()]))
-    env = {"PATH": orig_path, "SWIG": "/my/swig"}
+    env = {"PATH": orig_path}
     build_tools.use_env_build_tools(env)
     # only cmake is prepended, ninja already resolves to the env one
     assert env["PATH"] == f"{env_dirs['cmake']}{os.pathsep}{orig_path}"
-    assert env["SWIG"] == "/my/swig"
 
     # already the env tools -> PATH unchanged
     orig_path = os.pathsep.join(map(str, [*env_dirs.values(), other_dir]))
@@ -343,23 +263,6 @@ def test_use_env_build_tools_not_activated():
             assert shutil.which(tool, path=env["PATH"]) == shutil.which(
                 tool, path=tool_dir
             )
-
-
-@skip_on_valgrind
-@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX shell")
-def test_model_build_swig_version_mismatch(tmp_path, monkeypatch):
-    """Check that a mismatching SWIG version fails before compilation."""
-    from amici.exporters.sundials.compile import build_model_extension
-
-    fake_swig = _write_fake_swig(tmp_path / "bin")
-    monkeypatch.setenv("SWIG", str(fake_swig))
-
-    # There is nothing to build, so a CalledProcessError would mean that the
-    # check did not stop the build.
-    with pytest.raises(
-        amici.AmiciVersionError, match=r"SWIG version mismatch.*1\.2\.3"
-    ):
-        build_model_extension(tmp_path)
 
 
 @skip_on_valgrind

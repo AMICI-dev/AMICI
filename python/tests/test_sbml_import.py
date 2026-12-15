@@ -2014,7 +2014,7 @@ def test_import_same_model_name(tempdir):
 
 
 @pytest.mark.parametrize(
-    "model_name", ["x0", "Xdot", "main", "wrapfunctions", "swig"]
+    "model_name", ["x0", "Xdot", "main", "generic_model", "swig"]
 )
 def test_model_name_of_generated_file(tempdir, model_name):
     """Model names must not be names of generated files or directories."""

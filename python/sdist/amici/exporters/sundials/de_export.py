@@ -301,8 +301,7 @@ class DEExporter:
                     )
                     raise
 
-        self._write_wrapfunctions_cpp()
-        self._write_wrapfunctions_header()
+        self._write_generic_model_cpp()
         self._write_model_header_cpp()
         self._write_c_make_file()
         self._write_swig_files()
@@ -942,26 +941,12 @@ class DEExporter:
 
         return ["    return {", *(" " * 4 + line for line in lines), "    };"]
 
-    def _write_wrapfunctions_cpp(self) -> None:
-        """
-        Write model-specific 'wrapper' file (``wrapfunctions.cpp``).
-        """
-        template_data = {"MODELNAME": self.model_name}
+    def _write_generic_model_cpp(self) -> None:
+        """Write the definition of ``amici::generic_model::get_model``."""
         apply_template(
-            TEMPLATE_DIR / "wrapfunctions.template.cpp",
-            os.path.join(self.model_path, "wrapfunctions.cpp"),
-            template_data,
-        )
-
-    def _write_wrapfunctions_header(self) -> None:
-        """
-        Write model-specific header file (``wrapfunctions.h``).
-        """
-        template_data = {"MODELNAME": str(self.model_name)}
-        apply_template(
-            TEMPLATE_DIR / "wrapfunctions.template.h",
-            os.path.join(self.model_path, "wrapfunctions.h"),
-            template_data,
+            TEMPLATE_DIR / "generic_model.template.cpp",
+            os.path.join(self.model_path, "generic_model.cpp"),
+            {"MODELNAME": self.model_name},
         )
 
     def _write_model_header_cpp(self) -> None:
@@ -1316,14 +1301,8 @@ class DEExporter:
         )
 
     def _write_swig_files(self) -> None:
-        """Write SWIG interface files for this model."""
+        """Write the CMake file for the Python extension of this model."""
         Path(self.model_swig_path).mkdir(exist_ok=True)
-        template_data = {"MODELNAME": self.model_name}
-        apply_template(
-            TEMPLATE_DIR / "modelname.template.i",
-            Path(self.model_swig_path, self.model_name + ".i"),
-            template_data,
-        )
         shutil.copy(
             SWIG_CMAKE_TEMPLATE_FILE,
             Path(self.model_swig_path, "CMakeLists.txt"),
@@ -1402,7 +1381,7 @@ class DEExporter:
         reserved_names = {
             *(name for name, info in functions.items() if info.generate_body),
             "main",
-            "wrapfunctions",
+            "generic_model",
             "swig",
         }
         if model_name.casefold() in {n.casefold() for n in reserved_names}:

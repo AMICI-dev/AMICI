@@ -55,6 +55,13 @@ set_target_properties(
   PROPERTIES MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
              MAP_IMPORTED_CONFIG_RELEASE Release
              MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
+if(TARGET Upstream::amici_model_swig)
+  set_target_properties(
+    Upstream::amici_model_swig
+    PROPERTIES MAP_IMPORTED_CONFIG_RELWITHDEBINFO RelWithDebInfo;Release;
+               MAP_IMPORTED_CONFIG_RELEASE Release
+               MAP_IMPORTED_CONFIG_DEBUG Debug;RelWithDebInfo;)
+endif()
 
 # Debug build?
 if("$ENV{ENABLE_AMICI_DEBUGGING}" OR "$ENV{ENABLE_GCOV_COVERAGE}")
@@ -105,6 +112,7 @@ dydp.cpp
 dydx.cpp 
 dzdt.cpp 
 explicit_roots.cpp 
+generic_model.cpp 
 model_events_py.cpp 
 model_events_py.h 
 root.cpp 
@@ -114,15 +122,13 @@ sigmaz.cpp
 stau.cpp 
 stauB.cpp 
 sx0_fixedParameters.cpp 
-wrapfunctions.cpp 
-wrapfunctions.h 
 x0.cpp 
 x0_fixedParameters.cpp 
 x_rdata.cpp 
 x_solver.cpp 
 xdot.cpp 
 y.cpp 
-z.cpp  ${MODEL_DIR}/wrapfunctions.cpp)
+z.cpp )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 
@@ -169,8 +175,13 @@ if(NOT "${AMICI_PYTHON_BUILD_EXT_ONLY}")
                         amici_model_build_options)
 endif()
 
-# SWIG
-option(ENABLE_SWIG "Build swig/python library?" ON)
+# Python extension (requires AMICI built with ENABLE_SWIG)
+if(TARGET Upstream::amici_model_swig)
+  set(_enable_swig_default ON)
+else()
+  set(_enable_swig_default OFF)
+endif()
+option(ENABLE_SWIG "Build swig/python library?" ${_enable_swig_default})
 if(ENABLE_SWIG)
   add_subdirectory(swig)
 endif()

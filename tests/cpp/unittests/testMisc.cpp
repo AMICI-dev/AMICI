@@ -2,6 +2,7 @@
 
 #include <amici/amici.h>
 #include <amici/forwardproblem.h>
+#include <amici/generic_model.h>
 #include <amici/misc.h>
 #include <amici/model_ode.h>
 #include <amici/solver_cvodes.h>

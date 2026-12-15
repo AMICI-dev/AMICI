@@ -1,3 +1,10 @@
+// SWIG interface for model extensions.
+//
+// The wrapper is generated and compiled once with amici into the
+// `amici_model_swig` library. `TPL_MODELNAME` is replaced by the model name in
+// the generated Python module when building a model extension. See
+// amici_model_init.cpp.
+
 %define MODULEIMPORT
 "
 import amici
@@ -56,9 +63,8 @@ if (amici_swig := amici.sim.sundials._SWIG_VERSION) != (model_swig := _SWIG_VERS
     # differs between SWIG versions.
     raise amici.AmiciVersionError(
         f"SWIG version mismatch between amici ({amici_swig}) and model "
-        f"({model_swig}). Recompile the model with swig=="
-        f"{amici_swig[0]}.{amici_swig[1]}.{amici_swig[2]}, or rebuild amici "
-        f"with swig=={model_swig[0]}.{model_swig[1]}.{model_swig[2]}."
+        f"({model_swig}). The model was built with a different AMICI "
+        "installation. Re-import the model with the current one."
     )
 %}
 
@@ -73,7 +79,6 @@ _model_module = None
 // Add necessary symbols to generated header
 
 %{
-#include "wrapfunctions.h"
 #include "amici/model_ode.h"
 #include "amici/model_dae.h"
 using namespace amici;
@@ -106,5 +111,7 @@ static double _get_import_time();
 %}
 
 
-// Process symbols in header
-%include "wrapfunctions.h"
+%{
+#include "amici/generic_model.h"
+%}
+%include "amici/generic_model.h"

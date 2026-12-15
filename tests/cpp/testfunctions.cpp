@@ -1,5 +1,7 @@
 #include "testfunctions.h"
 
+#include <amici/generic_model.h>
+
 #include <cstring>
 #include <execinfo.h>
 #include <dlfcn.h>    // for dladdr
@@ -16,12 +18,6 @@
 #include "gtest/gtest.h"
 
 namespace amici {
-
-namespace generic_model {
-
-extern std::unique_ptr<amici::Model> get_model();
-
-} // namespace generic_model
 
 std::map<std::string, std::vector<std::string_view>> var_names {
     {"p", {"p0", "p1", "p2", "p3", "p4", "p5"}},

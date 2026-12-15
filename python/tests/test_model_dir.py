@@ -376,7 +376,6 @@ def test_sbml_import(tmp_path, monkeypatch):
         return SimpleNamespace(stdout=b"")
 
     monkeypatch.setattr(compile.subprocess, "run", run)
-    monkeypatch.setattr(compile, "_check_swig_version", lambda swig: None)
     monkeypatch.setattr(
         amici,
         "import_model_module",

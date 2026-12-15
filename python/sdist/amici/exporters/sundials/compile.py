@@ -4,13 +4,10 @@ package.
 """
 
 import os
-import re
 import subprocess
 import sys
-import warnings
 from pathlib import Path
 
-from ..._installation.build_tools import get_env_swig
 from ..._model_dir import (
     ModelDirStatus,
     get_model_dir_status,
@@ -27,10 +24,8 @@ def build_model_extension(
     """
     Compile the model extension of an amici-created model package.
 
-    CMake, Ninja, and SWIG are taken from the Python environment of the
-    running interpreter, even if it is not activated, falling back to
-    ``PATH``. The ``SWIG`` environment variable overrides the SWIG
-    executable.
+    CMake and Ninja are taken from the Python environment of the running
+    interpreter, even if it is not activated, falling back to ``PATH``.
 
     :param package_dir:
         Directory of the model package to be compiled. I.e., the directory
@@ -45,9 +40,6 @@ def build_model_extension(
 
     :param extra_msg:
         Additional message to be printed in case of a failed build.
-
-    :raises amici.AmiciVersionError:
-        If the SWIG version differs from the one used for building amici.
     """
     # setup.py assumes it is run from within the model directory
     package_dir = Path(package_dir)
@@ -74,14 +66,6 @@ def build_model_extension(
     if compiler is not None:
         # CMake will use the compiler specified in the CXX environment variable
         env["CXX"] = compiler
-
-    if "SWIG" not in env and (swig := get_env_swig()):
-        # Use the SWIG of the current Python environment, which is most
-        # likely the one used for building amici, instead of the first one
-        # on PATH
-        env["SWIG"] = swig
-    if "SWIG" in env:
-        _check_swig_version(env["SWIG"])
 
     # until the build succeeds, the extension is not usable
     if get_model_dir_status(package_dir) == ModelDirStatus.COMPILED:
@@ -110,54 +94,3 @@ def build_model_extension(
 
     if get_model_dir_status(package_dir) == ModelDirStatus.GENERATED:
         set_model_dir_status(package_dir, ModelDirStatus.COMPILED)
-
-
-def _check_swig_version(swig: str) -> None:
-    """Check that the given SWIG version matches the one used for amici.
-
-    A model extension built with a different SWIG version can't be imported
-    (see :class:`amici.AmiciVersionError`), so fail before building it.
-    If the version can't be determined, only warn.
-
-    :raises amici.AmiciVersionError: If the SWIG versions differ.
-    """
-    try:
-        from amici.sim.sundials import _SWIG_VERSION as amici_swig
-    except ImportError:
-        return
-
-    try:
-        output = subprocess.run(
-            [swig, "-version"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError) as e:
-        warnings.warn(
-            f"Failed to determine the SWIG version of `{swig}`: {e}",
-            RuntimeWarning,
-            stacklevel=3,
-        )
-        return
-
-    if not (match := re.search(r"SWIG Version (\d+)\.(\d+)\.(\d+)", output)):
-        warnings.warn(
-            f"Failed to determine the SWIG version of `{swig}`.",
-            RuntimeWarning,
-            stacklevel=3,
-        )
-        return
-
-    model_swig = tuple(map(int, match.groups()))
-    if model_swig != amici_swig:
-        from amici import AmiciVersionError
-
-        raise AmiciVersionError(
-            f"SWIG version mismatch between amici "
-            f"({'.'.join(map(str, amici_swig))}) and the SWIG executable "
-            f"`{swig}` ({'.'.join(map(str, model_swig))}) for building the "
-            "model extension. The model could not be imported. Set the "
-            "`SWIG` environment variable to a SWIG executable of version "
-            f"{'.'.join(map(str, amici_swig))}."
-        )
