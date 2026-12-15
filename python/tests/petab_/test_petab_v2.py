@@ -600,6 +600,51 @@ def test_aggregated_residuals_failed_simulation(residual_test_importer):
     assert result.s2llh is None
 
 
+def test_simulate_failfast(residual_test_importer):
+    """With `failfast`, the experiments after a failed one are skipped;
+    without, all experiments are simulated."""
+    import numpy as np
+    from amici.sim.sundials import (
+        AMICI_NOT_RUN,
+        AMICI_SUCCESS,
+        AMICI_TOO_MUCH_WORK,
+    )
+    from amici.sim.sundials.petab import PetabSimulator
+
+    x = {"k_decay": 0.4, "scale": 1.5}
+    ps = residual_test_importer.create_simulator()
+    assert ps.failfast is True
+    # experiments with measurements fail, the one without succeeds
+    ps.solver.set_max_steps(1)
+    ps.experiment_ids = ["exp_lo", "exp_no_measurements", "exp_hi"]
+
+    result = ps.simulate(x)
+    assert [rdata.status for rdata in result.rdatas] == [
+        AMICI_TOO_MUCH_WORK,
+        AMICI_NOT_RUN,
+        AMICI_NOT_RUN,
+    ]
+
+    ps = PetabSimulator(ps.exp_man, solver=ps.solver, failfast=False)
+    ps.experiment_ids = ["exp_lo", "exp_no_measurements", "exp_hi"]
+    result = ps.simulate(x)
+    assert [rdata.status for rdata in result.rdatas] == [
+        AMICI_TOO_MUCH_WORK,
+        AMICI_SUCCESS,
+        AMICI_TOO_MUCH_WORK,
+    ]
+    assert np.isnan(result.llh)
+
+    # independent of the number of threads
+    ps.num_threads = 3
+    result = ps.simulate(x)
+    assert [rdata.status for rdata in result.rdatas] == [
+        AMICI_TOO_MUCH_WORK,
+        AMICI_SUCCESS,
+        AMICI_TOO_MUCH_WORK,
+    ]
+
+
 def test_simulate_does_not_scan_petab_problem(
     residual_test_importer, monkeypatch
 ):

@@ -859,6 +859,8 @@ class PetabSimulationResult:
     edatas: list[amici.sim.sundials.ExpData] = field(default_factory=list)
     #: List of :class:`amici.sim.sundials.ReturnDataView` instances,
     #: one per simulated experiment containing simulation outputs.
+    #: Experiments skipped after a failure (see
+    #: :attr:`PetabSimulator.failfast`) have status ``AMICI_NOT_RUN``.
     rdatas: list[amici.sim.sundials.ReturnDataView] = field(
         default_factory=list
     )
@@ -939,6 +941,7 @@ class PetabSimulator:
         solver: amici.sim.sundials.Solver | None = None,
         num_threads: int = 1,
         experiment_ids: Sequence[str] | None = None,
+        failfast: bool = True,
     ):
         """
         Initialize the simulator.
@@ -954,6 +957,9 @@ class PetabSimulator:
         :param experiment_ids:
             IDs of the experiments to simulate (see :attr:`experiment_ids`).
             If `None`, all experiments of the PEtab problem are simulated.
+        :param failfast:
+            Whether to skip the remaining experiments after the first failed
+            one (see :attr:`failfast`).
         """
         self._petab_problem: v2.Problem = em.petab_problem
         self._model = em.model
@@ -962,6 +968,13 @@ class PetabSimulator:
         )
         self._exp_man: ExperimentManager = em
         self.num_threads = num_threads
+        #: Whether to skip the remaining experiments after the first failed
+        #: one. Skipped experiments have status ``AMICI_NOT_RUN`` and
+        #: NaN-filled results. With ``num_threads > 1``, which experiments
+        #: are skipped depends on the thread scheduling. Set to ``False`` to
+        #: simulate all experiments regardless of failures, e.g., to check
+        #: which of them fail.
+        self.failfast = failfast
         # cache for `_get_plist_to_problem_par_ix`; the mapping only depends
         #  on the (immutable) PEtab problem, the model, and the parameter list
         #  of the respective experiment
@@ -1060,6 +1073,7 @@ class PetabSimulator:
             self._solver,
             self._edatas,
             num_threads=self.num_threads,
+            failfast=self.failfast,
         )
 
         return PetabSimulationResult(
