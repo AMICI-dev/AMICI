@@ -17,9 +17,33 @@ file(CONFIGURE OUTPUT ${SWIG_STAMP_FILE} CONTENT
 if(DEFINED ENV{PYTHON_EXECUTABLE})
   set(Python3_EXECUTABLE $ENV{PYTHON_EXECUTABLE})
 endif()
-# We don't need "Interpreter" here, but without that, FindPython3 will
-# ignore the Python version selected via $Python3_EXECUTABLE
-find_package(Python3 COMPONENTS Interpreter Development.Module)
+if(AMICI_PYTHON_INCLUDE_DIR
+   AND AMICI_PYTHON_EXT_SUFFIX
+   AND NOT DEFINED ENV{PYTHON_EXECUTABLE}
+   AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  # Set by the model's setup.py. Saves FindPython3's interpreter calls.
+  # (Elsewhere, e.g., on Windows, we'd need the Python library as well.)
+  # Only used by FindPython3; avoid an "unused variable" warning.
+  set(_amici_unused "${Python3_EXECUTABLE}")
+  add_library(amici_python_module INTERFACE)
+  target_include_directories(amici_python_module SYSTEM
+                             INTERFACE ${AMICI_PYTHON_INCLUDE_DIR})
+  if(APPLE)
+    target_link_options(amici_python_module INTERFACE
+                        "LINKER:-undefined,dynamic_lookup")
+  endif()
+  set(Python3_INCLUDE_DIRS ${AMICI_PYTHON_INCLUDE_DIR})
+  set(PY_EXT_SUFFIX ${AMICI_PYTHON_EXT_SUFFIX})
+else()
+  # We don't need "Interpreter" here, but without that, FindPython3 will
+  # ignore the Python version selected via $Python3_EXECUTABLE
+  find_package(Python3 COMPONENTS Interpreter Development.Module)
+  add_library(amici_python_module ALIAS Python3::Module)
+  execute_process(
+    COMMAND ${Python3_EXECUTABLE} -c
+            "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))"
+    OUTPUT_VARIABLE PY_EXT_SUFFIX OUTPUT_STRIP_TRAILING_WHITESPACE)
+endif()
 
 set(SWIG_LIBRARY_NAME _${PROJECT_NAME})
 set(CMAKE_SWIG_FLAGS "")
@@ -45,19 +69,13 @@ set_target_properties(
              SWIG_DEPENDS ${SWIG_STAMP_FILE}
              PREFIX "")
 
-# Python extension suffix
-execute_process(
-  COMMAND ${Python3_EXECUTABLE} -c
-          "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))"
-  OUTPUT_VARIABLE PY_EXT_SUFFIX
-  OUTPUT_STRIP_TRAILING_WHITESPACE)
 if(NOT "${PY_EXT_SUFFIX}" STREQUAL "")
   message(STATUS "Python extension suffix is ${PY_EXT_SUFFIX}")
   set_target_properties(${SWIG_LIBRARY_NAME} PROPERTIES SUFFIX
                                                         "${PY_EXT_SUFFIX}")
 endif()
 
-target_link_libraries(${SWIG_LIBRARY_NAME} Python3::Module model
+target_link_libraries(${SWIG_LIBRARY_NAME} amici_python_module model
                       amici_model_build_options)
 # must match the SWIG runtime type table of the amici extension
 target_compile_definitions(${SWIG_LIBRARY_NAME} PRIVATE SWIG_TYPE_TABLE=amici)
