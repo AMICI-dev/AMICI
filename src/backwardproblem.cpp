@@ -673,14 +673,19 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
         sim_steps++;
 
         // One step of ODE integration
-        // Reason for tout specification:
-        // * max with 1 ensures the correct direction
-        //  (any positive value would do)
-        // * multiplication with 10 ensures nonzero difference and should
-        //   ensure stable computation.
-        // The value is not important for AMICI_ONE_STEP mode, only the
-        // direction w.r.t. current t.
-        solver.step(std::max(final_state_.t, 1.0) * 10);
+        auto const tout = steady_state_tout(final_state_.t);
+        if (!std::isfinite(tout)) {
+            // t would overflow
+            if (model_->get_logger())
+                model_->get_logger()->log(
+                    LogSeverity::debug, "EQUILIBRATION_FAILURE",
+                    "AMICI backward equilibration was stopped after "
+                    "exceedingly long simulation time at t=%g.",
+                    final_state_.t
+                );
+            throw IntegrationFailureB(AMICI_T_OVERFLOW, final_state_.t);
+        }
+        solver.step(tout);
 
         solver.write_solution(
             final_state_.t, ws_->xB_, final_state_.dx, final_state_.sx, xQ_

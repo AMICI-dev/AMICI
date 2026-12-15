@@ -13,6 +13,7 @@ from amici.importers.utils import MeasurementChannel
 from amici.sim.sundials import (
     AMICI_ERROR,
     AMICI_SUCCESS,
+    AMICI_T_OVERFLOW,
     AMICI_TOO_MUCH_WORK,
     ExpData,
     LogSeverity,
@@ -743,6 +744,50 @@ def test_t_overflow():
                     break
             else:
                 assert False, list(rdata.messages)
+
+
+def test_t_overflow_backward(tempdir):
+    """Test that adjoint postequilibration by simulation fails upon time
+    overflow."""
+    module_name = inspect.stack()[0].function
+    # Steady state for any `x`, singular Jacobian: the adjoint state remains
+    # constant, and the quadrature derivative is nonzero. The backward
+    # simulation never converges, and the step size keeps growing.
+    ant_str = f"""
+    model {module_name}
+        x = 1
+        p1 = 1
+        p2 = 1
+        x' = p1 - p2
+    end
+    """
+    model = antimony2amici(
+        ant_str,
+        model_name=module_name,
+        output_dir=tempdir,
+        observation_model=[MeasurementChannel("obs_x", formula="x")],
+    )
+    model.set_steady_state_sensitivity_mode(
+        SteadyStateSensitivityMode.integrationOnly
+    )
+    model.set_timepoints([np.inf])
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.adjoint)
+    # absolute convergence check only; a check relative to the growing
+    # quadrature would pass eventually
+    solver.set_relative_tolerance_quadratures(0)
+    edata = ExpData(model)
+    edata.set_measurements([1.5])
+    edata.set_noise_scales([1.0])
+
+    rdata = run_simulation(model, solver, edata)
+    assert rdata.status == AMICI_T_OVERFLOW
+    assert any(
+        msg.identifier == "EQUILIBRATION_FAILURE"
+        and "exceedingly long simulation time" in msg.message
+        for msg in rdata.messages
+    ), list(rdata.messages)
 
 
 def test_get_model_for_preeq(preeq_fixture):
