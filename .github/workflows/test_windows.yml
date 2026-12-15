@@ -71,8 +71,7 @@ jobs:
         key: windows-${{ github.job }}
         restore-keys: windows-${{ github.job }}
         max-size: 500M
-        # Save only on main: PR caches can only be restored by the same PR,
-        #  and the repository's cache quota is limited
+        # see test_python_cplusplus.yml
         save: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Set ccache environment variables

@@ -60,8 +60,10 @@ jobs:
         key: ${{ github.job }}
         restore-keys: ${{ github.job }}
         max-size: 500M
-        # merge_group caches can't be restored by any other run
-        save: ${{ github.event_name != 'merge_group' }}
+        # Save only on main: other caches can only be restored by the same
+        #  pull request or not at all, and the repository's cache quota is
+        #  limited. Older entries are deleted by prune_ccache.yml.
+        save: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Set ccache environment variables
       run: |

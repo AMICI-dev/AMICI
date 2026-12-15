@@ -1,0 +1,42 @@
+# Each run on `main` saves a new ccache cache entry (the keys are timestamped),
+#  but only the newest one is restored. Delete the older ones to stay within
+#  the repository's cache quota.
+name: Prune ccache caches
+
+on:
+  workflow_run:
+    workflows: ["C++/Python Tests", "macOS Tests", "Windows Tests"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  prune:
+    # A failed run may have saved an incomplete cache (e.g., if restoring
+    #  failed), so keep the previous entries then.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete all but the newest ccache entry per key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # keys are `ccache-<key>-<ISO 8601 timestamp>`
+          gh cache list --ref refs/heads/main --key ccache- --limit 1000 \
+            --json id,key --jq '
+              def ts: "-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$";
+              [.[] | select(.key | test(ts))]
+              | group_by(.key | sub(ts; ""))
+              | .[] | sort_by(.key) | .[:-1][]
+              | "\(.id) \(.key)"' \
+          | while read -r id key; do
+              echo "Deleting $key"
+              gh cache delete "$id"
+            done
