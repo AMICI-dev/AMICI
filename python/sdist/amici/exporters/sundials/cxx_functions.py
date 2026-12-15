@@ -24,6 +24,9 @@ class _FunctionInfo:
         specifies whether the result of this function will be stored in sparse
         format. sparse format means that the function will only return an
         array of nonzero values and not a full matrix.
+    :ivar column_major:
+        specifies whether the C++ code expects the result, a dense matrix, in
+        column-major instead of row-major order.
     :ivar generate_body:
         indicates whether a model-specific implementation is to be generated
     :ivar body:
@@ -40,12 +43,16 @@ class _FunctionInfo:
     return_type: str = "void"
     assume_pow_positivity: bool = False
     sparse: bool = False
+    column_major: bool = False
     generate_body: bool = True
     body: str = ""
     default_return_value: str = ""
     header: list[str] = field(default_factory=list)
 
     def __post_init__(self):
+        if self.sparse and self.column_major:
+            raise ValueError("Sparse functions can't be column-major.")
+
         common_header = [
             '#include "amici/symbolic_functions.h"',
             '#include "amici/defines.h"',
@@ -251,6 +258,7 @@ functions = {
         "realtype *dzdx, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
         "const realtype *h, const realtype *tcl",
+        column_major=True,
     ),
     "dzdt": _FunctionInfo(
         "realtype *dzdt, const int ie, const realtype t, "
@@ -267,6 +275,7 @@ functions = {
         "realtype *drzdx, const int ie, const realtype t, "
         "const realtype *x, const realtype *p, const realtype *k, "
         "const realtype *h, const realtype *tcl",
+        column_major=True,
     ),
     "drzdp": _FunctionInfo(
         "realtype *drzdp, const int ie, const realtype t, "

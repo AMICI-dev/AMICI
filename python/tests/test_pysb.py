@@ -951,9 +951,6 @@ def test_total_derivatives():
         formula = de_model.eq(eq).applyfunc(substitute)
         for var, sym_var in (("x", x), ("p", p)):
             actual = de_model.eq(f"d{eq}d{var}")
-            if eq == "y" and var == "x":
-                # stored transposed
-                actual = actual.T
             expected = formula.jacobian(sym_var)
             assert not expected.is_zero_matrix
             assert sp.simplify(
