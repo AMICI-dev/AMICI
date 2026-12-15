@@ -333,20 +333,12 @@ void EventHandlingSimulator::run_steady_state(
         sim_steps++;
 
         // One step of ODE integration
-        // Reason for tout specification:
-        // * max with 1 ensures the correct direction
-        //  (any positive value would do)
-        // * multiplication with 10 ensures nonzero difference and should
-        //   ensure stable computation.
-        // The value is not important for AMICI_ONE_STEP mode, only the
-        // direction w.r.t. current t.
-        auto tout = std::isfinite(next_t_event)
-                        ? next_t_event
-                        : std::max(ws_->sol.t, 1.0) * 10;
+        auto tout = std::isfinite(next_t_event) ? next_t_event
+                                                : steady_state_tout(ws_->sol.t);
 
         if (!std::isfinite(tout)) {
-            // tout overflowed
-            throw IntegrationFailure(AMICI_T_OVERFLOW, tout);
+            // t would overflow
+            throw IntegrationFailure(AMICI_T_OVERFLOW, ws_->sol.t);
         }
 
         auto status = solver_->step(tout);

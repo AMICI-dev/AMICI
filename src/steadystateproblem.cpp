@@ -6,11 +6,25 @@
 #include "amici/newton_solver.h"
 #include "amici/solver.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cvodes/cvodes.h>
+#include <limits>
 #include <sundials/sundials_dense.h>
 
 namespace amici {
+
+realtype steady_state_tout(realtype const t) {
+    // max with 1 ensures the correct direction; the factor 10 ensures a
+    // nonzero difference.
+    auto const tout = std::max(t, 1.0) * 10;
+    // In one-step mode, the solver may step beyond tout. The step size may
+    // grow by up to a factor of 10 per step, and by up to 1e4 in the first
+    // step after (re)initialization (CVODES defaults).
+    if (tout >= std::numeric_limits<realtype>::max() / 1e5)
+        return std::numeric_limits<realtype>::infinity();
+    return tout;
+}
 
 /**
  * @brief Compute the weighted root-mean-square norm of xdot.

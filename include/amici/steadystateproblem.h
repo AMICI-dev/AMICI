@@ -16,6 +16,17 @@ struct FwdSimWorkspace;
 struct BwdSimWorkspace;
 
 /**
+ * @brief Output time for the next step of a steady-state simulation.
+ *
+ * In one-step mode, the output time mostly determines the direction of
+ * integration. The solver may step beyond it, so a margin is kept to prevent
+ * the solver time from overflowing.
+ * @param t current time
+ * @return output time, or infinity if the next step might overflow
+ */
+realtype steady_state_tout(realtype t);
+
+/**
  * @brief Computes the weighted root-mean-square norm.
  *
  * This class is used to compute the weighted root-mean-square of the residuals
