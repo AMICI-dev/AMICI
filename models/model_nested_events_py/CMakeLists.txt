@@ -61,8 +61,13 @@ if("$ENV{ENABLE_AMICI_DEBUGGING}" OR "$ENV{ENABLE_GCOV_COVERAGE}")
   target_compile_options(amici_model_build_options INTERFACE -UNDEBUG)
   if(MSVC)
     target_compile_options(amici_model_build_options INTERFACE -DEBUG)
-  else()
+  elseif("$ENV{ENABLE_AMICI_DEBUGGING}")
     target_compile_options(amici_model_build_options INTERFACE -O0 -g)
+  else()
+    # Coverage only: without debug info (also overriding the -g of the Debug
+    #  configuration). It is not needed for coverage (see below) and makes the
+    #  object files several times larger (compiler cache size).
+    target_compile_options(amici_model_build_options INTERFACE -O0 -g0)
   endif()
 endif()
 
