@@ -1,4 +1,5 @@
 #include <amici/defines.h>
+#include <sundials/sundials_types.h>
 #include <array>
 #include <string_view>
 
@@ -141,6 +142,86 @@ std::array<int, 9> state_idxs_solver = {
 // sorted in ascending order
 extern const std::array<int, 7> output_parameter_idxs = {
     10, 11, 12, 13, 14, 15, 16
+};
+
+extern const std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_model_jakstat_adjoint_py = {{
+    {0, 1},
+    {0, 1},
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 3> dJydsigmay_rowvals_model_jakstat_adjoint_py = {{
+    {0},
+    {1},
+    {2},
+}};
+
+extern const std::array<std::array<sunindextype, 2>, 3> dJydy_colptrs_model_jakstat_adjoint_py = {{
+    {0, 1},
+    {0, 1},
+    {0, 1},
+}};
+
+extern const std::array<std::array<sunindextype, 1>, 3> dJydy_rowvals_model_jakstat_adjoint_py = {{
+    {0},
+    {1},
+    {2},
+}};
+
+extern const std::array<sunindextype, 18> dwdp_colptrs_model_jakstat_adjoint_py = {
+    0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 5, 5, 5
+};
+
+extern const std::array<sunindextype, 5> dwdp_rowvals_model_jakstat_adjoint_py = {
+    0, 0, 0, 0, 0
+};
+
+extern const std::array<sunindextype, 2> dxdotdw_colptrs_model_jakstat_adjoint_py = {
+    0, 2
+};
+
+extern const std::array<sunindextype, 2> dxdotdw_rowvals_model_jakstat_adjoint_py = {
+    0, 1
+};
+
+extern const std::array<sunindextype, 10> dxdotdx_explicit_colptrs_model_jakstat_adjoint_py = {
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 18
+};
+
+extern const std::array<sunindextype, 18> dxdotdx_explicit_rowvals_model_jakstat_adjoint_py = {
+    0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 0, 8
+};
+
+extern const std::array<sunindextype, 18> dxdotdp_explicit_colptrs_model_jakstat_adjoint_py = {
+    0, 2, 4, 6, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13
+};
+
+extern const std::array<sunindextype, 13> dxdotdp_explicit_rowvals_model_jakstat_adjoint_py = {
+    0, 1, 1, 2, 2, 3, 0, 3, 4, 5, 6, 7, 8
+};
+
+extern const std::array<sunindextype, 4> dydx_colptrs_model_jakstat_adjoint_py = {
+    0, 2, 5, 5
+};
+
+extern const std::array<sunindextype, 5> dydx_rowvals_model_jakstat_adjoint_py = {
+    1, 2, 0, 1, 2
+};
+
+extern const std::array<sunindextype, 4> dydp_colptrs_model_jakstat_adjoint_py = {
+    0, 3, 6, 11
+};
+
+extern const std::array<sunindextype, 11> dydp_rowvals_model_jakstat_adjoint_py = {
+    4, 11, 13, 4, 10, 12, 5, 6, 7, 8, 9
+};
+
+extern const std::array<sunindextype, 4> dsigmaydp_colptrs_model_jakstat_adjoint_py = {
+    0, 1, 2, 3
+};
+
+extern const std::array<sunindextype, 3> dsigmaydp_rowvals_model_jakstat_adjoint_py = {
+    14, 15, 16
 };
 
 // clang-format on

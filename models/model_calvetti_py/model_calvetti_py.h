@@ -8,6 +8,7 @@
 
 #include "amici/model_dae.h"
 #include "amici/splinefunctions.h"
+#include "amici/sundials_matrix_wrapper.h"
 #include "amici/event.h"
 
 namespace amici {
@@ -35,11 +36,11 @@ extern const std::array<int, 0> output_parameter_idxs;
 
 extern void Jy_model_calvetti_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_calvetti_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydsigmay_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydsigmay_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 6> dJydsigmay_colptrs_model_calvetti_py;
+extern const std::array<std::array<sunindextype, 1>, 6> dJydsigmay_rowvals_model_calvetti_py;
 extern void dJydy_model_calvetti_py(realtype *dJydy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
-extern void dJydy_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs, int index);
-extern void dJydy_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals, int index);
+extern const std::array<std::array<sunindextype, 2>, 6> dJydy_colptrs_model_calvetti_py;
+extern const std::array<std::array<sunindextype, 1>, 6> dJydy_rowvals_model_calvetti_py;
 
 
 
@@ -53,25 +54,25 @@ extern void drootdt_total_or_nan_model_calvetti_py(realtype *drootdt_total_or_na
 
 
 extern void dwdx_model_calvetti_py(realtype *dwdx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static);
-extern void dwdx_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs);
-extern void dwdx_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 7> dwdx_colptrs_model_calvetti_py;
+extern const std::array<sunindextype, 15> dwdx_rowvals_model_calvetti_py;
 extern void dwdw_model_calvetti_py(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, bool include_static);
-extern void dwdw_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs);
-extern void dwdw_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 17> dwdw_colptrs_model_calvetti_py;
+extern const std::array<sunindextype, 18> dwdw_rowvals_model_calvetti_py;
 extern void dxdotdw_model_calvetti_py(realtype *dxdotdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w);
-extern void dxdotdw_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdw_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 17> dxdotdw_colptrs_model_calvetti_py;
+extern const std::array<sunindextype, 7> dxdotdw_rowvals_model_calvetti_py;
 
 
 
 
 
 extern void dxdotdx_explicit_model_calvetti_py(realtype *dxdotdx_explicit, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w);
-extern void dxdotdx_explicit_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs);
-extern void dxdotdx_explicit_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 7> dxdotdx_explicit_colptrs_model_calvetti_py;
+extern const std::array<sunindextype, 5> dxdotdx_explicit_rowvals_model_calvetti_py;
 extern void dydx_model_calvetti_py(realtype *dydx, const int iy, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w);
-extern void dydx_colptrs_model_calvetti_py(SUNMatrixWrapper &colptrs);
-extern void dydx_rowvals_model_calvetti_py(SUNMatrixWrapper &rowvals);
+extern const std::array<sunindextype, 7> dydx_colptrs_model_calvetti_py;
+extern const std::array<sunindextype, 11> dydx_rowvals_model_calvetti_py;
 
 
 
@@ -219,11 +220,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdJydsigmay_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydsigmay_colptrs_model_calvetti_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydsigmay_colptrs_model_calvetti_py[index]));
     }
 
     void fdJydsigmay_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydsigmay_rowvals_model_calvetti_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydsigmay_rowvals_model_calvetti_py[index]));
     }
 
 
@@ -287,11 +288,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdJydy_colptrs(SUNMatrixWrapper &colptrs, int index) override {
-        dJydy_colptrs_model_calvetti_py(colptrs, index);
+        colptrs.set_indexptrs(gsl::make_span(dJydy_colptrs_model_calvetti_py[index]));
     }
 
     void fdJydy_rowvals(SUNMatrixWrapper &rowvals, int index) override {
-        dJydy_rowvals_model_calvetti_py(rowvals, index);
+        rowvals.set_indexvals(gsl::make_span(dJydy_rowvals_model_calvetti_py[index]));
     }
 
 
@@ -316,11 +317,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdwdx_colptrs(SUNMatrixWrapper &colptrs) override {
-        dwdx_colptrs_model_calvetti_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dwdx_colptrs_model_calvetti_py));
     }
 
     void fdwdx_rowvals(SUNMatrixWrapper &rowvals) override {
-        dwdx_rowvals_model_calvetti_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dwdx_rowvals_model_calvetti_py));
     }
 
 
@@ -329,11 +330,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdwdw_colptrs(SUNMatrixWrapper &colptrs) override {
-        dwdw_colptrs_model_calvetti_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dwdw_colptrs_model_calvetti_py));
     }
 
     void fdwdw_rowvals(SUNMatrixWrapper &rowvals) override {
-        dwdw_rowvals_model_calvetti_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dwdw_rowvals_model_calvetti_py));
     }
 
 
@@ -342,11 +343,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdxdotdw_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdw_colptrs_model_calvetti_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdw_colptrs_model_calvetti_py));
     }
 
     void fdxdotdw_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdw_rowvals_model_calvetti_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdw_rowvals_model_calvetti_py));
     }
 
 
@@ -368,11 +369,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdxdotdx_explicit_colptrs(SUNMatrixWrapper &colptrs) override {
-        dxdotdx_explicit_colptrs_model_calvetti_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dxdotdx_explicit_colptrs_model_calvetti_py));
     }
 
     void fdxdotdx_explicit_rowvals(SUNMatrixWrapper &rowvals) override {
-        dxdotdx_explicit_rowvals_model_calvetti_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dxdotdx_explicit_rowvals_model_calvetti_py));
     }
 
 
@@ -381,11 +382,11 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
     void fdydx_colptrs(SUNMatrixWrapper &colptrs) override {
-        dydx_colptrs_model_calvetti_py(colptrs);
+        colptrs.set_indexptrs(gsl::make_span(dydx_colptrs_model_calvetti_py));
     }
 
     void fdydx_rowvals(SUNMatrixWrapper &rowvals) override {
-        dydx_rowvals_model_calvetti_py(rowvals);
+        rowvals.set_indexvals(gsl::make_span(dydx_rowvals_model_calvetti_py));
     }
 
 
@@ -638,7 +639,7 @@ class Model_model_calvetti_py : public amici::Model_DAE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "cb92f8c637f20d47e06c00b0534995b10e67c89e";
+        return "84032155127e9155294d6710fa1195b4eb596166";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

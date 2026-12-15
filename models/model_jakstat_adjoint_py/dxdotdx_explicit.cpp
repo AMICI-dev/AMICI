@@ -1,50 +1,7 @@
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_jakstat_adjoint_py {
-
-static constexpr std::array<sunindextype, 10> dxdotdx_explicit_colptrs_model_jakstat_adjoint_py_ = {
-    0, 2, 4, 6, 8, 10, 12, 14, 16, 18
-};
-
-void dxdotdx_explicit_colptrs_model_jakstat_adjoint_py(SUNMatrixWrapper &dxdotdx_explicit){
-    dxdotdx_explicit.set_indexptrs(gsl::make_span(dxdotdx_explicit_colptrs_model_jakstat_adjoint_py_));
-}
-} // namespace model_model_jakstat_adjoint_py
-} // namespace amici
-
-#include "amici/sundials_matrix_wrapper.h"
-#include "sundials/sundials_types.h"
-
-#include <array>
-#include <algorithm>
-
-namespace amici {
-namespace model_model_jakstat_adjoint_py {
-
-static constexpr std::array<sunindextype, 18> dxdotdx_explicit_rowvals_model_jakstat_adjoint_py_ = {
-    0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 0, 8
-};
-
-void dxdotdx_explicit_rowvals_model_jakstat_adjoint_py(SUNMatrixWrapper &dxdotdx_explicit){
-    dxdotdx_explicit.set_indexvals(gsl::make_span(dxdotdx_explicit_rowvals_model_jakstat_adjoint_py_));
-}
-} // namespace model_model_jakstat_adjoint_py
-} // namespace amici
-
-
-
-
 #include "amici/symbolic_functions.h"
 #include "amici/defines.h"
 
 #include <algorithm>
-#include <sundials/sundials_types.h>
-#include <gsl/gsl-lite.hpp>
 
 namespace amici {
 namespace model_model_jakstat_adjoint_py {

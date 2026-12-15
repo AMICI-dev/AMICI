@@ -61,6 +61,7 @@ from .cxxcodeprinter import (
 from .model_class import (
     get_function_extern_declaration,
     get_model_override_implementation,
+    get_sunindex_definition,
     get_sunindex_extern_declaration,
     get_sunindex_override_implementation,
 )
@@ -133,6 +134,11 @@ class DEExporter:
     :ivar _build_hints:
         If the given model uses special functions, this set contains hints for
         model building.
+
+    :ivar _sparse_index_arrays:
+        Sparsity patterns of the sparse functions with a body, by function
+        and index type (``colptrs``, ``rowvals``), as C++ type and
+        initializer of the index array, or ``None`` if the array is empty.
 
     :ivar _code_printer:
         Code printer to generate C++ code
@@ -230,6 +236,9 @@ class DEExporter:
 
         self.allow_reinit_fixpar_initcond: bool = allow_reinit_fixpar_initcond
         self._build_hints = set()
+        self._sparse_index_arrays: dict[
+            str, dict[str, tuple[str, str] | None]
+        ] = {}
         self.generate_sensitivity_code: bool = generate_sensitivity_code
         self.hybridisation = hybridization
 
@@ -406,13 +415,14 @@ class DEExporter:
         def is_used(mangled_name: str) -> bool:
             return mangled_name in used_identifiers
 
-        # colptrs / rowvals for sparse matrices
+        # colptrs / rowvals for sparse matrices, written to the model files
         if function in sparse_functions:
-            lines = self._generate_function_index(function, "colptrs")
-            lines.extend(self._generate_function_index(function, "rowvals"))
-            lines.append("\n\n")
-        else:
-            lines = []
+            self._sparse_index_arrays[function] = {
+                indextype: self._get_index_array(function, indextype)
+                for indextype in ("colptrs", "rowvals")
+            }
+
+        lines = []
 
         func_info = self.functions[function]
 
@@ -506,105 +516,51 @@ class DEExporter:
         with open(filename, "w") as fileout:
             fileout.write("\n".join(lines))
 
-    def _generate_function_index(
+    def _get_index_array(
         self, function: str, indextype: Literal["colptrs", "rowvals"]
-    ) -> list[str]:
+    ) -> tuple[str, str] | None:
         """
-        Generate equations and C++ code for the function ``function``.
+        Get the C++ index array of the sparsity pattern of ``function``.
 
         :param function:
-            name of the function to be written (see ``self.functions``)
-
+            name of the sparse function (see ``self.functions``)
         :param indextype:
             type of index {'colptrs', 'rowvals'}
-
         :returns:
-            The code lines for the respective function index file
+            The C++ type and initializer of the index array, or ``None`` if
+            the array is empty. For functions in ``multiobs_functions``, one
+            index vector per observable, zero-padded to the same length.
         """
         if indextype == "colptrs":
             values = self.model.colptrs(function)
-            setter = "indexptrs"
         elif indextype == "rowvals":
             values = self.model.rowvals(function)
-            setter = "indexvals"
         else:
             raise ValueError(
                 "Invalid value for indextype, must be colptrs or "
                 f"rowvals: {indextype}"
             )
 
-        # function signature
+        if not len(values):
+            return None
+
         if function in multiobs_functions:
-            signature = f"(SUNMatrixWrapper &{function}, int index)"
-        else:
-            signature = f"(SUNMatrixWrapper &{function})"
-
-        lines = [
-            '#include "amici/sundials_matrix_wrapper.h"',
-            '#include "sundials/sundials_types.h"',
-            "",
-            "#include <array>",
-            "#include <algorithm>",
-            "",
-            "namespace amici {",
-            f"namespace model_{self.model_name} {{",
-            "",
-        ]
-
-        # Generate static array with indices
-        if len(values):
-            static_array_name = f"{function}_{indextype}_{self.model_name}_"
-            if function in multiobs_functions:
-                # list of index vectors, zero-padded to the same length
-                lines.append(
-                    "static constexpr std::array<std::array<sunindextype, "
-                    f"{max(map(len, values))}>, {len(values)}> "
-                    f"{static_array_name} = {{{{"
-                )
-                lines.extend(
-                    f"    {get_initializer_list(index_vector)}, "
+            width = max(map(len, values))
+            cxx_type = (
+                f"std::array<std::array<sunindextype, {width}>, {len(values)}>"
+            )
+            initializer = (
+                "{{\n"
+                + "".join(
+                    f"    {get_initializer_list(index_vector)},\n"
                     for index_vector in values
                 )
-                lines.append("}};")
-            else:
-                # single index vector
-                lines.extend(
-                    [
-                        "static constexpr std::array<sunindextype, "
-                        f"{len(values)}> {static_array_name} = {{",
-                        "    " + ", ".join(map(str, values)),
-                        "};",
-                    ]
-                )
-
-        lines.extend(
-            [
-                "",
-                f"void {function}_{indextype}_{self.model_name}{signature}{{",
-            ]
-        )
-
-        if len(values):
-            if function in multiobs_functions:
-                lines.append(
-                    f"    {function}.set_{setter}"
-                    f"(gsl::make_span({static_array_name}[index]));"
-                )
-            else:
-                lines.append(
-                    f"    {function}.set_{setter}"
-                    f"(gsl::make_span({static_array_name}));"
-                )
-
-        lines.extend(
-            [
-                "}",
-                f"}} // namespace model_{self.model_name}",
-                "} // namespace amici\n",
-            ]
-        )
-
-        return lines
+                + "}}"
+            )
+        else:
+            cxx_type = f"std::array<sunindextype, {len(values)}>"
+            initializer = "{\n    " + ", ".join(map(str, values)) + "\n}"
+        return cxx_type, initializer
 
     def _get_function_body(
         self, function: str, equations: sp.Matrix
@@ -1168,6 +1124,7 @@ class DEExporter:
             ),
         }
 
+        sparse_index_arrays = []
         for func_name, func_info in self.functions.items():
             if func_name in nobody_functions:
                 continue
@@ -1223,26 +1180,33 @@ class DEExporter:
                 )
             )
             if func_name in sparse_functions:
-                tpl_data[f"{func_name.upper()}_COLPTRS_DEF"] = (
-                    get_sunindex_extern_declaration(
-                        func_name, self.model_name, "colptrs"
+                for indextype, array in self._sparse_index_arrays[
+                    func_name
+                ].items():
+                    key = f"{func_name.upper()}_{indextype.upper()}"
+                    if array is None:
+                        tpl_data[f"{key}_DEF"] = ""
+                    else:
+                        tpl_data[f"{key}_DEF"] = (
+                            get_sunindex_extern_declaration(
+                                func_name, self.model_name, indextype, array[0]
+                            )
+                        )
+                        sparse_index_arrays.append(
+                            get_sunindex_definition(
+                                func_name, self.model_name, indextype, *array
+                            )
+                        )
+                    tpl_data[f"{key}_IMPL"] = (
+                        get_sunindex_override_implementation(
+                            func_name,
+                            self.model_name,
+                            indextype,
+                            nobody=array is None,
+                        )
                     )
-                )
-                tpl_data[f"{func_name.upper()}_COLPTRS_IMPL"] = (
-                    get_sunindex_override_implementation(
-                        func_name, self.model_name, "colptrs"
-                    )
-                )
-                tpl_data[f"{func_name.upper()}_ROWVALS_DEF"] = (
-                    get_sunindex_extern_declaration(
-                        func_name, self.model_name, "rowvals"
-                    )
-                )
-                tpl_data[f"{func_name.upper()}_ROWVALS_IMPL"] = (
-                    get_sunindex_override_implementation(
-                        func_name, self.model_name, "rowvals"
-                    )
-                )
+
+        tpl_data["SPARSE_INDEX_ARRAYS"] = "\n\n".join(sparse_index_arrays)
 
         if self.model.num_states_solver() == self.model.num_states_rdata():
             tpl_data["X_RDATA_DEF"] = ""

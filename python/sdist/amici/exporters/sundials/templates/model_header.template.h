@@ -8,6 +8,7 @@
 
 #include "amici/model_TPL_MODEL_TYPE_LOWER.h"
 #include "amici/splinefunctions.h"
+#include "amici/sundials_matrix_wrapper.h"
 #include "amici/event.h"
 
 namespace amici {

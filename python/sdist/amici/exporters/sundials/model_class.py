@@ -24,29 +24,45 @@ def get_function_extern_declaration(fun: str, name: str, ode: bool) -> str:
 
 
 def get_sunindex_extern_declaration(
-    fun: str, name: str, indextype: str
+    fun: str, name: str, indextype: str, cxx_type: str
 ) -> str:
     """
-    Constructs the function declaration for an index function of a given
-    function
+    Constructs the declaration of the index array of a given function.
 
     :param fun:
         function name
-
     :param name:
         model name
-
     :param indextype:
-        index function {'colptrs', 'rowvals'}
-
+        index type {'colptrs', 'rowvals'}
+    :param cxx_type:
+        C++ type of the index array
     :return:
-        C++ function declaration string
+        C++ declaration string
     """
-    index_arg = ", int index" if fun in multiobs_functions else ""
-    return (
-        f"extern void {fun}_{indextype}_{name}"
-        f"(SUNMatrixWrapper &{indextype}{index_arg});"
-    )
+    return f"extern const {cxx_type} {fun}_{indextype}_{name};"
+
+
+def get_sunindex_definition(
+    fun: str, name: str, indextype: str, cxx_type: str, initializer: str
+) -> str:
+    """
+    Constructs the definition of the index array of a given function.
+
+    :param fun:
+        function name
+    :param name:
+        model name
+    :param indextype:
+        index type {'colptrs', 'rowvals'}
+    :param cxx_type:
+        C++ type of the index array
+    :param initializer:
+        C++ initializer of the index array
+    :return:
+        C++ definition string
+    """
+    return f"extern const {cxx_type} {fun}_{indextype}_{name} = {initializer};"
 
 
 def get_model_override_implementation(
@@ -102,31 +118,25 @@ def get_sunindex_override_implementation(
         index function {'colptrs', 'rowvals'}
 
     :param nobody:
-        whether the corresponding function has a nontrivial implementation
+        whether the index array is empty or the function has no
+        nontrivial implementation
 
     :return:
         C++ function implementation string
     """
     index_arg = ", int index" if fun in multiobs_functions else ""
-    index_arg_eval = ", index" if fun in multiobs_functions else ""
-
-    impl = "void f{fun}_{indextype}({signature}) override {{"
-
+    signature = f"SUNMatrixWrapper &{indextype}{index_arg}"
+    impl = f"void f{fun}_{indextype}({signature}) override {{"
     if nobody:
-        impl += "}}\n"
-    else:
-        impl += (
-            "\n{ind8}{fun}_{indextype}_{name}({eval_signature});\n{ind4}}}\n"
-        )
+        return impl + "}\n"
 
-    return impl.format(
-        ind4=" " * 4,
-        ind8=" " * 8,
-        fun=fun,
-        indextype=indextype,
-        name=name,
-        signature=f"SUNMatrixWrapper &{indextype}{index_arg}",
-        eval_signature=f"{indextype}{index_arg_eval}",
+    setter = "set_indexptrs" if indextype == "colptrs" else "set_indexvals"
+    array = f"{fun}_{indextype}_{name}"
+    if fun in multiobs_functions:
+        array += "[index]"
+    return (
+        f"{impl}\n{' ' * 8}{indextype}.{setter}(gsl::make_span({array}));"
+        f"\n{' ' * 4}}}\n"
     )
 
 
