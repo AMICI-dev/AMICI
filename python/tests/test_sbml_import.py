@@ -34,6 +34,7 @@ from amici.sim.sundials import (
     AMICI_FIRST_RHSFUNC_ERR,
     AMICI_SUCCESS,
     Constraint,
+    CpuTimer,
     ExpData,
     InternalSensitivityMethod,
     LogSeverity,
@@ -3300,7 +3301,11 @@ def test_failure_before_main_simulation(tempdir):
 
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_SUCCESS
-    assert rdata.cpu_time > 0
+    # Without a thread clock (Windows), the CPU time is the sum over the
+    # short intervals between output timepoints, each measured in
+    # std::clock ticks, and is often 0
+    if CpuTimer.uses_thread_clock:
+        assert rdata.cpu_time > 0
     assert np.all(rdata.numsteps[1:] > 0)
 
     # adjoint presimulation with reinitialization is not supported and
