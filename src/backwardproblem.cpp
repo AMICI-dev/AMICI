@@ -666,7 +666,11 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
 
         // check for maxsteps
         if (sim_steps >= max_steps) {
-            throw IntegrationFailureB(AMICI_TOO_MUCH_WORK, final_state_.t);
+            throw IntegrationFailureB(
+                AMICI_TOO_MUCH_WORK, final_state_.t,
+                "Maximum number of steps (" + std::to_string(max_steps)
+                    + ") reached in steady-state simulation."
+            );
         }
 
         // increase counter
@@ -683,7 +687,10 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
                     "exceedingly long simulation time at t=%g.",
                     final_state_.t
                 );
-            throw IntegrationFailureB(AMICI_T_OVERFLOW, final_state_.t);
+            throw IntegrationFailureB(
+                AMICI_T_OVERFLOW, final_state_.t,
+                "Simulation time overflow in backward steady-state simulation."
+            );
         }
         solver.step(tout);
 

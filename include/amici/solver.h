@@ -13,6 +13,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace amici {
 
@@ -1346,6 +1349,30 @@ class Solver {
 
   protected:
     /**
+     * @brief Forget the recorded SUNDIALS errors.
+     *
+     * To be called directly before each call to `CVode`, `CVodeF`, `CVodeB`,
+     * `IDASolve`, `IDASolveF` or `IDASolveB`, whose failure is reported via
+     * `get_sundials_error_message`.
+     */
+    void clear_sundials_errors() const;
+
+    /**
+     * @brief Get the message of a recorded SUNDIALS error.
+     *
+     * The first error with the given code is used: wrapper functions such as
+     * `CVodeB` report the error of the inner function first, and then a
+     * generic one with the same code. If there is none, the first recorded
+     * error is used. Codes of different SUNDIALS modules (e.g., the linear
+     * solver interface) may overlap.
+     *
+     * @param code Error code returned by the SUNDIALS solver function
+     * @return The message, prefixed by its identifier in brackets, or an
+     * empty string if no error was recorded.
+     */
+    [[nodiscard]] std::string get_sundials_error_message(int code) const;
+
+    /**
      * @brief Sets a timepoint at which the simulation will be stopped
      *
      * @param tstop timepoint until which simulation should be performed
@@ -2482,8 +2509,32 @@ class Solver {
     /** employed order forward problem (dimension: nt) */
     mutable std::vector<int> order_;
 
+    /**
+     * @brief Record an error reported by SUNDIALS.
+     *
+     * Called by the SUNDIALS error handler. Warnings are not recorded.
+     *
+     * @param code SUNDIALS error code
+     * @param identifier Message identifier, as used for logging
+     * @param message Error message
+     */
+    void record_sundials_error(
+        int code, char const* identifier, char const* message
+    ) const;
+
+    friend void wrapErrHandlerFn(
+        int line, char const* func, char const* file, char const* msg,
+        SUNErrCode err_code, void* err_user_data, SUNContext sunctx
+    );
+
     /** logger */
     Logger* logger_ = nullptr;
+
+    /**
+     * errors (code, message) reported by SUNDIALS since the last
+     * `clear_sundials_errors`, in the order of occurrence
+     */
+    mutable std::vector<std::pair<int, std::string>> sundials_errors_;
 };
 
 bool operator==(Solver const& a, Solver const& b);

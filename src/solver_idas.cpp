@@ -1060,13 +1060,16 @@ int IDASolver::solve(realtype const tout, int const itask) const {
             return IDA_ROOT_RETURN;
         }
     }
+    clear_sundials_errors();
     int status = IDASolve(
         solver_memory_.get(), tout, &t_, x_.get_nvector(), dx_.get_nvector(),
         itask
     );
     solver_was_called_F_ = true;
     if (status < 0) // status > 0 is okay and is used for e.g. root return
-        throw IntegrationFailure(status, t_);
+        throw IntegrationFailure(
+            status, t_, get_sundials_error_message(status)
+        );
     return status;
 }
 
@@ -1080,13 +1083,16 @@ int IDASolver::solve_f(
             return IDA_ROOT_RETURN;
         }
     }
+    clear_sundials_errors();
     int status = IDASolveF(
         solver_memory_.get(), tout, &t_, x_.get_nvector(), dx_.get_nvector(),
         itask, ncheckPtr
     );
     solver_was_called_F_ = true;
     if (status < 0) // status > 0 is okay and is used for e.g. root return
-        throw IntegrationFailure(status, t_);
+        throw IntegrationFailure(
+            status, t_, get_sundials_error_message(status)
+        );
     return status;
 }
 
@@ -1118,6 +1124,7 @@ void IDASolver::solve_b(realtype const tBout, int const itaskB) const {
 
     if (force_reinit_postprocess_B_)
         reinit_post_process_b(tBout);
+    clear_sundials_errors();
     int status = IDASolveB(solver_memory_.get(), tBout, itaskB);
     solver_was_called_B_ = true;
     // This does not seem to be documented, but IDASolveB may also return
@@ -1125,7 +1132,9 @@ void IDASolver::solve_b(realtype const tBout, int const itaskB) const {
     // https://github.com/LLNL/sundials/issues/580
     if (status != IDA_SUCCESS && status != IDA_TSTOP_RETURN) {
         gsl_Expects(status < 0);
-        throw IntegrationFailureB(status, tBout);
+        throw IntegrationFailureB(
+            status, tBout, get_sundials_error_message(status)
+        );
     }
 }
 

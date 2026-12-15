@@ -88,6 +88,7 @@ void wrapErrHandlerFn(
     }
 
     auto solver = static_cast<Solver const*>(err_user_data);
+    solver->record_sundials_error(err_code, id_buffer, msg ? msg : "");
     if (solver->get_logger())
         solver->get_logger()->log(LogSeverity::debug, id_buffer, msg_buffer);
 }
@@ -1391,6 +1392,37 @@ void Solver::initialize_non_linear_solver_sens() const {
     }
 
     set_non_linear_solver_sens();
+}
+
+void Solver::record_sundials_error(
+    int const code, char const* identifier, char const* message
+) const {
+    // Warnings have positive codes. Limit the number of stored errors, in
+    // case some SUNDIALS function reports errors repeatedly.
+    if (code >= 0 || sundials_errors_.size() >= 10)
+        return;
+    // Called from SUNDIALS' C code: don't let exceptions propagate.
+    try {
+        sundials_errors_.emplace_back(
+            code, std::string("[") + identifier + "] " + message
+        );
+    } catch (...) {
+    }
+}
+
+void Solver::clear_sundials_errors() const { sundials_errors_.clear(); }
+
+std::string Solver::get_sundials_error_message(int const code) const {
+    for (auto const& [error_code, message] : sundials_errors_) {
+        if (error_code == code)
+            return message;
+    }
+    // Some failures are reported with a different code than the one
+    // returned, e.g., `CV_FWD_FAIL` from `CVodeB` after a failure of the
+    // forward re-integration. All recorded errors stem from the failed call.
+    if (!sundials_errors_.empty())
+        return sundials_errors_.front().second;
+    return {};
 }
 
 void Solver::set_err_handler_fn() const {

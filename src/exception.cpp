@@ -49,13 +49,23 @@ IDAException::IDAException(
           extra ? extra : ""
       ) {}
 
-IntegrationFailure::IntegrationFailure(int const code, realtype const t)
-    : AmiException("AMICI failed to integrate the forward problem")
+IntegrationFailure::IntegrationFailure(
+    int const code, realtype const t, std::string const& details
+)
+    : AmiException(
+          "AMICI failed to integrate the forward problem%s%s",
+          details.empty() ? "" : ": ", details.c_str()
+      )
     , error_code(code)
     , time(t) {}
 
-IntegrationFailureB::IntegrationFailureB(int const code, realtype const t)
-    : AmiException("AMICI failed to integrate the backward problem")
+IntegrationFailureB::IntegrationFailureB(
+    int const code, realtype const t, std::string const& details
+)
+    : AmiException(
+          "AMICI failed to integrate the backward problem%s%s",
+          details.empty() ? "" : ": ", details.c_str()
+      )
     , error_code(code)
     , time(t) {}
 

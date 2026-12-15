@@ -165,9 +165,8 @@ std::unique_ptr<ReturnData> run_simulation(
                 throw;
             logger.log(
                 LogSeverity::error, "BACKWARD_FAILURE",
-                "AMICI backward simulation failed when trying to solve until t "
-                "= %g"
-                " (check debug logs for details): %s",
+                "AMICI backward simulation failed when trying to solve until "
+                "t = %g: %s",
                 ex.time, ex.what()
             );
         }

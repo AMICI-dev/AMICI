@@ -40,6 +40,7 @@ using namespace amici;
 %ignore solve_b;
 %ignore get_adj_interpolation_time;
 %ignore step;
+%ignore wrapErrHandlerFn;
 %ignore run;
 %ignore run_b;
 %ignore reset_diagnosis;
