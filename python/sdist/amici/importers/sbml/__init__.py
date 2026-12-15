@@ -163,8 +163,8 @@ class SbmlImporter:
         # Long and short names for model components
         self._symbols: dict[SymbolId, dict[sp.Symbol, dict[str, Any]]] = {}
 
-        # model symbols for sympy to consider during sympification
-        # see `locals`argument in `sympy.sympify`
+        # model entity, measurement channel, and placeholder IDs, and `time`,
+        # mapped to their symbolic replacements, see `_gather_locals`
         self._local_symbols: dict[str, sp.Expr | sp.Function] = {}
         # dict of compartment ids and compartment volumes
         self._compartments: SymbolicFormula = {}
@@ -191,13 +191,6 @@ class SbmlImporter:
         # identifiers for elements of flux_vector
         self._flux_ids = None
         self._reset_symbols()
-
-        # sets behavior of SBML Formula parsing
-        # https://sbml.org/software/libsbml/5.18.0/docs/formatted/python-api/classlibsbml_1_1_l3_parser_settings.html#ab30d7ed52ca24cbb842d0a7fed7f4bfd
-        # all defaults except disable unit parsing
-        self._sbml_parser_settings = libsbml.L3ParserSettings()
-        self._sbml_parser_settings.setModel(self.sbml_model)
-        self._sbml_parser_settings.setParseUnits(libsbml.L3P_NO_UNITS)
 
         self._discard_annotations: bool = discard_annotations
         self._mathml_parser = SBMLMathMLParser(
@@ -1007,11 +1000,13 @@ class SbmlImporter:
     @log_execution_time("gathering local SBML symbols", logger)
     def _gather_locals(self, hardcode_symbols: Sequence[str] = None) -> None:
         """
-        Populate self.local_symbols with all model entities.
+        Populate ``self._local_symbols`` with all model entities.
 
-        This is later used during sympifications to avoid sympy builtins
-        shadowing model entities as well as to avoid possibly costly
-        _symbolic substitutions
+        :meth:`_sympify` substitutes these into every expression (for
+        expression strings, already during parsing). This ensures consistent
+        symbol assumptions, and replaces hardcoded entities by their values,
+        species reference IDs by their constant stoichiometry or initial
+        assignment, if any, and reaction IDs by their kinetic laws.
         """
         self._gather_base_locals(hardcode_symbols=hardcode_symbols)
         self._gather_dependent_locals()
@@ -1020,8 +1015,10 @@ class SbmlImporter:
         self, hardcode_symbols: Sequence[str] = None
     ) -> None:
         """
-        Populate self.local_symbols with pure symbol definitions that do not
-        depend on any other symbol.
+        Populate ``self._local_symbols`` with ``time`` and all model entities
+        except reactions.
+
+        Reactions are added by :meth:`_gather_dependent_locals`.
         """
         # `time` in expression strings (e.g., observable formulas)
         self._add_local_symbol("time", sbml_time_symbol)
@@ -1068,8 +1065,8 @@ class SbmlImporter:
 
     def _gather_dependent_locals(self):
         """
-        Populate self.local_symbols with symbol definitions that may depend on
-        other symbol definitions.
+        Populate ``self._local_symbols`` with symbol definitions that may
+        depend on other symbol definitions.
         """
         for r in self.sbml_model.getListOfReactions():
             if not r.isSetId():
