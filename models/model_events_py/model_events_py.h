@@ -658,7 +658,7 @@ class Model_model_events_py : public amici::Model_ODE {
      * @return AMICI version string
      */
     std::string get_amici_version() const override {
-        return "1.2.0";
+        return "1.3.0";
     }
 
     /**
@@ -666,7 +666,7 @@ class Model_model_events_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "3470cbae9a696a4c687b95873d1bc1b498772d0f";
+        return "cb92f8c637f20d47e06c00b0534995b10e67c89e";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {
