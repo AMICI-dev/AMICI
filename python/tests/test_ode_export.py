@@ -1,7 +1,9 @@
 """Miscellaneous AMICI Python interface tests"""
 
+import pytest
 import sympy as sp
 from amici.exporters.sundials.cxxcodeprinter import csc_matrix
+from amici.exporters.sundials.de_export import _cxx_string_literal
 from amici.importers.utils import symbol_with_assumptions
 from amici.testing import skip_on_valgrind
 
@@ -112,3 +114,23 @@ def test_match_deriv():
     check("dtotal_cldx_rdata", "total_cl", "x_rdata")
     check("dxdotdw", "xdot", "w")
     check("dxdotdx_explicit", "xdot", "x")
+
+
+@pytest.mark.parametrize(
+    "s",
+    ["", "abc", 'a "b"', "a\\nb\\", "a\nb\tc\r\x01\x7f", "µ σ 1", "€1"],
+)
+def test_cxx_string_literal(s):
+    """Test conversion to C++ string literals."""
+    literal = _cxx_string_literal(s)
+    assert literal.isascii()
+    assert literal[0] == literal[-1] == '"'
+    # the escapes used are a subset of Python's
+    decoded = literal[1:-1].encode().decode("unicode_escape")
+    assert decoded.encode("latin-1").decode("utf-8") == s
+
+
+def test_cxx_string_literal_nul():
+    """Test that NUL characters are rejected."""
+    with pytest.raises(ValueError, match="NUL"):
+        _cxx_string_literal("a\0b")

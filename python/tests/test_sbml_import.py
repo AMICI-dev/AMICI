@@ -507,6 +507,15 @@ def test_nosensi(tempdir):
     assert rdata.status == AMICI_ERROR
 
 
+# names that need escaping in generated C++ code
+SPECIAL_CHAR_NAMES = {
+    "S1": 'S1 "quoted"',
+    "p1": r"p1 \ \n backslash",
+    "relative_sigma": "relative\tsigma\nµ σ",
+    "observable_s1": 'obs "s1" \\',
+}
+
+
 @pytest.fixture(scope="session")
 def observable_dependent_error_model():
     sbml_doc, sbml_model = simple_sbml_model()
@@ -519,6 +528,8 @@ def observable_dependent_error_model():
     relative_sigma = sbml_model.createParameter()
     relative_sigma.setId("relative_sigma")
     relative_sigma.setValue(0.05)
+    for sid in ("S1", "p1", "relative_sigma"):
+        sbml_model.getElementBySId(sid).setName(SPECIAL_CHAR_NAMES[sid])
 
     sbml_importer = SbmlImporter(sbml_source=sbml_model, from_file=False)
 
@@ -530,6 +541,7 @@ def observable_dependent_error_model():
             observation_model=[
                 MC(
                     "observable_s1",
+                    name=SPECIAL_CHAR_NAMES["observable_s1"],
                     formula="S1",
                     sigma="0.1 + relative_sigma * S1",
                 ),
@@ -929,6 +941,20 @@ def test_logging_works(observable_dependent_error_model, caplog):
         assert "mxstep steps taken" not in caplog.text
     finally:
         logger.setLevel(old_lvl)
+
+
+@skip_on_valgrind
+def test_special_characters_in_names(observable_dependent_error_model):
+    """Check that names are passed unchanged to the compiled model."""
+    model = observable_dependent_error_model.get_model()
+    assert model.get_state_names() == (SPECIAL_CHAR_NAMES["S1"],)
+    assert model.get_free_parameter_names() == (
+        SPECIAL_CHAR_NAMES["p1"],
+        SPECIAL_CHAR_NAMES["relative_sigma"],
+    )
+    assert (
+        model.get_observable_names()[0] == SPECIAL_CHAR_NAMES["observable_s1"]
+    )
 
 
 @skip_on_valgrind
