@@ -1,6 +1,6 @@
 #include "testfunctions.h"
 
-#include "wrapfunctions.h"
+#include <amici/generic_model.h>
 #include "model_steadystate_py.h"
 
 #include <gtest/gtest.h>

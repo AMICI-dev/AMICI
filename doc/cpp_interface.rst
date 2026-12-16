@@ -30,8 +30,7 @@ The content of a model source directory looks something like this (given
    deltaqB.cpp
    deltaqB.h
    [... many more files *.(cpp|h|md5|o) ]
-   wrapfunctions.cpp
-   wrapfunctions.h
+   generic_model.cpp
    model_steadystate.h
    model_steadystate.cpp
 
@@ -94,17 +93,18 @@ allows you to use multiple models with different names within a single
 application. On the other hand, this requires you to know the name of the
 model, which can be inconvenient in some cases.
 
-When working with a single model, the ``wrapfunctions.h`` file generated during
-model import can be used to avoid specifying model names explicitly. It defines
-a function ``amici::generic_model::get_model()``, that returns an instance of
-the model class by a generic name.
+When working with a single model, the function
+``amici::generic_model::get_model()``, declared in ``amici/generic_model.h``,
+can be used to avoid specifying model names explicitly. It returns an instance
+of the linked model class. Each model library defines this function in
+``generic_model.cpp``.
 
 .. note::
 
-   Including multiple ``wrapfunctions.h`` files from different
-   models in a single application is not possible. When using multiple models,
-   explicit names have to be used or the different model libraries need to be
-   loaded dynamically at runtime.
+   Using ``amici::generic_model::get_model()`` with multiple models in a single
+   application is not possible. When using multiple models, explicit names have
+   to be used or the different model libraries need to be loaded dynamically at
+   runtime.
 
 Compiling and linking
 =====================

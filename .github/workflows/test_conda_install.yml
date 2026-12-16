@@ -12,7 +12,8 @@ on:
       - .github/workflows/test_conda_install.yml
       - CMakeLists.txt
       - cmake/**
-      - swig/CMakeLists.txt
+      - swig/**
+      - include/amici/generic_model.h
       - ThirdParty/**
       - python/sdist/pyproject.toml
       - python/sdist/setup.py

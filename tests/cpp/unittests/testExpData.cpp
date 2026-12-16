@@ -1,6 +1,7 @@
 #include "testfunctions.h"
 
 #include <amici/amici.h>
+#include <amici/generic_model.h>
 #include <amici/model_ode.h>
 #include <amici/solver_cvodes.h>
 #include <amici/symbolic_functions.h>
@@ -9,12 +10,6 @@
 #include <vector>
 
 #include <gtest/gtest.h>
-
-namespace amici {
-namespace generic_model {
-std::unique_ptr<Model> get_model();
-} // namespace generic_model
-} // namespace amici
 
 using namespace amici;
 

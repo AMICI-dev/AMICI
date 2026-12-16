@@ -6,17 +6,6 @@ import sysconfig
 from collections.abc import MutableMapping
 
 
-def get_env_swig() -> str | None:
-    """Get the path to the SWIG executable of the current Python environment.
-
-    :returns: The path to the ``swig`` executable in the scripts directory of
-        the running interpreter, or ``None`` if there is none.
-    """
-    # Not the binary in `swig.BIN_DIR`: it requires `SWIG_LIB`, which the
-    # wrapper script sets.
-    return shutil.which("swig", path=sysconfig.get_path("scripts"))
-
-
 def _get_env_tool_dir(name: str) -> str | None:
     """Get the directory of a build tool of the current Python environment.
 
@@ -56,8 +45,6 @@ def use_env_build_tools(
     to them, so that they are used even if the environment is not activated.
     The Ninja directory is usually the environment's scripts directory, whose
     other executables then also take precedence.
-    Sets ``SWIG`` to the SWIG executable of the current environment, unless
-    already set.
 
     :param env: The environment variables to update. Defaults to
         :data:`os.environ`.
@@ -81,6 +68,3 @@ def use_env_build_tools(
     #  cmake wrapper, so it must come after cmake's directory
     # an empty PATH entry would mean the current directory
     env["PATH"] = os.pathsep.join([*prepend, path] if path else prepend)
-
-    if "SWIG" not in env and (swig := get_env_swig()):
-        env["SWIG"] = swig

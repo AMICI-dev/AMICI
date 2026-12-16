@@ -362,7 +362,6 @@ def test_sbml_reuse(tmp_path, monkeypatch, caplog):
         "run",
         lambda *args, **kwargs: SimpleNamespace(stdout=b""),
     )
-    monkeypatch.setattr(compile, "_check_swig_version", lambda swig: None)
     monkeypatch.setattr(
         amici,
         "import_model_module",

@@ -1,5 +1,8 @@
 @PACKAGE_INIT@
 
+# find_dependency may change PACKAGE_PREFIX_DIR with CMake<3.30
+set(_amici_prefix_dir "${PACKAGE_PREFIX_DIR}")
+
 include(CMakeFindDependencyMacro)
 
 if(@AMICI_PYTHON_BUILD_EXT_ONLY@)
@@ -95,5 +98,22 @@ if(@HDF5_FOUND@)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/AmiciTargets.cmake")
+
+if(TARGET Upstream::amici_model_swig)
+  # For building model extensions (see swig/CMakeLists.txt). Use the installed
+  # files if available, otherwise the ones in the build/source tree.
+  set(_amici_swig_dir "${_amici_prefix_dir}/@CMAKE_INSTALL_DATADIR@/amici/swig")
+  if(EXISTS "${_amici_swig_dir}/amici_model_init.cpp")
+    set(AMICI_MODEL_SWIG_PY "${_amici_swig_dir}/amici_model/TPL_MODELNAME.py")
+    set(AMICI_MODEL_INIT_CPP "${_amici_swig_dir}/amici_model_init.cpp")
+  else()
+    set(AMICI_MODEL_SWIG_PY
+        "@PROJECT_BINARY_DIR@/swig/amici_model/TPL_MODELNAME.py")
+    set(AMICI_MODEL_INIT_CPP "@PROJECT_SOURCE_DIR@/swig/amici_model_init.cpp")
+  endif()
+  unset(_amici_swig_dir)
+endif()
+
+unset(_amici_prefix_dir)
 
 check_required_components(Amici)

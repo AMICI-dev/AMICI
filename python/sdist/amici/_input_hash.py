@@ -70,7 +70,6 @@ _BUILD_ENV_VARS = (
     "MKL_INCDIR",
     "MKL_LIB",
     "MKLROOT",
-    "SWIG",
 )
 
 # parts of the amici package that affect code generation

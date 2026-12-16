@@ -1,4 +1,4 @@
-#include "wrapfunctions.h"
+#include <amici/generic_model.h>
 #include <cstring>
 #include <testfunctions.h>
 

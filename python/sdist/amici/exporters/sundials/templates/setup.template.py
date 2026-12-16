@@ -76,8 +76,8 @@ def get_extension() -> CMakeExtension:
 # Change working directory to setup.py location
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
-# Use cmake, ninja, and swig of the current Python environment, even if it is
-#  not activated
+# Use cmake and ninja of the current Python environment, even if it is not
+#  activated
 use_env_build_tools()
 
 MODEL_EXT = get_extension()

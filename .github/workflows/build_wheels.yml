@@ -8,7 +8,8 @@ on:
       - python/sdist/**
       - CMakeLists.txt
       - cmake/**
-      - swig/CMakeLists.txt
+      - swig/**
+      - include/amici/generic_model.h
       - scripts/inspect_wheels.py
       - scripts/test_wheel.py
       - .github/workflows/build_wheels.yml
@@ -205,7 +206,7 @@ jobs:
         id: model_test
         run: |
           cd "$RUNNER_TEMP"
-          # for cmake and swig from the venv
+          # for cmake from the venv
           source "$RUNNER_TEMP/venv/bin/activate"
           python \
             "$GITHUB_WORKSPACE/scripts/test_wheel.py" \
@@ -265,7 +266,7 @@ jobs:
         id: model_test
         run: |
           cd "$RUNNER_TEMP"
-          # for cmake and swig from the venv
+          # for cmake from the venv
           source "$RUNNER_TEMP/venv/Scripts/activate"
           python \
             "$GITHUB_WORKSPACE/scripts/test_wheel.py" \

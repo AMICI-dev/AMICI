@@ -100,6 +100,11 @@ set(PY_TEST_MODELS
     # TODO jakstat_adjoint_o2 -- requires 2nd-order sensitivities
     # TODO neuron_o2 -- requires 2nd-order sensitivities
 )
+# The models' Python extensions link the SWIG wrapper library
+set(_model_depends amici)
+if(TARGET amici_model_swig)
+  list(APPEND _model_depends amici_model_swig)
+endif()
 foreach(MODEL IN ITEMS ${PY_TEST_MODELS})
   # Build model
   string(
@@ -117,11 +122,12 @@ foreach(MODEL IN ITEMS ${PY_TEST_MODELS})
     INSTALL_COMMAND ""
     TEST_COMMAND ""
     BUILD_ALWAYS 1
-    DEPENDS amici
+    DEPENDS ${_model_depends}
     CMAKE_ARGS "-DCMAKE_BUILD_TYPE=Debug"
     BUILD_BYPRODUCTS "${MODEL_LIBRARY}")
   # Rebuild if amici files are updated
-  ExternalProject_Add_StepDependencies(external_model_${MODEL} build amici)
+  ExternalProject_Add_StepDependencies(external_model_${MODEL} build
+                                       ${_model_depends})
   # add_dependencies(external_model_${MODEL} import_test_models)
   add_library(model_${MODEL} STATIC IMPORTED)
   add_dependencies(model_${MODEL} external_model_${MODEL})
