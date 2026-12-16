@@ -381,8 +381,8 @@ class ReturnData : public ModelDimensions {
     double preeq_cpu_time = 0.0;
 
     /**
-     * @brief Computation time of the steady state solver of the backward
-     * problem [ms] (pre-equilibration)
+     * @brief Computation time of the backward problem [ms]
+     * (pre-equilibration)
      *
      * This is the CPU time of the simulating thread, except on platforms
      * without a precise per-thread CPU clock, such as Windows (see
@@ -408,8 +408,8 @@ class ReturnData : public ModelDimensions {
     double posteq_cpu_time = 0.0;
 
     /**
-     * @brief Computation time of the steady-state solver of the backward
-     * problem [ms] (postequilibration)
+     * @brief Computation time of the backward problem [ms]
+     * (postequilibration)
      *
      * This is the CPU time of the simulating thread, except on platforms
      * without a precise per-thread CPU clock, such as Windows (see
@@ -688,26 +688,25 @@ class ReturnData : public ModelDimensions {
      * @brief extracts data from a pre-equilibration SteadystateProblem
      *
      * @param preeq SteadystateProblem for pre-equilibration
-     * @param preeq_bwd SteadyStateBackwardProblem from pre-equilibration
+     * @param bwd BackwardProblem, if any
      * @param model Model instance to compute return values
      */
     void process_pre_equilibration(
-        SteadyStateProblem const& preeq,
-        SteadyStateBackwardProblem const* preeq_bwd, Model& model
+        SteadyStateProblem const& preeq, BackwardProblem const* bwd,
+        Model& model
     );
 
     /**
      * @brief extracts data from a post-equilibration SteadystateProblem
      *
      * @param posteq SteadystateProblem for post-equilibration
-     * @param posteq_bwd SteadyStateBackwardProblem from post-equilibration
+     * @param bwd BackwardProblem, if any
      * @param model Model instance to compute return values
      * @param edata ExpData instance containing observable data
      */
     void process_post_equilibration(
-        SteadyStateProblem const& posteq,
-        SteadyStateBackwardProblem const* posteq_bwd, Model& model,
-        ExpData const* edata
+        SteadyStateProblem const& posteq, BackwardProblem const* bwd,
+        Model& model, ExpData const* edata
     );
 
     /**

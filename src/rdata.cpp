@@ -226,17 +226,15 @@ void ReturnData::process_simulation_objects(
     SteadyStateProblem const* preeq = nullptr;
     SteadyStateProblem const* posteq = nullptr;
     SteadyStateBackwardProblem const* preeq_bwd = nullptr;
-    SteadyStateBackwardProblem const* posteq_bwd = nullptr;
     if (fwd) {
         preeq = fwd->get_preeq_problem();
         posteq = fwd->get_posteq_problem();
         if (bwd) {
             preeq_bwd = bwd->get_preeq_bwd_problem();
-            posteq_bwd = bwd->get_posteq_bwd_problem();
         }
     }
     if (preeq)
-        process_pre_equilibration(*preeq, preeq_bwd, model);
+        process_pre_equilibration(*preeq, bwd, model);
 
     // sx0 is not computed, and not needed for the gradient, if
     // pre-equilibration was run with adjoint sensitivities (see
@@ -251,7 +249,7 @@ void ReturnData::process_simulation_objects(
         invalidate(0);
 
     if (posteq)
-        process_post_equilibration(*posteq, posteq_bwd, model, edata);
+        process_post_equilibration(*posteq, bwd, model, edata);
 
     if (edata && !edata->fixed_parameters_pre_equilibration.empty() && fwd
         && !fwd->was_preequilibrated() && preeq) {
@@ -271,8 +269,7 @@ void ReturnData::process_simulation_objects(
 }
 
 void ReturnData::process_pre_equilibration(
-    SteadyStateProblem const& preeq,
-    SteadyStateBackwardProblem const* preeq_bwd, Model& model
+    SteadyStateProblem const& preeq, BackwardProblem const* bwd, Model& model
 ) {
     auto const& simulation_state = preeq.get_final_simulation_state();
     if (simulation_state.has_solution()) {
@@ -289,9 +286,9 @@ void ReturnData::process_pre_equilibration(
     }
     /* Get cpu time for pre-equilibration in milliseconds */
     preeq_cpu_time = preeq.get_cpu_time();
-    if (preeq_bwd) {
-        preeq_cpu_time_b = preeq_bwd->get_cpu_time_b();
-        preeq_numsteps_b = preeq_bwd->get_num_steps_b();
+    if (bwd) {
+        preeq_cpu_time_b = bwd->get_preeq_cpu_time_b();
+        preeq_numsteps_b = bwd->get_preeq_num_steps_b();
     }
     preeq_wrms = preeq.get_residual_norm();
     preeq_status = preeq.get_steady_state_status();
@@ -302,8 +299,7 @@ void ReturnData::process_pre_equilibration(
 }
 
 void ReturnData::process_post_equilibration(
-    SteadyStateProblem const& posteq,
-    SteadyStateBackwardProblem const* posteq_bwd, Model& model,
+    SteadyStateProblem const& posteq, BackwardProblem const* bwd, Model& model,
     ExpData const* edata
 ) {
     for (int it = 0; it < nt; it++) {
@@ -320,9 +316,11 @@ void ReturnData::process_post_equilibration(
     }
     /* Get cpu time for Newton solve in milliseconds */
     posteq_cpu_time = posteq.get_cpu_time();
-    if (posteq_bwd) {
-        posteq_cpu_time_b = posteq_bwd->get_cpu_time_b();
-        posteq_numsteps_b = posteq_bwd->get_num_steps_b();
+    if (bwd) {
+        posteq_cpu_time_b = bwd->get_posteq_cpu_time_b();
+        posteq_numsteps_b = bwd->get_posteq_num_steps_b();
+        // only count it once
+        cpu_time_b -= bwd->get_posteq_cpu_time_b_main_solver();
     }
     posteq_wrms = posteq.get_residual_norm();
     posteq_status = posteq.get_steady_state_status();
@@ -604,15 +602,14 @@ void ReturnData::process_backward_problem(
     if (preeq_bwd && preeq_bwd->has_quadrature()) {
         // Pre-equilibration with ASA steady-state shortcuts
 
-        // If pre-equilibration is run in adjoint mode, the scalar product of
-        // sx0 with its adjoint counterpart (see handleSx0Forward()) is not
-        // necessary:
-        // the actual simulation is "extended" by the pre-equilibration time.
-        // At initialization (at t=-inf), the adjoint state is in steady state
-        // (= 0) and so is the scalar product.
-        // Instead of the scalar product, the quadratures xQB from
-        // pre-equilibration contribute to the gradient
-        // (see example notebook on equilibration for further documentation).
+        // If pre-equilibration is run in adjoint mode, the actual simulation
+        // is "extended" by the pre-equilibration time.
+        // The quadratures xQB from pre-equilibration contribute to the
+        // gradient (see example notebook on equilibration for further
+        // documentation).
+        // At t=-inf, the adjoint state is in steady state. If the Jacobian
+        // is non-singular, it is zero, otherwise, its scalar product with
+        // sx0 (see handle_sx0_backward()) contributes to the gradient.
 
         // Adjoint quadratures after pre-equilibration
         auto const& xQB_post_preeq = preeq_bwd->get_adjoint_quadrature();

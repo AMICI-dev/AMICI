@@ -1118,7 +1118,8 @@ class Solver {
      * @brief Stores diagnosis information from solver memory block for backward
      * problem
      *
-     * @param which identifier of the backwards problem
+     * @param which identifier of the backwards problem, or a negative value
+     * if there is no backward problem yet (stores zeros)
      */
     void store_diagnosis_b(int which) const;
 
@@ -1137,6 +1138,18 @@ class Solver {
      * @return nsB
      */
     std::vector<int> const& get_num_steps_b() const { return nsB_; }
+
+    /**
+     * @brief Total number of integration steps of all backward problems.
+     *
+     * Unlike the step counts of the individual backward problems, this isn't
+     * reset when a new backward problem is set up.
+     *
+     * @return Number of steps since the last reset of the diagnosis.
+     */
+    long int get_cumulative_num_steps_b() const {
+        return cumulative_num_steps_b_;
+    }
 
     /**
      * @brief Number of right hand side evaluations for the forward problem
@@ -1855,6 +1868,13 @@ class Solver {
         = 0;
 
     /**
+     * @brief Sum of the current step counts of all backward problems.
+     *
+     * @return Number of steps
+     */
+    long int count_num_steps_b() const;
+
+    /**
      * @brief reports the number of right hand evaluations
      *
      * @param ami_mem pointer to the solver memory instance (can be from
@@ -2421,6 +2441,9 @@ class Solver {
 
     /** CPU time, backward solve */
     mutable realtype cpu_time_b_{0.0};
+
+    /** Total number of backward steps (see get_cumulative_num_steps_b) */
+    mutable long int cumulative_num_steps_b_{0L};
 
     /** maximum number of allowed integration steps for backward problem */
     long int maxstepsB_{0L};
