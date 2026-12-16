@@ -5,7 +5,8 @@ name: Prune ccache caches
 
 on:
   workflow_run:
-    workflows: ["C++/Python Tests", "macOS Tests", "Windows Tests"]
+    # These are filter patterns, where `+` is special.
+    workflows: ['C\+\+/Python Tests', 'macOS Tests', 'Windows Tests']
     types: [completed]
     branches: [main]
   workflow_dispatch:
