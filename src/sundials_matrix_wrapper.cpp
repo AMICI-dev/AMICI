@@ -277,8 +277,19 @@ void SUNMatrixWrapper::multiply(
             break;
         }
         check_csc(this);
-        for (sunindextype icol = 0; icol < columns(); ++icol) {
-            scatter(icol, b[icol] * alpha, nullptr, c, icol + 1, nullptr, 0);
+        {
+            // c += (alpha * b[icol]) * A(:, icol)
+            auto* const c_data = c.data();
+            for (sunindextype icol = 0; icol < columns(); ++icol) {
+                auto const b_icol = b[icol] * alpha;
+                auto const idx_next_col = get_indexptr(icol + 1);
+                for (auto idx = get_indexptr(icol); idx < idx_next_col; ++idx) {
+                    assert(
+                        get_indexval(idx) >= 0 && get_indexval(idx) < rows()
+                    );
+                    c_data[get_indexval(idx)] += b_icol * get_data(idx);
+                }
+            }
         }
         break;
     default:
