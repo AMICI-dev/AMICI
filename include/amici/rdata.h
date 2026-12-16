@@ -885,13 +885,13 @@ class ReturnData : public ModelDimensions {
      * (1 indicating fired, 0/-1 for not)
      * @param model model that was used in forward solve
      * @param sol Solution state the timepoint `it`
-     * @param stau Event-time sensitivity (forward sensitivities only,
-     * see `Discontinuity::stau`)
+     * @param stau Event-time sensitivity of each event (forward sensitivities
+     * only, see `Discontinuity::stau`)
      * @param edata ExpData instance carrying experimental data
      */
     void get_event_output(
         std::vector<int> const& rootidx, Model& model, SolutionState const& sol,
-        std::vector<realtype> const& stau, ExpData const* edata
+        RootVectors const& stau, ExpData const* edata
     );
 
     /**
