@@ -1241,7 +1241,8 @@ class DEExporter:
             names = self.model.name(name)
 
         return "\n".join(
-            f'"{symbol}", // {name}[{idx}]' for idx, symbol in enumerate(names)
+            f"{_cxx_string_literal(symbol)}, // {name}[{idx}]"
+            for idx, symbol in enumerate(names)
         )
 
     def _get_symbol_id_initializer_list(self, name: str) -> str:
@@ -1409,6 +1410,33 @@ def is_valid_identifier(x: str) -> bool:
     """
 
     return IDENTIFIER_PATTERN.match(x) is not None
+
+
+_CXX_ESCAPES = {"\\": "\\\\", '"': '\\"'}
+
+
+def _cxx_string_literal(s: str) -> str:
+    """Convert a string to an ASCII-only C++ string literal.
+
+    Escapes backslashes and double quotes. All characters other than
+    printable ASCII are written as octal escapes of their UTF-8 bytes,
+    independent of source and execution character sets.
+    Fixed-length octal escapes can't merge with subsequent digits,
+    unlike hexadecimal escapes.
+    """
+    if "\0" in s:
+        # would truncate the string_view
+        raise ValueError(f"Unsupported NUL character in {s!r}.")
+
+    escaped = []
+    for c in s:
+        if c in _CXX_ESCAPES:
+            escaped.append(_CXX_ESCAPES[c])
+        elif " " <= c <= "~":
+            escaped.append(c)
+        else:
+            escaped.extend(f"\\{b:03o}" for b in c.encode("utf-8"))
+    return f'"{"".join(escaped)}"'
 
 
 def _write_gitignore(dest_dir: Path) -> None:
