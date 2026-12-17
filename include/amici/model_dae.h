@@ -422,12 +422,12 @@ class Model_DAE : public Model {
      * @param k constants vector
      * @param h Heaviside vector
      * @param w vector with helper variables
-     * @param dx Vector with the derivative states
+     * @param tcl total abundances for conservation laws
      **/
     virtual void froot(
         realtype* root, realtype t, realtype const* x, double const* p,
         double const* k, realtype const* h, realtype const* w,
-        realtype const* dx
+        realtype const* tcl
     );
 
     /**
