@@ -57,6 +57,8 @@ enum class ModelQuantity {
     x_rdata,
     x,
     dwdw,
+    ws,
+    sws,
     dwdx,
     dwdp,
     y,
@@ -234,10 +236,12 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::fsrz;
     using AbstractModel::fstau;
     using AbstractModel::fstauB;
+    using AbstractModel::fsws;
     using AbstractModel::fsx0;
     using AbstractModel::fsx0_fixedParameters;
     using AbstractModel::fsz;
     using AbstractModel::fw;
+    using AbstractModel::fws;
     using AbstractModel::fx0;
     using AbstractModel::fx0_fixedParameters;
     using AbstractModel::fy;
@@ -762,7 +766,7 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Get names of the expressions.
      *
-     * @return Expression names
+     * @return Expression names, those of `w` followed by those of `ws`
      */
     virtual std::span<std::string_view const> get_expression_names() const;
 
@@ -844,7 +848,7 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Get IDs of the expression.
      *
-     * @return Expression IDs
+     * @return Expression IDs, those of `w` followed by those of `ws`
      */
     virtual std::span<std::string_view const> get_expression_ids() const;
 
@@ -999,6 +1003,12 @@ class Model : public AbstractModel, public ModelDimensions {
             throw AmiException("Mismatch in conservation law size");
         if (gsl::narrow<int>(state.stotal_cl.size()) != ncl() * np())
             throw AmiException("Mismatch in conservation law sensitivity size");
+        if (gsl::narrow<int>(state.ws.size()) != nws)
+            throw AmiException("Mismatch in static expression size");
+        if (gsl::narrow<int>(state.sws.size()) != nws * np())
+            throw AmiException(
+                "Mismatch in static expression sensitivity size"
+            );
         bool const parameters_changed
             = state.fixed_parameters != state_.fixed_parameters
               || state.unscaled_parameters != state_.unscaled_parameters;
@@ -1216,9 +1226,9 @@ class Model : public AbstractModel, public ModelDimensions {
     void require_sensitivities_for_all_parameters();
 
     /**
-     * @brief Get time-resolved `w`.
+     * @brief Get time-resolved `w`, followed by the static expressions `ws`.
      *
-     * @param w Buffer (shape `nw`)
+     * @param w Buffer (shape `nw + nws`)
      * @param t Current timepoint
      * @param x Current state
      */
@@ -1679,7 +1689,8 @@ class Model : public AbstractModel, public ModelDimensions {
      * derivative of a spline.
      *
      * Evaluates the model expressions at `x`, overwriting the model's derived
-     * state. The static expressions must have been evaluated before.
+     * state. The time-independent expressions must have been
+     * evaluated before.
      *
      * @param t Timepoint
      * @param x State variables
@@ -1697,7 +1708,8 @@ class Model : public AbstractModel, public ModelDimensions {
      * Includes the dependence via the model expressions (`w`).
      *
      * Evaluates the model expressions at `x`, overwriting the model's derived
-     * state. The static expressions must have been evaluated before.
+     * state. The time-independent expressions must have been
+     * evaluated before.
      *
      * @param t Timepoint
      * @param x State variables
@@ -1850,7 +1862,8 @@ class Model : public AbstractModel, public ModelDimensions {
      * Restores the parts of the model state that evolve during a simulation,
      * i.e., the Heaviside variables and the conservation law totals and their
      * sensitivities, and keeps the current parameters and fixed parameters.
-     * Re-evaluates the static expressions, which may depend on both.
+     * Re-evaluates the time-independent expressions, which may depend on
+     * both.
      *
      * @param state Simulation state to restore from
      */
@@ -2068,7 +2081,8 @@ class Model : public AbstractModel, public ModelDimensions {
 
     [[nodiscard]] std::vector<std::vector<realtype>> fexplicit_roots(
         [[maybe_unused]] realtype const* x, [[maybe_unused]] realtype const* p,
-        [[maybe_unused]] realtype const* k, [[maybe_unused]] realtype const* w
+        [[maybe_unused]] realtype const* k, [[maybe_unused]] realtype const* ws,
+        [[maybe_unused]] realtype const* w
     ) override {
         if (ne != ne_solver) {
             throw AmiException(
@@ -2126,6 +2140,27 @@ class Model : public AbstractModel, public ModelDimensions {
     }
 
   protected:
+    /**
+     * @brief Compute the static expressions for the current parameters.
+     *
+     * @param t Initial timepoint.
+     * @param ws Output buffer, resized to `nws`.
+     */
+    void fws(realtype t, std::vector<realtype>& ws);
+
+    /**
+     * @brief Compute the total derivatives of the static expressions w.r.t.
+     * the parameters in `plist`, for the current parameters.
+     *
+     * @param t Initial timepoint.
+     * @param ws Static expressions, see `fws`.
+     * @param sws Output buffer, resized to `np` x `nws` (parameter-major);
+     * entries for parameters not in `plist` are zero.
+     */
+    void fsws(
+        realtype t, std::vector<realtype> const& ws, std::vector<realtype>& sws
+    );
+
     /**
      * @brief Recompute the splines for the current parameters.
      *
@@ -2652,9 +2687,12 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      * Dynamic expressions are those that depend directly or indirectly on time,
-     * static expressions are those that don't.
+     * time-independent expressions are those that don't.
+     * Time-independent expressions are re-evaluated at the start of each
+     * simulation period, unlike static expressions (`ws`), which are only
+     * evaluated once.
      */
     void fw(realtype t, realtype const* x, bool include_static = true);
 
@@ -2664,9 +2702,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      * Dynamic expressions are those that depend directly or indirectly on time,
-     * static expressions are those that don't.
+     * time-independent expressions are those that don't.
      */
     void fdwdp(realtype t, realtype const* x, bool include_static = true);
 
@@ -2677,7 +2715,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      */
     void fdwdp_partial(realtype t, realtype const* x, bool include_static);
 
@@ -2704,7 +2742,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      */
     void fdwdx_partial(realtype t, realtype const* x, bool include_static);
 
@@ -2758,9 +2796,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      * Dynamic expressions are those that depend directly or indirectly on time,
-     * static expressions are those that don't.
+     * time-independent expressions are those that don't.
      */
     void fdwdx(realtype t, realtype const* x, bool include_static = true);
 
@@ -2770,9 +2808,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Array with the states
      * @param include_static Whether to (re-)evaluate only dynamic expressions
-     * (false) or also static expressions (true).
+     * (false) or also time-independent expressions (true).
      * Dynamic expressions are those that depend directly or indirectly on time,
-     * static expressions are those that don't.
+     * time-independent expressions are those that don't.
      */
     void fdwdw(realtype t, realtype const* x, bool include_static = true);
 
@@ -2786,10 +2824,11 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param tcl Total abundances for conservation laws
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      */
     virtual void fx_rdata(
         realtype* x_rdata, realtype const* x_solver, realtype const* tcl,
-        realtype const* p, realtype const* k
+        realtype const* p, realtype const* k, realtype const* ws
     );
 
     /**
@@ -2804,14 +2843,17 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param stcl Sensitivities of total abundances for conservation laws
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
+     * @param dwsdp total derivatives of the static expressions w.r.t. `p`
      * @param x_solver State variables with conservation laws applied
      * @param tcl Total abundances for conservation laws
      * @param ip Sensitivity index
      */
     virtual void fsx_rdata(
         realtype* sx_rdata, realtype const* sx_solver, realtype const* stcl,
-        realtype const* p, realtype const* k, realtype const* x_solver,
-        realtype const* tcl, int ip
+        realtype const* p, realtype const* k, realtype const* ws,
+        realtype const* dwsdp, realtype const* x_solver, realtype const* tcl,
+        int ip
     );
 
     /**
@@ -2845,10 +2887,11 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x_rdata State variables with conservation laws expanded
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
      */
     virtual void ftotal_cl(
         realtype* total_cl, realtype const* x_rdata, realtype const* p,
-        realtype const* k
+        realtype const* k, realtype const* ws
     );
 
     /**
@@ -2864,12 +2907,14 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x_rdata State variables with conservation laws expanded
      * @param p parameter vector
      * @param k constant vector
+     * @param ws static expressions
+     * @param dwsdp total derivatives of the static expressions w.r.t. `p`
      * @param tcl Total abundances for conservation laws
      */
     virtual void fstotal_cl(
         realtype* stotal_cl, realtype const* sx_rdata, int ip,
         realtype const* x_rdata, realtype const* p, realtype const* k,
-        realtype const* tcl
+        realtype const* ws, realtype const* dwsdp, realtype const* tcl
     );
 
     /**

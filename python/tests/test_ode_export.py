@@ -134,3 +134,79 @@ def test_cxx_string_literal_nul():
     """Test that NUL characters are rejected."""
     with pytest.raises(ValueError, match="NUL"):
         _cxx_string_literal("a\0b")
+
+
+def test_function_signatures_match_cxx_declarations():
+    """Generated model functions take their inputs in the order of the
+    `amici::AbstractModel` / `Model` / `Model_ODE` / `Model_DAE`
+    declarations.
+
+    The generated overrides forward their arguments by position, and most
+    arguments are `const realtype*`, so a different order compiles, but
+    silently binds the wrong arrays.
+    """
+    import re
+    from pathlib import Path
+
+    import amici
+    from amici.exporters.sundials.cxx_functions import functions
+
+    include_dir = Path(amici.__file__).parent / "_installation" / "include"
+    # inputs that must not be swapped
+    checked = (
+        "p",
+        "k",
+        "ws",
+        "dwsdp",
+        "h",
+        "w",
+        "tcl",
+        "dtcldp",
+        "dx",
+        "spl",
+        "sspl",
+    )
+    # different names for the same input
+    aliases = {"stcl": "dtcldp"}
+
+    def arg_names(args: str) -> list[str]:
+        # unnamed parameters (e.g., `AmiVector const&`) are not checked
+        names = [
+            match[-1] if (match := re.findall(r"\w+\s*$", arg.strip())) else ""
+            for arg in args.split(",")
+            if arg.strip()
+        ]
+        return [aliases.get(name, name) for name in names]
+
+    def declarations(header: str) -> dict[str, list[list[str]]]:
+        text = (include_dir / "amici" / header).read_text()
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        text = re.sub(r"//[^\n]*", "", text)
+        decls = {}
+        for match in re.finditer(r"\bf(\w+)\s*\(([^()]*)\)", text):
+            decls.setdefault(match.group(1), []).append(
+                arg_names(match.group(2))
+            )
+        return decls
+
+    common = [declarations("abstract_model.h"), declarations("model.h")]
+    by_ode = {
+        True: [*common, declarations("model_ode.h")],
+        False: [*common, declarations("model_dae.h")],
+    }
+    n_compared = 0
+    for name, info in functions.items():
+        for ode in (True, False):
+            if not (args := info.arguments(ode)):
+                continue
+            generated = arg_names(args)
+            for decls in by_ode[ode]:
+                for declared in decls.get(name, []):
+                    if len(declared) != len(generated):
+                        continue
+                    n_compared += 1
+                    assert [a for a in declared if a in checked] == [
+                        a for a in generated if a in checked
+                    ], (name, ode, declared, generated)
+    # the declarations were found at all
+    assert n_compared > 50

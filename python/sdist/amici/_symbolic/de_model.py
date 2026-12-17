@@ -25,8 +25,10 @@ from amici.exporters.sundials.cxx_functions import (
 )
 from amici.exporters.sundials.cxxcodeprinter import csc_matrix
 from amici.importers.utils import (
+    CircularDependencyError,
     _default_simplify,
     amici_time_symbol,
+    make_name_unique,
     symbol_with_assumptions,
     toposort_symbols,
     unique_preserve_order,
@@ -55,6 +57,7 @@ from .de_model_components import (
     SigmaY,
     SigmaZ,
     State,
+    StaticExpression,
 )
 from .sympy_utils import (
     _parallel_applyfunc,
@@ -74,7 +77,7 @@ DERIVATIVE_PATTERN = re.compile(r"^d(x_rdata|xdot|\w+?)d(\w+?)(?:_explicit)?$")
 
 # Variables through which the chain rule is applied in total derivatives,
 #  see `DEModel._derivative`.
-CHAIN_VARIABLES = ("w", "tcl")
+CHAIN_VARIABLES = ("w", "tcl", "ws")
 # (eq, var) -> chain variable that is not applied for d{eq}d{var}
 IGNORE_CHAIN_RULE = {
     # The C++ code adds dxdotdw * dwdx and dxdotdw * dwdp at runtime.
@@ -174,6 +177,29 @@ class DEModel:
     relevant aspects (e.g. hashing, equality testing, etc.). In particular,
     `str(symbol)` is expected to return the same value as `symbol.name`.
 
+    Time dependence of the model quantities during a simulation, which may
+    consist of several periods (pre-equilibration, presimulation, main
+    simulation, post-equilibration):
+
+    * Constant: free parameters ``p``, which can only be changed before a
+      simulation, and static expressions ``ws``, which are evaluated once at
+      the start of the first period.
+    * Constant within a period: fixed parameters ``k``, which can differ
+      between periods (post-equilibration uses those of the main
+      simulation); conservation-law totals ``tcl``, which are computed from
+      the initial state and recomputed when states are reinitialized at the
+      start of the next period; and time-independent expressions, i.e.,
+      entries of ``w`` that only depend on ``p``, ``k``, ``ws``, and ``tcl``,
+      which are re-evaluated at the start of the next period.
+    * Piecewise constant within a period: Heaviside variables ``h``, which
+      are re-initialized at the start of each period and updated at events.
+    * Time-dependent: states ``x``, which change by integration, event
+      assignments, and reinitialization at the start of the next period, and
+      all other expressions.
+
+    Events don't change ``p``, ``k``, or ``ws``; event-assigned parameters
+    are states.
+
     :ivar _differential_states:
         differential state variables
 
@@ -212,6 +238,10 @@ class DEModel:
 
     :ivar _conservation_laws:
         conservation laws
+
+    :ivar _static_expressions:
+        static expressions, evaluated once at initialization, in topological
+        order after :meth:`finalize`
 
     :ivar _symboldim_funs:
         define functions that compute model dimensions, these are functions as the underlying symbolic expressions have
@@ -306,6 +336,7 @@ class DEModel:
         self._noise_parameters: list[NoiseParameter] = []
         self._observable_parameters: list[ObservableParameter] = []
         self._expressions: list[Expression] = []
+        self._static_expressions: list[StaticExpression] = []
         self._conservation_laws: list[ConservationLaw] = []
         self._events: list[Event] = []
         self._splines: list[AbstractSpline] = []
@@ -345,6 +376,7 @@ class DEModel:
             "Jz": self.log_likelihood_zs,
             "Jrz": self.log_likelihood_rzs,
             "w": self.expressions,
+            "ws": self.static_expressions,
             "root": self.events,
             "sigmay": self.sigma_ys,
             "sigmaz": self.sigma_zs,
@@ -357,6 +389,7 @@ class DEModel:
             "p": self.free_parameters,
             "k": self.fixed_parameters,
             "w": self.expressions,
+            "ws": self.static_expressions,
             "sigmay": self.sigma_ys,
             "sigmaz": self.sigma_zs,
             "h": self.events,
@@ -434,6 +467,10 @@ class DEModel:
         """Get all expressions."""
         return self._expressions
 
+    def static_expressions(self) -> list[StaticExpression]:
+        """Get all static expressions."""
+        return self._static_expressions
+
     def events(self) -> list[Event]:
         """Get all events."""
         return self._events
@@ -505,6 +542,7 @@ class DEModel:
         if type(component) not in {
             Observable,
             Expression,
+            StaticExpression,
             FreeParameter,
             FixedParameter,
             DifferentialState,
@@ -857,6 +895,12 @@ class DEModel:
             )
         if name in self._eqs:
             raise RuntimeError(f"Equation {name!r} was already computed.")
+        if name == "dxdotdp_explicit" and self._static_expressions:
+            # would have to include the chain rule via `ws`
+            raise NotImplementedError(
+                f"`{name}` can't be precomputed for models with static "
+                "expressions."
+            )
         shape = tuple(len(self.sym(var)) for var in PRECOMPUTABLE[name])
         if value.shape != shape:
             raise ValueError(
@@ -1081,13 +1125,13 @@ class DEModel:
 
     def static_indices(self, name: str) -> list[int]:
         """
-        Returns the indices of static expressions in the given model entity.
+        Returns the indices of time-independent entries of a model entity.
 
-        Static expressions are those that do not depend on time,
+        Time-independent entries are those that do not depend on time,
         neither directly nor indirectly.
 
         :param name: Name of the model entity.
-        :return: List of indices of static expressions.
+        :return: List of indices of time-independent entries.
         """
         # already computed?
         if (res := self._static_indices.get(name)) is not None:
@@ -1102,8 +1146,9 @@ class DEModel:
             # time dependency.
             # To avoid lengthy symbolic computations, we only check if we have
             # any non-zeros in hierarchy. We currently neglect the case where
-            # different hierarchy levels may cancel out. Treating a static
-            # expression as dynamic in such rare cases shouldn't be a problem.
+            # different hierarchy levels may cancel out. Treating a
+            # time-independent expression as dynamic in such rare cases
+            # shouldn't be a problem.
             dynamic_dependency = np.asarray(
                 dwdx.applyfunc(lambda x: int(not x.is_zero))
             ).astype(np.int64)
@@ -1162,14 +1207,14 @@ class DEModel:
             rowvals = self.rowvals(name)
             sparseeq = self.sparseeq(name)
 
-            # collect the indices of static expressions of dwd* from the list
-            #  of non-zeros entries of the sparse matrix
+            # collect the indices of time-independent entries of dwd* from the
+            #  list of non-zeros entries of the sparse matrix
             self._static_indices[name] = [
                 i
                 for i, (expr, row_idx) in enumerate(
                     zip(sparseeq, rowvals, strict=True)
                 )
-                # derivative of a static expression is static
+                # derivative of a time-independent expression
                 if row_idx in static_indices_w
                 # constant expressions
                 or expr.is_Number
@@ -1197,7 +1242,7 @@ class DEModel:
         result = set()
 
         for name in names:
-            if name in ("k", "p"):
+            if name in ("k", "p", "ws"):
                 result |= set(self.sym(name))
             elif name == "w":
                 static_indices = self.static_indices("w")
@@ -1213,16 +1258,16 @@ class DEModel:
     @property
     def static_symbols(self) -> set[sp.Symbol]:
         """
-        The model's static symbols: those in ``k``, ``p``, and the entries
-        of ``w`` that do not depend on time or state, neither directly nor
-        indirectly.
+        The model's static symbols: those in ``k``, ``p``, ``ws``, and the
+        entries of ``w`` that do not depend on time or state, neither
+        directly nor indirectly.
 
         This is the set of symbols a quantity may depend on and still be
         evaluable without a live simulation state -- e.g. what the JAX
         backend's known-discontinuity (``jump_ts``) hints can actually take
         as arguments.
         """
-        return self._static_symbols(["k", "p", "w"])
+        return self._static_symbols(["k", "p", "ws", "w"])
 
     @property
     def constant_state_symbols(self) -> set[sp.Symbol]:
@@ -1248,7 +1293,7 @@ class DEModel:
         constant states (see :py:attr:`constant_state_symbols`).
         Events whose trigger times only depend on these symbols do not
         require root-finding, but are handled at their trigger times as
-        computed by the sundials backend's ``fexplicit_roots(x, p, k, w)``.
+        computed by the sundials backend's ``fexplicit_roots(x, p, k, ws, w)``.
         Since constant states may be changed by events, the trigger times
         are re-evaluated after each event.
         See also
@@ -1277,7 +1322,7 @@ class DEModel:
             Names of the model entities.
         :return:
             The free symbols of the equations of the given entities, and
-            those of all expressions they depend on.
+            those of all (static) expressions they depend on.
         """
 
         def equations(name: str) -> list[sp.Matrix]:
@@ -1287,7 +1332,8 @@ class DEModel:
 
         return free_symbols_recursive(
             chain.from_iterable(map(equations, names)),
-            dict(zip(self.sym("w"), self._eq_raw("w"), strict=True)),
+            dict(zip(self.sym("w"), self._eq_raw("w"), strict=True))
+            | self._ws_definitions(),
         )
 
     def output_parameter_indices(self) -> list[int]:
@@ -1350,6 +1396,7 @@ class DEModel:
                 strict=True,
             )
         )
+        definitions |= self._ws_definitions()
         observables: dict[int, list[int]] = {
             ip: [] for ip in output_parameters.values()
         }
@@ -1370,10 +1417,10 @@ class DEModel:
         This is the smallest ``k`` with ``D^(k+1) == 0``, where ``D`` is
         ``dwdw`` restricted to the dynamic entries of ``w`` (see
         :meth:`dynamic_indices`).
-        Static expressions only depend on other static expressions.
-        Therefore, for derivatives whose explicit part is zero for all static
-        expressions (e.g., ``dwdx``), the chain rule only needs to follow
-        chains of dynamic expressions.
+        Time-independent expressions only depend on other time-independent
+        expressions. Therefore, for derivatives whose explicit part is zero
+        for all time-independent expressions (e.g., ``dwdx``), the chain rule
+        only needs to follow chains of dynamic expressions.
         """
         dynamic_idxs = self.dynamic_indices("w")
         if not dynamic_idxs:
@@ -1482,6 +1529,9 @@ class DEModel:
         elif name == "dtcldp":
             self._syms[name] = self._dtcldp_symbols()
             return
+        elif name == "dwsdp":
+            self._syms[name] = self._dwsdp_symbols()
+            return
         elif name == "x_eval":
             length = len(self.eq("xdot"))
         elif name in ("xdot_eval", "xdot_pre"):
@@ -1559,6 +1609,7 @@ class DEModel:
         before this step are regenerated.
         """
         self._check_not_finalized()
+        self._process_static_expressions()
         self.parse_events()
         # symbols, values, and names generated before may be outdated, e.g.,
         #  `x` before adding a conservation law
@@ -1726,10 +1777,7 @@ class DEModel:
         # that happens to share the same id (#3246); shared and mutated
         # in-place across all csc_matrix calls below so they also can't
         # collide with each other
-        taken_names = {
-            c.get_id() if isinstance(c, ModelQuantity) else c.sbml_id.name
-            for c in self._components
-        }
+        taken_names = self._component_names()
 
         if name in ("dJydy", "dJydsigmay"):
             # One sparse matrix per observable: its row of dJydy (dJydsigmay),
@@ -1934,8 +1982,8 @@ class DEModel:
             # if x0_fixedParameters>0 else 0
             # sx0_fixedParameters = sx+deltasx =
             # dx0_fixed_parametersdx*sx+dx0_fixedParametersdp
-            self._eqs[name] = smart_jacobian(
-                self.eq("x0_fixedParameters"), self.sym("p")
+            self._eqs[name] = self._jacobian_p_through_ws(
+                self.eq("x0_fixedParameters")
             )
 
             dx0_fixed_parametersdx = smart_jacobian(
@@ -1961,6 +2009,13 @@ class DEModel:
                 [eq[ix] for ix in self._x0_fixedParameters_idx]
             )
 
+        elif name == "sws":
+            # Total derivative of the static expressions w.r.t. the free
+            #  parameters. Static expressions are sorted topologically, so
+            #  entry `i` only refers to the (already computed) total
+            #  derivatives `dwsdp` of the preceding entries.
+            self._eqs[name] = self._jacobian_p_through_ws(self.eq("ws"))
+
         elif name == "dtotal_cldx_rdata":
             x_rdata = self.sym("x_rdata")
             self._eqs[name] = sp.Matrix(
@@ -1976,8 +2031,8 @@ class DEModel:
                 self.num_cons_law(), self.num_states_solver()
             )
 
-        elif name == "dtcldp":
-            # force symbols
+        elif name in ("dtcldp", "dwsdp"):
+            # force symbols; `dwsdp` values are computed by `sws`
             self._eqs[name] = self.sym(name)
 
         elif name == "dx_rdatadx_solver":
@@ -1999,8 +2054,8 @@ class DEModel:
 
         elif name == "dx_rdatadp":
             if self.num_cons_law():
-                self._eqs[name] = smart_jacobian(
-                    self.eq("x_rdata"), self.sym("p")
+                self._eqs[name] = self._jacobian_p_through_ws(
+                    self.eq("x_rdata")
                 )
             else:
                 # so far, dx_rdatadp is only required for sx_rdata
@@ -2246,8 +2301,8 @@ class DEModel:
             ]
 
         elif name == "dtaudp":
-            # drootdp / drootdt_total, including the dependencies via `w`
-            #  and `tcl`
+            # drootdp / drootdt_total, including the dependencies via `w`,
+            #  `tcl`, and `ws`
             self._eqs[name] = list(self.eq("stau_explicit"))
 
         elif name == "deltasx":
@@ -2577,6 +2632,8 @@ class DEModel:
             if var_in_function_signature(eq, cv, self.is_ode())
             and min(self.sym(cv).shape)
             and IGNORE_CHAIN_RULE.get((eq, var)) != cv
+            # static expressions only depend on parameters
+            and (cv != "ws" or var == "p")
         ]
 
     def _close_w(self, d_dw: sp.Matrix) -> sp.Matrix:
@@ -2658,17 +2715,19 @@ class DEModel:
           w.r.t. `tcl` (``dwdtcl``, ``drootdtcl``),
           w.r.t. `w` of equations not in :data:`W_CLOSED` (``dxdotdw``),
           derivatives excluded by :data:`IGNORE_CHAIN_RULE`
-          (``dxdotdx_explicit``, ``dxdotdp_explicit``),
+          (``dxdotdx_explicit``, and ``dxdotdp_explicit`` except for the
+          chain rule via `ws`),
           and derivatives of equations without chain variables in their
           signature (e.g., ``dJydy``)
         * partial, but including the dependencies of `w` on itself:
           derivatives of :data:`W_CLOSED` w.r.t. `w` (``dydw``,
           ``drootdw``)
-        * total via `tcl`, but not including the dependencies of `w` on
-          itself: ``dwdp`` (``dwdx`` is computed in
+        * total via `tcl` and `ws`, but not including the dependencies of `w`
+          on itself: ``dwdp`` (``dwdx`` is computed in
           :meth:`_compute_equation`; `tcl` does not depend on `x`)
-        * total: ``dydx``, ``dydp`` (via `w`, which includes `tcl` via
-          ``dwdp``), ``drootdx``, ``drootdp`` (via `w` and `tcl`)
+        * total: ``dydx``, ``dydp`` (via `w`, which includes `tcl` and `ws`
+          via ``dwdp``, and via `ws`), ``drootdx``, ``drootdp`` (via `w`,
+          `tcl`, and `ws`)
 
         :param eq:
             name of the symbolic variable that defines the formula
@@ -2742,7 +2801,8 @@ class DEModel:
         Computes the derivatives of a per-event equation.
 
         These are partial derivatives, except for the dependence via the
-        conservation-law totals `tcl` for derivatives w.r.t. `p`.
+        conservation-law totals `tcl` and the static expressions `ws` for
+        derivatives w.r.t. `p`.
 
         :param eq:
             name of the per-event symbolic variable that defines the formula
@@ -2755,24 +2815,26 @@ class DEModel:
             derivatives, one per event
         """
         chain_vars = self._chain_variables(eq, var)
-        if unsupported := [cv for cv in chain_vars if cv != "tcl"]:
+        if unsupported := [cv for cv in chain_vars if cv not in ("tcl", "ws")]:
             raise NotImplementedError(
                 f"Chain rule via {unsupported} for per-event equation `{eq}`."
             )
-        # `tcl` doesn't depend on `x` or `t`
-        via_tcl = "tcl" in chain_vars and var == "p"
+        # `tcl` and `ws` don't depend on `x` or `t`
+        if var != "p":
+            chain_vars = []
         sym_var = (
             sp.Matrix([amici_time_symbol]) if var == "t" else self.sym(var)
         )
-        derivatives = []
-        for expr in self.eq(eq):
-            derivative = smart_jacobian(expr, sym_var)
-            if via_tcl and not smart_is_zero_matrix(
-                dtcl := smart_jacobian(expr, self.sym("tcl"))
-            ):
-                derivative += smart_multiply(dtcl, self.sym("dtcldp"))
-            derivatives.append(derivative)
-        return derivatives
+        return [
+            self._chain_rule(
+                smart_jacobian(expr, sym_var),
+                [
+                    (smart_jacobian(expr, self.sym(cv)), self.sym(f"d{cv}dp"))
+                    for cv in chain_vars
+                ],
+            )
+            for expr in self.eq(eq)
+        ]
 
     @staticmethod
     def _compute_w_recursion_depth(dwdw: sp.Matrix) -> int:
@@ -3069,7 +3131,9 @@ class DEModel:
                 ]
 
             (state_sym,) = tcl.get_val().free_symbols
-            init_free_syms = state_by_sym[state_sym].get_val().free_symbols
+            init_free_syms = free_symbols_recursive(
+                [state_by_sym[state_sym].get_val()], self._ws_definitions()
+            )
             return [
                 symbol_with_assumptions(f"s{tcl.get_id()}__{par.get_id()}")
                 if par.get_sym() in init_free_syms
@@ -3078,6 +3142,42 @@ class DEModel:
             ]
 
         return sp.Matrix([row(tcl) for tcl in self._conservation_laws])
+
+    def _dwsdp_symbols(self) -> sp.Matrix:
+        """
+        Builds the symbol matrix for ``dwsdp``, the total derivative of each
+        static expression w.r.t. the free parameters.
+
+        Entries for parameters a static expression does not depend on, also
+        indirectly, are a literal zero.
+
+        :return:
+            symbol matrix, one row per static expression
+        """
+        ws_definitions = self._ws_definitions()
+        free_syms = [
+            free_symbols_recursive([e.get_val()], ws_definitions)
+            for e in self._static_expressions
+        ]
+        # the names must be unique in the generated code
+        taken = self._component_names() | {
+            str(s) for s in self.sym("dtcldp") if not s.is_zero
+        }
+        return sp.Matrix(
+            len(self._static_expressions),
+            self.num_par(),
+            lambda iws, ip: (
+                symbol_with_assumptions(
+                    make_name_unique(
+                        f"s{self._static_expressions[iws].get_id()}__"
+                        f"{self._free_parameters[ip].get_id()}",
+                        taken,
+                    )
+                )
+                if self._free_parameters[ip].get_sym() in free_syms[iws]
+                else 0
+            ),
+        )
 
     def _expr_is_time_dependent(self, expr: sp.Expr) -> bool:
         """Determine whether an expression is time-dependent.
@@ -3101,9 +3201,9 @@ class DEModel:
             return False
 
         free_syms -= set(self.sym("k"))
+        free_syms -= set(self.sym("ws"))
 
-        # TODO(performance): handle static expressions,
-        #  handle constant state variables,
+        # TODO(performance): handle constant state variables,
         #  combine with other checks for time-dependence
         #   after https://github.com/AMICI-dev/AMICI/pull/3031
         return bool(free_syms)
@@ -3235,6 +3335,7 @@ class DEModel:
             + self._event_observables
             + self._events
             + self._expressions
+            + self._static_expressions
             + self._log_likelihood_ys
             + self._log_likelihood_zs
             + self._log_likelihood_rzs
@@ -3583,3 +3684,99 @@ class DEModel:
         self._eqs.pop("w", None)
 
         return w_toposorted
+
+    def _process_static_expressions(self) -> None:
+        """
+        Validate the static expressions and sort them topologically.
+
+        Static expressions may only depend on free and fixed parameters, time
+        (evaluated at the initial time point), and other static expressions,
+        not on themselves. Their symbols must not be used by other model
+        components, and splines must not depend on them. They are evaluated
+        sequentially, so dependencies must come first. Heaviside functions
+        are converted to piecewise functions, as static expressions are only
+        evaluated once.
+        """
+        if not self._static_expressions:
+            return
+
+        ws_ids = [e.get_id() for e in self._static_expressions]
+        if duplicates := {i for i in ws_ids if ws_ids.count(i) > 1}:
+            raise ValueError(
+                f"Duplicate static expression symbols: {sorted(duplicates)}."
+            )
+        ws_names = set(ws_ids)
+        other_names = self._component_names(exclude=StaticExpression)
+        if clashes := ws_names & other_names:
+            raise ValueError(
+                "Static expression symbols are also used by other model "
+                f"components: {sorted(clashes)}."
+            )
+        # spline sensitivities only cover parameters that occur directly in
+        #  the spline nodes
+        for spline in self._splines:
+            if used := {str(s) for s in spline._parameters()} & ws_names:
+                raise NotImplementedError(
+                    f"Spline `{spline.sbml_id}` depends on static "
+                    f"expressions {sorted(used)}, which is not supported."
+                )
+        allowed_syms = (
+            {e.get_sym() for e in self._static_expressions}
+            | {c.get_sym() for c in self._free_parameters}
+            | {c.get_sym() for c in self._fixed_parameters}
+            | {amici_time_symbol}
+        )
+        for e in self._static_expressions:
+            val = e.get_val().rewrite(sp.Heaviside, sp.Piecewise)
+            e.set_val(val)
+            # `toposort` ignores self-references
+            if e.get_sym() in val.free_symbols:
+                raise ValueError(
+                    f"Static expression `{e.get_id()}` refers to itself."
+                )
+            if invalid := val.free_symbols - allowed_syms:
+                raise ValueError(
+                    f"Static expression `{e.get_id()}` may only depend on "
+                    "parameters, time, and other static expressions, but "
+                    f"depends on {sorted(map(str, invalid))}."
+                )
+
+        try:
+            ws_toposorted = toposort_symbols(self._ws_definitions())
+        except CircularDependencyError as e:
+            raise ValueError(
+                "Static expressions must not depend on each other "
+                f"cyclically: {e}"
+            ) from e
+        by_sym = {e.get_sym(): e for e in self._static_expressions}
+        self._static_expressions = [by_sym[sym] for sym in ws_toposorted]
+
+    def _component_names(self, exclude: type | None = None) -> set[str]:
+        """Names of all model components, except those of type ``exclude``."""
+        return {
+            c.get_id() if isinstance(c, ModelQuantity) else c.sbml_id.name
+            for c in self._components
+            if exclude is None or not isinstance(c, exclude)
+        }
+
+    def _ws_definitions(self) -> dict[sp.Symbol, sp.Expr]:
+        """Static expression symbols mapped to their definitions."""
+        return {e.get_sym(): e.get_val() for e in self._static_expressions}
+
+    def _jacobian_p_through_ws(self, eqs: sp.Matrix) -> sp.Matrix:
+        """
+        Jacobian of ``eqs`` with respect to the free parameters, including the
+        chain rule through the static expressions.
+
+        The derivatives of the static expressions enter as the ``dwsdp``
+        symbols, so the generated function must take ``dwsdp``.
+
+        :param eqs:
+            column vector of expressions
+        :return:
+            total derivative ``d eqs / d p``
+        """
+        return self._chain_rule(
+            smart_jacobian(eqs, self.sym("p")),
+            [(smart_jacobian(eqs, self.sym("ws")), self.sym("dwsdp"))],
+        )
