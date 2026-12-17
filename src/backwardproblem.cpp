@@ -597,6 +597,12 @@ void SteadyStateBackwardProblem::compute_quadrature_by_simulation(
     sim_solver->set_logger(solver_->get_logger());
     sim_solver->set_sensitivity_method(SensitivityMethod::none);
     sim_solver->set_sensitivity_order(SensitivityOrder::none);
+    // The simulation solver integrates the backward problem as a forward
+    // problem; apply the step limit of the backward problem.
+    auto const max_steps_b = solver_->get_max_steps_backward_problem() > 0
+                                 ? solver_->get_max_steps_backward_problem()
+                                 : solver_->get_max_steps() * 100;
+    sim_solver->set_max_steps(max_steps_b);
     sim_solver->setup(
         t0, model_, ws_->xB_, ws_->dxB_, final_state_.sx, final_state_.sx
     );
@@ -643,9 +649,9 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
     AmiVector xQBdot(model_->nplist(), solver.get_sun_context());
 
     int const convergence_check_frequency = newton_step_conv_ ? 25 : 1;
-    auto const max_steps = (solver.get_max_steps_backward_problem() > 0)
-                               ? solver.get_max_steps_backward_problem()
-                               : solver.get_max_steps() * 100;
+    // the step limit of the backward problem, see
+    // compute_quadrature_by_simulation
+    auto const max_steps = solver.get_max_steps();
 
     while (true) {
         if (sim_steps % convergence_check_frequency == 0) {
@@ -691,7 +697,12 @@ void SteadyStateBackwardProblem::run_simulation(Solver const& solver) {
                 );
             throw IntegrationFailureB(AMICI_T_OVERFLOW, final_state_.t);
         }
-        solver.step(tout);
+        try {
+            solver.step(tout);
+        } catch (IntegrationFailure const& ex) {
+            // `solver` integrates the backward problem
+            throw IntegrationFailureB(ex.error_code, ex.time);
+        }
 
         solver.write_solution(
             final_state_.t, ws_->xB_, final_state_.dx, final_state_.sx, xQ_

@@ -12,9 +12,11 @@ from amici.importers.antimony import antimony2amici
 from amici.importers.utils import MeasurementChannel
 from amici.sim.sundials import (
     AMICI_ERROR,
+    AMICI_MAX_TIME_EXCEEDED,
     AMICI_SUCCESS,
     AMICI_T_OVERFLOW,
     AMICI_TOO_MUCH_WORK,
+    CpuTimer,
     ExpData,
     LogSeverity,
     ParameterScaling,
@@ -788,6 +790,84 @@ def test_t_overflow_backward(tempdir):
         and "exceedingly long simulation time" in msg.message
         for msg in rdata.messages
     ), list(rdata.messages)
+
+
+def test_backward_steady_state_simulation_failure(tempdir):
+    """Test that failures of the backward steady-state simulation are
+    reported as backward failures, and that the step and time limits of the
+    backward problem apply."""
+    module_name = inspect.stack()[0].function
+    # Unstable steady state at x = 0: the adjoint state grows exponentially
+    # until it overflows (at t ~ 709).
+    ant_str = f"""
+    model {module_name}
+        x = 0
+        p1 = 1
+        p2 = 1
+        x' = x + p1 - p2
+    end
+    """
+    model = antimony2amici(
+        ant_str,
+        model_name=module_name,
+        output_dir=tempdir,
+        observation_model=[MeasurementChannel("obs_x", formula="x")],
+    )
+    model.set_steady_state_computation_mode(
+        SteadyStateComputationMode.integrationOnly
+    )
+    model.set_steady_state_sensitivity_mode(
+        SteadyStateSensitivityMode.integrationOnly
+    )
+    model.set_timepoints([np.inf])
+    edata = ExpData(model)
+    edata.set_measurements([1.5])
+    edata.set_noise_scales([1.0])
+
+    def run(
+        identifier="BACKWARD_FAILURE",
+        max_steps=None,
+        max_steps_b=None,
+        max_time=None,
+    ):
+        solver = model.create_solver()
+        solver.set_sensitivity_order(SensitivityOrder.first)
+        solver.set_sensitivity_method(SensitivityMethod.adjoint)
+        if max_steps is not None:
+            solver.set_max_steps(max_steps)
+        if max_steps_b is not None:
+            solver.set_max_steps_backward_problem(max_steps_b)
+        if max_time is not None:
+            solver.set_max_time(max_time)
+        rdata = run_simulation(model, solver, edata)
+        identifiers = {msg.identifier for msg in rdata.messages}
+        assert identifier in identifiers, list(rdata.messages)
+        assert "FORWARD_FAILURE" not in identifiers, list(rdata.messages)
+        # the forward problem starts at steady state
+        assert rdata.posteq_status[1] == SteadyStateStatus.success
+        return rdata
+
+    # integration failure due to the overflow of the adjoint state
+    rdata = run()
+    assert rdata.status not in (
+        AMICI_SUCCESS,
+        AMICI_ERROR,
+        AMICI_T_OVERFLOW,
+        AMICI_TOO_MUCH_WORK,
+    )
+
+    # The backward step limit (default: 100 * max_steps) applies, not the
+    # forward one.
+    rdata = run(max_steps=1)
+    assert rdata.status == AMICI_TOO_MUCH_WORK
+    rdata = run(max_steps_b=20)
+    assert rdata.status == AMICI_TOO_MUCH_WORK
+
+    # The time limit applies. Without a thread clock (Windows), the elapsed
+    # time is measured in std::clock ticks and may still be 0.
+    if CpuTimer.uses_thread_clock:
+        rdata = run(identifier="MAXTIME_EXCEEDED", max_time=1e-9)
+        assert rdata.status == AMICI_MAX_TIME_EXCEEDED
 
 
 def test_get_model_for_preeq(preeq_fixture):
