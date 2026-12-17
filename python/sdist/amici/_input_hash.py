@@ -158,7 +158,8 @@ def _normalize(value: Any) -> Any:
 
     :raises _UnhashableError: If the value can't be represented reliably.
     """
-    from .importers.utils import MeasurementChannel, _default_simplify
+    from ._symbolic.sympy_utils import _default_simplify
+    from .importers.utils import MeasurementChannel
 
     if value is None or isinstance(value, bool | int | str):
         return value

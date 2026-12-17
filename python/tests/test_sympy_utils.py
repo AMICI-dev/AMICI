@@ -1,6 +1,7 @@
 """Tests related to the sympy_utils module."""
 
 import contextlib
+import importlib
 
 import pytest
 import sympy as sp
@@ -12,6 +13,7 @@ from amici._symbolic.sympy_utils import (
     _get_mp_context,
     _get_n_procs,
     _get_pool,
+    _memoized_powsimp,
     _monkeypatched,
     _parallel_applyfunc,
     _piecewise_to_minmax,
@@ -314,3 +316,80 @@ def test_free_symbols_recursive():
         c,
     }
     assert free_symbols_recursive([], definitions) == set()
+
+
+def test_memoized_powsimp(monkeypatch):
+    """`_memoized_powsimp` gives the same result as `sympy.powsimp`, but
+    simplifies repeated subexpressions only once."""
+    x, y, z = sp.symbols("x y z")
+    e = x
+    for _ in range(3):
+        e = sp.Piecewise((x**y * e**z, x > 1), (e * sp.exp(e), True)) * e
+
+    # count `powsimp` invocations, each of which sympifies its argument once
+    powsimp_module = importlib.import_module("sympy.simplify.powsimp")
+    sympify = powsimp_module.sympify
+    n_calls = 0
+
+    def counting_sympify(*args, **kwargs):
+        nonlocal n_calls
+        n_calls += 1
+        return sympify(*args, **kwargs)
+
+    monkeypatch.setattr(powsimp_module, "sympify", counting_sympify)
+
+    expected = sp.powsimp(e, deep=True)
+    n_calls_plain = n_calls
+    n_calls = 0
+    actual = _memoized_powsimp(e, deep=True)
+    assert sp.srepr(actual) == sp.srepr(expected)
+    # atoms aren't cached, so `powsimp` runs once per argument of each
+    #  distinct subexpression, plus some calls on parts of those
+    n_args = sum(len(x.args) for x in set(sp.preorder_traversal(e)))
+    # make sure the test expression is suitable
+    assert n_calls_plain > 100 * n_args
+    assert n_calls < 8 * n_args
+
+    for expr, kwargs in (
+        (x**y * x**z, {}),
+        (x**y * x**z, {"combine": "base"}),
+        ((x * y) ** z * x**z, {"force": True, "deep": True}),
+        # equal to 1 and x**2, respectively, with sympy<1.13
+        (sp.Float(1.0) * x**2.0 * sp.exp(x) * sp.exp(y), {"deep": True}),
+        (sp.Piecewise((x**y * x**z, x > 1), (1, True)), {"deep": True}),
+        ("x**y * x**z", {}),
+    ):
+        assert sp.srepr(_memoized_powsimp(expr, **kwargs)) == sp.srepr(
+            sp.powsimp(expr, **kwargs)
+        )
+
+
+def test_memoized_powsimp_recursion_error(monkeypatch):
+    """`_memoized_powsimp` falls back to `sympy.powsimp` on `RecursionError`."""
+    x, y = sp.symbols("x y")
+    e = sp.exp(x) * sp.exp(y) + x**y * x
+    expected = sp.powsimp(e, deep=True)
+
+    powsimp_module = importlib.import_module("sympy.simplify.powsimp")
+    sympify = powsimp_module.sympify
+    n_sympify = 0
+
+    def failing_sympify(*args, **kwargs):
+        nonlocal n_sympify
+        n_sympify += 1
+        if n_sympify == 1:
+            raise RecursionError
+        return sympify(*args, **kwargs)
+
+    n_fallback = 0
+    powsimp = sp.powsimp
+
+    def counting_powsimp(*args, **kwargs):
+        nonlocal n_fallback
+        n_fallback += 1
+        return powsimp(*args, **kwargs)
+
+    monkeypatch.setattr(powsimp_module, "sympify", failing_sympify)
+    monkeypatch.setattr(sp, "powsimp", counting_powsimp)
+    assert sp.srepr(_memoized_powsimp(e, deep=True)) == sp.srepr(expected)
+    assert n_fallback == 1

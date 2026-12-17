@@ -22,9 +22,10 @@ from amici._input_hash import (
     get_changed_inputs,
 )
 from amici._model_dir import MARKER_FILENAME
+from amici._symbolic.sympy_utils import _default_simplify
 from amici.importers.antimony import antimony2sbml
 from amici.importers.sbml import SbmlImporter
-from amici.importers.utils import MeasurementChannel, _default_simplify
+from amici.importers.utils import MeasurementChannel
 
 ANTIMONY_MODEL = "x = 1; x' = -k * x; k = 0.1; c = 2"
 

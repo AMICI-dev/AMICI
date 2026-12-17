@@ -25,7 +25,6 @@ from amici.exporters.sundials.cxx_functions import (
 )
 from amici.exporters.sundials.cxxcodeprinter import csc_matrix
 from amici.importers.utils import (
-    _default_simplify,
     amici_time_symbol,
     symbol_with_assumptions,
     toposort_symbols,
@@ -57,6 +56,7 @@ from .de_model_components import (
     State,
 )
 from .sympy_utils import (
+    _default_simplify,
     _parallel_applyfunc,
     free_symbols_recursive,
     smart_is_zero_matrix,

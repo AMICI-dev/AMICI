@@ -34,6 +34,7 @@ from amici._symbolic.de_model_components import (
     FreeParameter,
     components_from_symbols,
 )
+from amici._symbolic.sympy_utils import _default_simplify
 from amici.constants import SymbolId
 from amici.logging import get_logger, log_execution_time, set_log_level
 
@@ -45,7 +46,6 @@ from .._observation_model import (
 from ..utils import (
     RESERVED_SYMBOLS,
     MeasurementChannel,
-    _default_simplify,
     _expr_to_amici,
     _parse_special_functions,
     amici_time_symbol,
