@@ -102,7 +102,7 @@ def _get_pool(n_procs: int) -> "Pool":
 
         if _pool is None:
             _pool = _get_mp_context().Pool(
-                n_procs, initializer=_patch_pow_derivative
+                n_procs, initializer=_patch_derivatives
             )
             _pool_config = (n_procs, os.getpid())
 
@@ -152,15 +152,37 @@ def _custom_pow_eval_derivative(self, s):
     )
 
 
-def _patch_pow_derivative() -> None:
-    """Use :func:`_custom_pow_eval_derivative` for the rest of the process.
+def _custom_abs_eval_derivative(self, s):
+    """Derivative of ``Abs`` for real-valued arguments.
+
+    SymPy uses the derivative for complex arguments, involving ``re``,
+    ``im``, or ``arg``, if it can't prove that the argument is real
+    (e.g., ``log(x)`` for real ``x``). All model quantities are real-valued,
+    so we use SymPy's rule for real arguments, ``sign(f) * df/ds``.
+    This function is intended to be monkeypatched into
+    :py:meth:`sympy.Abs._eval_derivative`.
+    """
+    arg = self.args[0]
+    return sp.sign(arg) * arg.diff(s)
+
+
+#: ``_eval_derivative`` replacements applied during model import
+_DERIVATIVE_PATCHES = (
+    (sp.Pow, _custom_pow_eval_derivative),
+    (sp.Abs, _custom_abs_eval_derivative),
+)
+
+
+def _patch_derivatives() -> None:
+    """Apply :data:`_DERIVATIVE_PATCHES` for the rest of the process.
 
     Initializer for the import worker pool. The workers don't inherit the
-    patch from :func:`_monkeypatch_sympy` in the calling process. Patching
+    patches from :func:`_monkeypatch_sympy` in the calling process. Patching
     them permanently, rather than per task, also keeps their sympy cache
-    free of derivatives computed by sympy's own rule.
+    free of derivatives computed by sympy's own rules.
     """
-    sp.Pow._eval_derivative = _custom_pow_eval_derivative
+    for cls, patch in _DERIVATIVE_PATCHES:
+        cls._eval_derivative = patch
 
 
 @contextlib.contextmanager
@@ -187,14 +209,16 @@ def _monkeypatched(obj: object, name: str, patch: Any):
 
 def _monkeypatch_sympy(func):
     """
-    Decorator that temporarily monkeypatches sympy.Pow._eval_derivative.
+    Decorator that temporarily applies :data:`_DERIVATIVE_PATCHES`.
     """
 
     @wraps(func)
     def wrapper(*args, **kwargs):
-        with _monkeypatched(
-            sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
-        ):
+        with contextlib.ExitStack() as stack:
+            for cls, patch in _DERIVATIVE_PATCHES:
+                stack.enter_context(
+                    _monkeypatched(cls, "_eval_derivative", patch)
+                )
             return func(*args, **kwargs)
 
     return wrapper

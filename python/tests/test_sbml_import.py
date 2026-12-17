@@ -3690,3 +3690,32 @@ def test_measurement_channel_id_pi():
     ((_, llh),) = sbml_importer._symbols[SymbolId.LLHY].items()
     assert str(y) == "pi"
     assert llh["value"].has(sp.pi) and llh["value"].has(y)
+
+
+@skip_on_valgrind
+def test_abs_derivative(tempdir):
+    """Models with `abs()` of an expression that sympy can't prove to be real
+    can be imported and have correct sensitivities
+    (https://github.com/AMICI-dev/AMICI/issues/3760)."""
+    model_name = "test_abs_derivative"
+    # log(S) isn't known to be real. S decays towards 1, but stays above, so
+    #  k * log(S) < 0, to cover sign(.) == -1.
+    antimony2amici(
+        """
+        k = -0.5
+        species S = 2
+        J: S -> ; abs(k * log(S))
+        """,
+        model_name=model_name,
+        output_dir=tempdir,
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_timepoints([0, 1, 5])
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.forward)
+
+    rdata = run_simulation(model, solver)
+    assert rdata.status == AMICI_SUCCESS
+    assert np.all(rdata.sx[1:, 0, 0] != 0)
+    check_derivatives(model, solver=solver)
