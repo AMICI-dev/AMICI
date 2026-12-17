@@ -96,7 +96,7 @@ void Model_DAE::froot(
 }
 
 void Model_DAE::froot(
-    realtype const t, const_N_Vector x, const_N_Vector dx,
+    realtype const t, const_N_Vector x, const_N_Vector /*dx*/,
     gsl::span<realtype> root
 ) {
     // the generated function writes all `ne` root function values
@@ -109,7 +109,7 @@ void Model_DAE::froot(
     froot(
         root.data(), t, N_VGetArrayPointerConst(x_pos),
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        state_.h.data(), derived_state_.w_.data(), N_VGetArrayPointerConst(dx)
+        state_.h.data(), derived_state_.w_.data(), state_.total_cl.data()
     );
 }
 
@@ -543,7 +543,7 @@ void Model_DAE::fJSparse(
 void Model_DAE::froot(
     realtype* /*root*/, realtype const /*t*/, realtype const* /*x*/,
     double const* /*p*/, double const* /*k*/, realtype const* /*h*/,
-    realtype const* /*w*/, realtype const* /*dx*/
+    realtype const* /*w*/, realtype const* /*tcl*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s is not "
