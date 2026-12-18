@@ -90,30 +90,9 @@ endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-set(SRC_LIST_LIB Jy.cpp 
-create_splines.cpp 
-dJydsigmay.cpp 
-dJydy.cpp 
-drootdt_total_or_nan.cpp 
-dwdw.cpp 
-dwdx.cpp 
-dxdotdw.cpp 
-dxdotdx_explicit.cpp 
-dydx.cpp 
-explicit_roots.cpp 
-generic_model.cpp 
-model_calvetti_py.cpp 
-model_calvetti_py.h 
-root.cpp 
-sigmay.cpp 
-stauB.cpp 
-w.cpp 
-x0.cpp 
-x0_fixedParameters.cpp 
-x_rdata.cpp 
-x_solver.cpp 
-xdot.cpp 
-y.cpp )
+set(SRC_LIST_LIB generic_model.cpp 
+model_calvetti_py_tu0.cpp 
+model_calvetti_py.h )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 

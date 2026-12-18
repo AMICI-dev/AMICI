@@ -90,24 +90,9 @@ endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-set(SRC_LIST_LIB Jy.cpp 
-create_splines.cpp 
-dJydsigmay.cpp 
-dJydy.cpp 
-dxdotdp_explicit.cpp 
-dxdotdx_explicit.cpp 
-dydx.cpp 
-generic_model.cpp 
-model_steadystate_py.cpp 
-model_steadystate_py.h 
-sigmay.cpp 
-sx0_fixedParameters.cpp 
-x0.cpp 
-x0_fixedParameters.cpp 
-x_rdata.cpp 
-x_solver.cpp 
-xdot.cpp 
-y.cpp )
+set(SRC_LIST_LIB generic_model.cpp 
+model_steadystate_py_tu0.cpp 
+model_steadystate_py.h )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 

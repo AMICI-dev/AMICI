@@ -90,46 +90,9 @@ endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-set(SRC_LIST_LIB Jrz.cpp 
-Jy.cpp 
-Jz.cpp 
-create_splines.cpp 
-dJrzdrz.cpp 
-dJrzdsigmaz.cpp 
-dJydsigmay.cpp 
-dJydy.cpp 
-dJzdsigmaz.cpp 
-dJzdz.cpp 
-deltaqB.cpp 
-deltasx.cpp 
-deltax.cpp 
-deltaxB.cpp 
-drootdt_total_or_nan.cpp 
-drootdx.cpp 
-drzdx.cpp 
-dtaudx.cpp 
-dxdotdp_explicit.cpp 
-dxdotdx_explicit.cpp 
-dydx.cpp 
-dzdt.cpp 
-generic_model.cpp 
-model_neuron_py.cpp 
-model_neuron_py.h 
-root.cpp 
-rz.cpp 
-sigmay.cpp 
-sigmaz.cpp 
-stau.cpp 
-stauB.cpp 
-sx0.cpp 
-sx0_fixedParameters.cpp 
-x0.cpp 
-x0_fixedParameters.cpp 
-x_rdata.cpp 
-x_solver.cpp 
-xdot.cpp 
-y.cpp 
-z.cpp )
+set(SRC_LIST_LIB generic_model.cpp 
+model_neuron_py_tu0.cpp 
+model_neuron_py.h )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 

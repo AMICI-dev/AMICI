@@ -90,29 +90,9 @@ endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-set(SRC_LIST_LIB Jy.cpp 
-create_splines.cpp 
-dJydsigmay.cpp 
-dJydy.cpp 
-dsigmaydp.cpp 
-dspline_valuesdp.cpp 
-dwdp.cpp 
-dxdotdp_explicit.cpp 
-dxdotdw.cpp 
-dxdotdx_explicit.cpp 
-dydp.cpp 
-dydx.cpp 
-generic_model.cpp 
-model_jakstat_adjoint_py.cpp 
-model_jakstat_adjoint_py.h 
-sigmay.cpp 
-sx0.cpp 
-w.cpp 
-x0.cpp 
-x_rdata.cpp 
-x_solver.cpp 
-xdot.cpp 
-y.cpp )
+set(SRC_LIST_LIB generic_model.cpp 
+model_jakstat_adjoint_py_tu0.cpp 
+model_jakstat_adjoint_py.h )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 

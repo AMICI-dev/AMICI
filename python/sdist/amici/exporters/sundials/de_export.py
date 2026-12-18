@@ -76,6 +76,12 @@ MODEL_CMAKE_TEMPLATE_FILE = TEMPLATE_DIR / "CMakeLists.template.cmake"
 
 IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_]\w*$")
 
+#: Maximum total size (bytes) of generated model sources that are compiled
+#: together as one translation unit. Every translation unit has a fixed
+#: compilation cost, which dominates for small sources; larger translation
+#: units reduce the parallelism of model builds.
+MAX_TRANSLATION_UNIT_SOURCE_SIZE = 400_000
+
 #: list of equations that have ids which may not be unique
 non_unique_id_symbols = ["x_rdata", "y"]
 
@@ -303,7 +309,8 @@ class DEExporter:
 
         self._write_generic_model_cpp()
         self._write_model_header_cpp()
-        self._write_c_make_file()
+        sources = self._write_translation_units()
+        self._write_c_make_file(sources)
         self._write_swig_files()
         self._write_module_setup()
         _write_gitignore(Path(self.model_path))
@@ -1275,22 +1282,60 @@ class DEExporter:
             for idx, symbol in enumerate(syms)
         )
 
-    def _write_c_make_file(self):
-        """Write CMake ``CMakeLists.txt`` file for this model."""
-        sources = "\n".join(
-            sorted(
-                f + " "
-                for f in os.listdir(self.model_path)
-                if f.endswith(
-                    (".cpp", ".h"),
-                )
-                and f != "main.cpp"
-            )
-        )
+    def _write_translation_units(self) -> list[str]:
+        """Group the generated model sources into translation units.
 
+        Compiling many small source files is dominated by the fixed cost per
+        file (mostly parsing headers). Therefore, the generated function
+        sources and ``<model>.cpp`` are packed by size into groups of at most
+        :data:`MAX_TRANSLATION_UNIT_SOURCE_SIZE` bytes. For each group of
+        more than one file, a source file is written that includes the
+        files of that group. Larger files are compiled on their own,
+        to keep parallel builds of large models effective, as are groups
+        of a single file.
+        ``generic_model.cpp`` is always compiled on its own, so that
+        multiple model libraries can be linked into one program
+        (see ``generic_model.template.cpp``).
+
+        :returns:
+            Names of the source files to be compiled into the model library.
+        """
+        # sizes (and thus the grouping) may differ between platforms due
+        # to line endings, but are deterministic on a given platform
+        sizes = {
+            f: os.path.getsize(os.path.join(self.model_path, f))
+            for f in os.listdir(self.model_path)
+            if f.endswith(".cpp")
+            and f not in ("main.cpp", "generic_model.cpp")
+        }
+        sources = ["generic_model.cpp"]
+        groups = _pack_by_size(sizes, MAX_TRANSLATION_UNIT_SOURCE_SIZE)
+        for group in (g for g in groups if len(g) == 1):
+            sources.append(group[0])
+        for i, group in enumerate(g for g in groups if len(g) > 1):
+            # the model name prefix avoids clashes with other generated files
+            filename = f"{self.model_name}_tu{i}.cpp"
+            with open(os.path.join(self.model_path, filename), "w") as f:
+                f.write(
+                    "// Generated model sources compiled as one translation "
+                    "unit\n"
+                )
+                f.writelines(f'#include "{member}"\n' for member in group)
+            sources.append(filename)
+        return sorted(sources)
+
+    def _write_c_make_file(self, sources: list[str]):
+        """Write CMake ``CMakeLists.txt`` file for this model.
+
+        :param sources:
+            Names of the source files to be compiled into the model library.
+        """
+        headers = sorted(
+            f for f in os.listdir(self.model_path) if f.endswith(".h")
+        )
         template_data = {
             "MODELNAME": self.model_name,
-            "SOURCES": sources,
+            "SOURCES": "\n".join(f"{f} " for f in [*sources, *headers]),
             # Use major.minor.patch for find_package compatibility.
             # CMake version only has number components, no ".dev", ".post", ...
             "AMICI_VERSION": ".".join(__version__.split(".")[:3]),
@@ -1394,6 +1439,31 @@ class DEExporter:
             )
 
         self.model_name = model_name
+
+
+def _pack_by_size(sizes: dict[str, int], max_size: int) -> list[list[str]]:
+    """Pack items into groups with a total size of at most ``max_size``.
+
+    First-fit decreasing: items are visited by decreasing size (ties broken
+    by name) and added to the first group they fit in. An item larger than
+    ``max_size`` gets a group of its own.
+
+    :param sizes: Mapping of item names to their sizes.
+    :param max_size: Maximum total size of a group of more than one item.
+    :returns: The groups, each sorted by name, in order of creation.
+    """
+    groups: list[list[str]] = []
+    totals: list[int] = []
+    for name in sorted(sizes, key=lambda n: (-sizes[n], n)):
+        for i, total in enumerate(totals):
+            if total + sizes[name] <= max_size:
+                groups[i].append(name)
+                totals[i] += sizes[name]
+                break
+        else:
+            groups.append([name])
+            totals.append(sizes[name])
+    return [sorted(group) for group in groups]
 
 
 def is_valid_identifier(x: str) -> bool:
