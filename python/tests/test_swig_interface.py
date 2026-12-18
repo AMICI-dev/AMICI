@@ -21,6 +21,7 @@ from amici.sim.sundials import (
     AMICI_FIRST_RHSFUNC_ERR,
     AMICI_NOT_RUN,
     AMICI_SUCCESS,
+    AMICI_TOO_MUCH_WORK,
     CVodeSolver,
     DoubleVector,
     ExpData,
@@ -826,6 +827,14 @@ def test_python_exceptions(sbml_example_presimulation_module):
     model.set_timepoints([1])
     rdata = run_simulation(model, solver)
     assert rdata.status == AMICI_FIRST_RHSFUNC_ERR
+    # the error message includes the reason reported by CVODES
+    assert any(
+        msg.identifier == "FORWARD_FAILURE"
+        and "[cvodes:CVode:FIRST_RHSFUNC_ERR] The right-hand side routine "
+        "failed at the first call"
+        in msg.message
+        for msg in rdata.messages
+    ), list(rdata.messages)
 
     edata = ExpData(model)
     rdatas = run_simulations(
@@ -835,12 +844,49 @@ def test_python_exceptions(sbml_example_presimulation_module):
 
     # model throws, base catches, swig-exception handling is involved
     with pytest.raises(
-        RuntimeError, match="AMICI failed to integrate the forward problem"
+        RuntimeError,
+        match="AMICI failed to integrate the forward problem: "
+        ".*The right-hand side routine failed at the first call",
     ):
         # rethrow=True
         amici._installation._amici.run_simulation(
             solver, None, model.get(), True
         )
+
+
+def test_backward_integration_failure_message(
+    sbml_example_presimulation_module,
+):
+    """The backward integration failure message includes the reason reported
+    by SUNDIALS.
+
+    The message of the failing inner `CVode` call is reported, not the
+    generic one of `CVodeB`.
+    """
+    from amici.sim.sundials import run_simulation
+
+    model = sbml_example_presimulation_module.get_model()
+    model.set_timepoints([0, 1e3])
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.adjoint)
+    solver.set_max_steps_backward_problem(1)
+    edata = ExpData(model)
+    edata.set_measurements(np.ones(edata.nt() * edata.nytrue()))
+    edata.set_noise_scales(np.ones(edata.nt() * edata.nytrue()))
+    rdata = run_simulation(model, solver, edata)
+    assert rdata.status == AMICI_TOO_MUCH_WORK
+    failures = [
+        msg.message
+        for msg in rdata.messages
+        if msg.identifier == "BACKWARD_FAILURE"
+    ]
+    assert len(failures) == 1, list(rdata.messages)
+    assert "AMICI failed to integrate the backward problem: " in failures[0]
+    assert (
+        "[cvodes:CVode:TOO_MUCH_WORK] At t = " in failures[0]
+        and "mxstep steps taken before reaching tout" in failures[0]
+    )
 
 
 def test_run_simulations_conditions_independent(

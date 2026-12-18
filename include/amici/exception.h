@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdarg>
 #include <exception>
+#include <string>
 
 namespace amici {
 
@@ -106,8 +107,10 @@ class IntegrationFailure : public AmiException {
      * @brief Constructor
      * @param code error code returned by cvode/ida
      * @param t time of integration failure
+     * @param details Optional details on the failure, e.g., the solver's
+     * error message
      */
-    IntegrationFailure(int code, realtype t);
+    IntegrationFailure(int code, realtype t, std::string const& details = {});
 
     /** error code returned by cvodes/idas */
     int error_code;
@@ -130,8 +133,10 @@ class IntegrationFailureB : public AmiException {
      *
      * @param code error code returned by CVODES/IDAS
      * @param t time of integration failure
+     * @param details Optional details on the failure, e.g., the solver's
+     * error message
      */
-    IntegrationFailureB(int code, realtype t);
+    IntegrationFailureB(int code, realtype t, std::string const& details = {});
 
     /** error code returned by CVODES/IDAS */
     int error_code;

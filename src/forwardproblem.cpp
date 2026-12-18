@@ -1830,7 +1830,7 @@ SteadyStateStatus SteadyStateProblem::find_steady_state_by_simulation(
             if (model_->get_logger())
                 model_->get_logger()->log(
                     LogSeverity::debug, "OTHER",
-                    "AMICI equilibration failed at t=%g.", ex.time
+                    "AMICI equilibration failed at t=%g: %s", ex.time, ex.what()
                 );
             return SteadyStateStatus::failed;
         }

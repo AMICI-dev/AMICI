@@ -926,7 +926,12 @@ def test_logging_works(observable_dependent_error_model, caplog):
     rdata = run_simulation(model, solver)
     assert rdata.status != AMICI_SUCCESS
     # this is a DEBUG level message and should be there by default
-    assert "mxstep steps taken" in caplog.text
+    # (the text is also part of the ERROR level failure message)
+    assert any(
+        record.levelno == logging.DEBUG
+        and "mxstep steps taken" in record.getMessage()
+        for record in caplog.records
+    ), caplog.text
 
     caplog.clear()
 
@@ -938,7 +943,10 @@ def test_logging_works(observable_dependent_error_model, caplog):
         logger.setLevel(logging.WARNING)
         rdata = run_simulation(model, solver)
         assert rdata.status != AMICI_SUCCESS
-        assert "mxstep steps taken" not in caplog.text
+        assert "mxstep steps taken" in caplog.text
+        assert not any(
+            record.levelno < logging.WARNING for record in caplog.records
+        ), caplog.text
     finally:
         logger.setLevel(old_lvl)
 

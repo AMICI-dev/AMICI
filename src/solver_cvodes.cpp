@@ -1243,10 +1243,13 @@ int CVodeSolver::solve(realtype const tout, int const itask) const {
             return CV_ROOT_RETURN;
         }
     }
+    clear_sundials_errors();
     int status
         = CVode(solver_memory_.get(), tout, x_.get_nvector(), &t_, itask);
     if (status < 0) // status > 0 is okay and is used for e.g. root return
-        throw IntegrationFailure(status, t_);
+        throw IntegrationFailure(
+            status, t_, get_sundials_error_message(status)
+        );
     solver_was_called_F_ = true;
     return status;
 }
@@ -1262,13 +1265,16 @@ int CVodeSolver::solve_f(
         }
     }
     adj_data_point_alloc_failed = false;
+    clear_sundials_errors();
     int status = CVodeF(
         solver_memory_.get(), tout, x_.get_nvector(), &t_, itask, ncheckPtr
     );
     if (adj_data_point_alloc_failed)
         throw CvodeException(CV_MEM_FAIL, "CVodeF");
     if (status < 0) // status > 0 is okay and is used for e.g. root return
-        throw IntegrationFailure(status, t_);
+        throw IntegrationFailure(
+            status, t_, get_sundials_error_message(status)
+        );
     solver_was_called_F_ = true;
     return status;
 }
@@ -1307,13 +1313,16 @@ void CVodeSolver::solve_b(realtype const tBout, int const itaskB) const {
 
     if (force_reinit_postprocess_B_)
         reinit_post_process_b(tBout);
+    clear_sundials_errors();
     int status = CVodeB(solver_memory_.get(), tBout, itaskB);
     // This does not seem to be documented, but CVodeB may also return
     // CV_TSTOP_RETURN
     // https://github.com/LLNL/sundials/issues/580
     if (status != CV_SUCCESS && status != CV_TSTOP_RETURN) {
         gsl_Expects(status < 0);
-        throw IntegrationFailureB(status, tBout);
+        throw IntegrationFailureB(
+            status, tBout, get_sundials_error_message(status)
+        );
     }
     solver_was_called_B_ = true;
 }
