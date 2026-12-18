@@ -104,7 +104,13 @@ extern std::map<ModelQuantity, std::string> const model_quantity_to_str;
  * @brief The Model class represents an AMICI ODE/DAE model.
  *
  * The model can compute various model related quantities based on symbolically
- * generated code.
+ * generated code. For partial and total derivatives of the model functions,
+ * see AbstractModel. Sensitivities are *total* if they include the
+ * dependencies via the state \f$ x(p) \f$ and the event times, e.g.,
+ * \f$ s_y = \frac{\mathrm{d} y}{\mathrm{d} x} s_x
+ * + \frac{\mathrm{d} y}{\mathrm{d} p} \f$ for the observables.
+ * *Partial* sensitivities (to be used with adjoint sensitivities) exclude
+ * them, except for the dependencies via the algebraic state variables of DAEs.
  */
 class Model : public AbstractModel, public ModelDimensions {
   public:
@@ -1086,7 +1092,7 @@ class Model : public AbstractModel, public ModelDimensions {
     std::vector<realtype> get_initial_state(realtype t0);
 
     /**
-     * @brief Get the initial state for Model::t0()`.
+     * @brief Get the initial state for Model::t0().
      *
      * @return Initial state vector, before any events are executed.
      */
@@ -1246,11 +1252,11 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Get sensitivity of time-resolved observables.
      *
-     * Total derivative \f$ sy = dydx * sx + dydp\f$
-     * (only for forward sensitivities).
+     * Total sensitivity `sy = dydx * sx + dydp` (only for forward
+     * sensitivities).
      *
-     * @param sy buffer (shape `ny` x `nplist`, row-major)
-     * @param t Timpoint
+     * @param sy buffer (shape `nplist` x `ny`, row-major)
+     * @param t Timepoint
      * @param x State variables
      * @param sx State sensitivities
      */
@@ -1274,9 +1280,10 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Sensitivity of time-resolved observable standard deviation.
      *
-     * Total derivative (can be used with both adjoint and forward sensitivity).
+     * Total sensitivity if `sy` is the total sensitivity of the
+     * observables.
      *
-     * @param ssigmay Buffer (shape `ny` x `nplist`, row-major)
+     * @param ssigmay Buffer (shape `nplist` x `ny`, row-major)
      * @param sy Sensitivity of time-resolved observables for current timepoint
      * @param it Timepoint index
      * @param edata Pointer to experimental data instance (optional, pass
@@ -1288,7 +1295,7 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Add time-resolved measurement negative log-likelihood \f$ Jy \f$.
+     * @brief Add time-resolved measurement negative log-likelihood `Jy`.
      *
      * @param Jy Buffer (shape 1)
      * @param it Timepoint index
@@ -1301,10 +1308,11 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Add sensitivity of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$.
+     * log-likelihood `Jy`.
      *
      * @param sllh First-order buffer (shape `nplist`)
-     * @param s2llh Second-order buffer (shape `nJ - 1` x `nplist`, row-major)
+     * @param s2llh Second-order buffer
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param it Timepoint index
      * @param x State variables
      * @param sx State sensitivities
@@ -1317,13 +1325,13 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Add sensitivity of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$.
+     * log-likelihood `Jy`.
      *
-     * Partial derivative (to be used with adjoint sensitivities).
+     * Partial sensitivity (to be used with adjoint sensitivities).
      *
      * @param sllh First order output buffer (shape `nplist`)
      * @param s2llh Second order output buffer
-     * (shape `nJ - 1` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param it Timepoint index
      * @param x State variables
      * @param edata Experimental data
@@ -1334,10 +1342,10 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Get state sensitivity of the negative log-likelihood \f$ Jy \f$,
-     * partial derivative (to be used with adjoint sensitivities).
+     * @brief Get state sensitivity of the negative log-likelihood `Jy`,
+     * partial sensitivity (to be used with adjoint sensitivities).
      *
-     * @param dJydx Output buffer (shape `nJ` x `nx_solver`, row-major)
+     * @param dJydx Output buffer (shape `nJ` x `nx_solver`, column-major)
      * @param it Timepoint index
      * @param x State variables
      * @param edata Experimental data instance
@@ -1361,9 +1369,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x State variables
      * @param dJydx State derivative of the objective (shape `nJ` x
-     * `nx_solver`), updated in place.
+     * `nx_solver`, column-major), updated in place.
      * @param dJydp Parameter derivative of the objective (shape `nJ` x
-     * `nplist`), updated in place. May be empty.
+     * `nplist`, column-major), updated in place. May be empty.
      */
     virtual void project_algebraic_objective_derivatives(
         [[maybe_unused]] realtype t, [[maybe_unused]] AmiVector const& x,
@@ -1407,9 +1415,9 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Get sensitivities of event-resolved observables.
      *
-     * Total derivative (only forward sensitivities).
+     * Total sensitivity (only forward sensitivities).
      *
-     * @param sz Output buffer (shape `nz x nplist`, row-major)
+     * @param sz Output buffer (shape `nplist` x `nz`, row-major)
      * @param ie Event index
      * @param t Timepoint
      * @param x State variables
@@ -1449,9 +1457,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Get sensitivities of regularization for event-resolved
      * observables.
      *
-     * Total derivative. Only forward sensitivities.
+     * Total sensitivity. Only forward sensitivities.
      *
-     * @param srz Output buffer (shape `nz x nplist`, row-major)
+     * @param srz Output buffer (shape `nplist` x `nz`, row-major)
      * @param ie Event index
      * @param t Timepoint
      * @param x State variables
@@ -1480,9 +1488,10 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Get sensitivities of event-resolved observable standard
      * deviations.
      *
-     * Total derivative (only forward sensitivities).
+     * Total sensitivity, except for the dependencies of `sigmaz` on the event
+     * time.
      *
-     * @param ssigmaz Output buffer (shape `nz x nplist`, row-major)
+     * @param ssigmaz Output buffer (shape `nplist` x `nz`, row-major)
      * @param ie Event index
      * @param nroots Event occurrence
      * @param t Timepoint
@@ -1526,13 +1535,14 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Add sensitivity of event-resolved measurement negative
-     * log-likelihood \f$ Jz \f$.
+     * log-likelihood `Jz`.
      *
-     * Total derivative (to be used with forward sensitivities).
+     * Total sensitivity, except for the dependencies of `sigmaz` on the event
+     * time (to be used with forward sensitivities).
      *
      * @param sllh First order buffer (shape `nplist`)
      * @param s2llh Second order buffer
-     * (shape `nJ-1` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param ie Event index
      * @param nroots Event occurrence
      * @param t Timepoint
@@ -1550,14 +1560,14 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Add sensitivity of the negative log-likelihood \f$ Jrz \f$ of
+     * @brief Add sensitivity of the negative log-likelihood `Jrz` of
      * the root function value of an event that did not occur.
      *
-     * Total derivative (to be used with forward sensitivities).
+     * Total sensitivity (to be used with forward sensitivities).
      *
      * @param sllh First order buffer (shape `nplist`)
      * @param s2llh Second order buffer
-     * (shape `nJ-1` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param ie Event index
      * @param nroots Event occurrence
      * @param t Timepoint
@@ -1573,13 +1583,13 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Add sensitivity of event-resolved measurement negative
-     * log-likelihood \f$ Jz \f$.
+     * log-likelihood `Jz`.
      *
-     * Partial derivative (to be used with adjoint sensitivities).
+     * Partial sensitivity (to be used with adjoint sensitivities).
      *
      * @param sllh First order buffer (shape `nplist`)
      * @param s2llh Second order buffer
-     * (shape `(nJ-1)` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param ie Event index
      * @param nroots Event occurrence
      * @param t Timepoint
@@ -1592,14 +1602,14 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Add sensitivity of the negative log-likelihood \f$ Jrz \f$ of
+     * @brief Add sensitivity of the negative log-likelihood `Jrz` of
      * the root function value of an event that did not occur.
      *
-     * Partial derivative (to be used with adjoint sensitivities).
+     * Partial sensitivity (to be used with adjoint sensitivities).
      *
      * @param sllh First order buffer (shape `nplist`)
      * @param s2llh Second order buffer
-     * (shape `(nJ-1)` x `nplist`, row-major)
+     * (shape `nJ - 1` x `nplist`, column-major)
      * @param ie Event index
      * @param nroots Event occurrence
      * @param t Timepoint
@@ -1612,12 +1622,13 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief State sensitivity of the negative log-likelihood \f$ Jz \f$.
+     * @brief State sensitivity of the negative log-likelihood `Jz`.
      *
-     * Partial derivative (to be used with adjoint sensitivities).
+     * Partial sensitivity (to be used with adjoint sensitivities).
      *
-     * Also returns the total time derivative of \f$ Jz \f$ along the
-     * trajectory, which determines the dependence on the event time.
+     * Also returns the total time derivative of `Jz` along the trajectory,
+     * which determines the dependence on the event time (without the
+     * dependencies of `sigmaz` on time).
      *
      * @param dJzdx Output buffer (shape `nJ` x `nx_solver`, column-major)
      * @param dJzdt Output buffer (shape `nJ`, see `fdJzdt`)
@@ -1636,9 +1647,9 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Add the state sensitivity of the negative log-likelihood
-     * \f$ Jrz \f$ of the root function value of an event that did not occur.
+     * `Jrz` of the root function value of an event that did not occur.
      *
-     * Partial derivative (to be used with adjoint sensitivities).
+     * Partial sensitivity (to be used with adjoint sensitivities).
      *
      * @param dJrzdx Buffer to add to (shape `nJ` x `nx_solver`,
      * column-major)
@@ -1692,9 +1703,8 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Derivative of the root functions w.r.t. the solver states.
-     *
-     * Includes the dependence via the model expressions (`w`).
+     * @brief Total derivative of the root functions w.r.t. the solver state
+     * variables.
      *
      * Evaluates the model expressions at `x`, overwriting the model's derived
      * state. The static expressions must have been evaluated before.
@@ -2237,8 +2247,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void fy(realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
-     * the model parameters `p` (the given rows of `dydp`).
+     * @brief Compute the total derivative of the given observables `y`
+     * w.r.t. the model parameters `p` (the given rows of `dydp`).
      *
      * @param t Current timepoint
      * @param x Current state
@@ -2250,8 +2260,8 @@ class Model : public AbstractModel, public ModelDimensions {
     );
 
     /**
-     * @brief Compute the derivative of the given observables \f$ y \f$ w.r.t.
-     * the state variables `x` (the given rows of `dydx`).
+     * @brief Compute the total derivative of the given observables `y`
+     * w.r.t. the solver state variables (the given rows of `dydx`).
      *
      * @param t Current timepoint
      * @param x Current state
@@ -2271,8 +2281,9 @@ class Model : public AbstractModel, public ModelDimensions {
     void fsigmay(int it, ExpData const* edata);
 
     /**
-     * @brief Compute partial derivative of the given standard deviations of
-     * measurements w.r.t. model parameters (the given rows of `dsigmaydp`).
+     * @brief Compute the total derivative of the given standard deviations
+     * of measurements w.r.t. model parameters at fixed `y` (the given rows of
+     * `dsigmaydp`).
      *
      * @param it Timepoint index
      * @param edata pointer to `amici::ExpData` data instance holding sigma
@@ -2302,8 +2313,11 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdsigmaydy(int it, ExpData const* edata);
 
     /**
-     * @brief Compute partial derivative of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$.
+     * @brief Compute the derivative of time-resolved measurement negative
+     * log-likelihood `Jy` w.r.t. observables `y` at fixed `sigmay`.
+     *
+     * Also computes `dJydsigmay` and `dsigmaydy`, from which total_dJydy()
+     * adds the dependencies via `sigmay`.
      *
      * @param it timepoint index
      * @param x state variables
@@ -2346,7 +2360,7 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Compute sensitivity of time-resolved measurement negative
-     * log-likelihood \f$ Jy \f$ w.r.t. parameters for the given timepoint.
+     * log-likelihood `Jy` w.r.t. parameters for the given timepoint.
      *
      * @param it timepoint index
      * @param x state variables
@@ -2356,7 +2370,7 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Sensitivity of time-resolved measurement negative log-likelihood
-     * \f$ Jy \f$ w.r.t. state variables.
+     * `Jy` w.r.t. state variables.
      *
      * @param it Timepoint index
      * @param x State variables
@@ -2374,8 +2388,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void fz(int ie, realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute partial derivative of event-resolved output `z` w.r.t.
-     * model parameters `p`
+     * @brief Compute the total derivative of event-resolved output `z` w.r.t.
+     * model parameters `p` at fixed event time.
      *
      * @param ie event index
      * @param t current timepoint
@@ -2384,8 +2398,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdzdp(int ie, realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute partial derivative of event-resolved output `z` w.r.t.
-     * model states `x`.
+     * @brief Compute the total derivative of event-resolved output `z`
+     * w.r.t. the solver state variables at fixed event time.
      *
      * @param ie Event index
      * @param t Current timepoint
@@ -2421,8 +2435,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void frz(int ie, realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute sensitivity of event-resolved root output w.r.t. model
-     * parameters `p`.
+     * @brief Compute the total derivative of event-resolved root output `rz`
+     * w.r.t. model parameters `p` at fixed event time.
      *
      * @param ie Event index
      * @param t Current timepoint
@@ -2431,8 +2445,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdrzdp(int ie, realtype t, AmiVector const& x);
 
     /**
-     * @brief Compute sensitivity of event-resolved measurements \f$ rz \f$
-     * w.r.t. model states `x`.
+     * @brief Compute the total derivative of event-resolved root output `rz`
+     * w.r.t. the solver state variables at fixed event time.
      *
      * @param ie Event index
      * @param t Current timepoint
@@ -2463,7 +2477,7 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Compute partial derivative of event measurement negative
-     * log-likelihood \f$ Jz \f$.
+     * log-likelihood `Jz`.
      *
      * @param ie Event index
      * @param nroots Event index
@@ -2477,7 +2491,7 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Compute sensitivity of event measurement negative log-likelihood
-     * \f$ Jz \f$ w.r.t. standard deviation sigmaz.
+     * `Jz` w.r.t. standard deviation sigmaz.
      *
      * @param ie Event index
      * @param nroots Event index
@@ -2581,7 +2595,8 @@ class Model : public AbstractModel, public ModelDimensions {
      *
      * @param sx State sensitivities
      * @param sllh First order buffer (shape `nplist`)
-     * @param s2llh Second order buffer (shape `nJ-1` x `nplist`, row-major)
+     * @param s2llh Second order buffer
+     * (shape `nJ - 1` x `nplist`, column-major)
      */
     void write_event_objective_sensitivity(
         AmiVectorArray const& sx, std::vector<realtype>& sllh,
@@ -2590,7 +2605,9 @@ class Model : public AbstractModel, public ModelDimensions {
 
     /**
      * @brief Compute the total time derivative of the event-resolved
-     * measurement negative log-likelihood Jz along the trajectory.
+     * measurement negative log-likelihood `Jz` along the trajectory.
+     *
+     * Does not include the dependencies of `sigmaz` on time.
      *
      * @param ie Event index
      * @param nroots Event occurrence
@@ -2647,7 +2664,7 @@ class Model : public AbstractModel, public ModelDimensions {
     void fsspl(realtype t);
 
     /**
-     * @brief Compute recurring terms in xdot.
+     * @brief Compute the model expressions `w`.
      *
      * @param t Timepoint
      * @param x Array with the states
@@ -2659,7 +2676,13 @@ class Model : public AbstractModel, public ModelDimensions {
     void fw(realtype t, realtype const* x, bool include_static = true);
 
     /**
-     * @brief Compute parameter derivative for recurring terms in xdot.
+     * @brief Compute the total derivative of the model expressions `w` w.r.t.
+     * the model parameters.
+     *
+     * Adds the dependencies via `w` (see AbstractModel) to the result of the
+     * model-specific AbstractModel::fdwdp(), which includes the dependencies
+     * via `tcl`, but not those via `w`, by applying the chain rule through
+     * `dwdw` ModelDimensions::w_recursion_depth times.
      *
      * @param t Timepoint
      * @param x Array with the states
@@ -2753,7 +2776,13 @@ class Model : public AbstractModel, public ModelDimensions {
     gsl::span<char const> w_in_xdot();
 
     /**
-     * @brief Compute state derivative for recurring terms in xdot.
+     * @brief Compute the total derivative of the model expressions `w` w.r.t.
+     * the solver state variables.
+     *
+     * Adds the dependencies via `w` (see AbstractModel) to the partial
+     * derivative computed by the model-specific AbstractModel::fdwdx(), by
+     * applying the chain rule through `dwdw`
+     * ModelDimensions::dwdx_recursion_depth() times.
      *
      * @param t Timepoint
      * @param x Array with the states
@@ -2765,7 +2794,8 @@ class Model : public AbstractModel, public ModelDimensions {
     void fdwdx(realtype t, realtype const* x, bool include_static = true);
 
     /**
-     * @brief Compute self derivative for recurring terms in xdot.
+     * @brief Compute the partial derivative of the model expressions `w`
+     * w.r.t. the model expressions `w`.
      *
      * @param t Timepoint
      * @param x Array with the states
@@ -2806,7 +2836,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param k constant vector
      * @param x_solver State variables with conservation laws applied
      * @param tcl Total abundances for conservation laws
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      */
     virtual void fsx_rdata(
         realtype* sx_rdata, realtype const* sx_solver, realtype const* stcl,
@@ -2860,7 +2890,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * laws
      * @param sx_rdata State sensitivity variables with conservation laws
      * expanded
-     * @param ip Sensitivity index
+     * @param ip index of the parameter in `p`
      * @param x_rdata State variables with conservation laws expanded
      * @param p parameter vector
      * @param k constant vector

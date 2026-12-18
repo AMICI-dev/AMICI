@@ -137,16 +137,6 @@ class Model_DAE : public Model {
         const_N_Vector xB, const_N_Vector dxB, SUNMatrix JB
     );
 
-    /**
-     * @brief Diagonal of the Jacobian (for preconditioning)
-     *
-     * @param t timepoint
-     * @param JDiag Vector to which the Jacobian diagonal will be written
-     * @param cj scaling factor, inverse of the step size
-     * @param x Vector with the states
-     * @param dx Vector with the derivative states
-     **/
-
     void fJDiag(
         realtype t, AmiVector& JDiag, realtype cj, AmiVector const& x,
         AmiVector const& dx
@@ -286,31 +276,18 @@ class Model_DAE : public Model {
         realtype t, const_N_Vector xB, const_N_Vector dxB, N_Vector qBdot
     ) const;
 
-    /**
-     * @brief Sparse Jacobian function backward, steady state case
-     * @param JB sparse matrix to which values of the Jacobian will be written
-     */
     void fJSparseB_ss(SUNMatrix JB) override;
 
-    /**
-     * @brief Computes the sparse backward Jacobian for steadystate integration
-     * and writes it to the model member
-     *
-     * @param t timepoint
-     * @param cj scalar in Jacobian
-     * @param x Vector with the states
-     * @param dx Vector with the derivative states
-     * @param xB Vector with the adjoint states
-     * @param dxB Vector with the adjoint derivative states
-     * @param xBdot Vector with the adjoint state right hand side
-     */
     void write_steady_state_JB(
         realtype t, realtype cj, AmiVector const& x, AmiVector const& dx,
         AmiVector const& xB, AmiVector const& dxB, AmiVector const& xBdot
     ) override;
 
     /**
-     * @brief Sensitivity of dx/dt wrt model parameters p
+     * @brief Total derivative of the residual function w.r.t. the model
+     * parameters `p`
+     *
+     * Computes `dxdotdp_explicit + dxdotdw * dwdp`.
      *
      * @param t timepoint
      * @param x Vector with the states
@@ -344,7 +321,7 @@ class Model_DAE : public Model {
      * @param t timepoint
      * @param x Vector with the states
      * @param dx Vector with the derivative states
-     * @param ip parameter index
+     * @param ip index of the parameter in `plist`
      * @param sx Vector with the state sensitivities
      * @param sdx Vector with the derivative state sensitivities
      * @param sxdot Vector with the sensitivity right hand side
@@ -404,7 +381,7 @@ class Model_DAE : public Model {
      * @param cj scaling factor, inverse of the step size
      * @param dx Vector with the derivative states
      * @param w vector with helper variables
-     * @param dwdx derivative of w wrt x
+     * @param dwdx total derivative of `w` w.r.t. `x` (see Model::fdwdx())
      **/
     virtual void fJSparse(
         SUNMatrixContent_Sparse JSparse, realtype t, realtype const* x,
@@ -449,9 +426,11 @@ class Model_DAE : public Model {
     ) = 0;
 
     /**
-     * @brief Model specific implementation of fdxdotdp_explicit, no w chainrule
+     * @brief Model specific implementation of fdxdotdp_explicit, without the
+     * chain rule through `w`
      *
-     * @param dxdotdp_explicit partial derivative xdot wrt p
+     * @param dxdotdp_explicit partial derivative of `xdot` w.r.t. `p`
+     * (`dxdotdw * dwdp` is added in fdxdotdp() and applied in fqBdot())
      * @param t timepoint
      * @param x Vector with the states
      * @param p parameter vector
@@ -481,9 +460,11 @@ class Model_DAE : public Model {
     virtual void fdxdotdp_explicit_rowvals(SUNMatrixWrapper& dxdotdp);
 
     /**
-     * @brief Model specific implementation of fdxdotdx_explicit, no w chainrule
+     * @brief Model specific implementation of fdxdotdx_explicit, without the
+     * chain rule through `w`
      *
-     * @param dxdotdx_explicit partial derivative xdot wrt x
+     * @param dxdotdx_explicit partial derivative of `xdot` w.r.t. `x`
+     * (`dxdotdw * dwdx` is added in fJSparse())
      * @param t timepoint
      * @param x Vector with the states
      * @param p parameter vector
@@ -515,7 +496,7 @@ class Model_DAE : public Model {
     /**
      * @brief Model specific implementation of fdxdotdw, data part
      *
-     * @param dxdotdw partial derivative xdot wrt w
+     * @param dxdotdw partial derivative of `xdot` w.r.t. `w`
      * @param t timepoint
      * @param x Vector with the states
      * @param p parameter vector
@@ -545,7 +526,8 @@ class Model_DAE : public Model {
     virtual void fdxdotdw_rowvals(SUNMatrixWrapper& dxdotdw);
 
     /**
-     * @brief Sensitivity of dx/dt wrt model parameters w
+     * @brief Partial derivative of the residual function w.r.t. the model
+     * expressions `w`
      *
      * @param t timepoint
      * @param x Vector with the states
@@ -554,8 +536,9 @@ class Model_DAE : public Model {
     void fdxdotdw(realtype t, const_N_Vector x, const_N_Vector dx);
 
     /**
-     * @brief Partial derivative of dx/dt wrt model parameters p, without the
-     * chain rule through w (stored in `dxdotdp_explicit`)
+     * @brief Partial derivative of the residual function w.r.t. the model
+     * parameters `p`, without the chain rule through `w` (stored in
+     * `dxdotdp_explicit`)
      *
      * Requires `w` for the current state.
      *
@@ -599,10 +582,10 @@ class Model_DAE : public Model {
     );
 
     /**
-     * @brief Explicit time derivative of the algebraic equations.
+     * @brief Time derivative of the algebraic equations at fixed state.
      *
-     * Partial derivative with respect to time at fixed states and Heaviside
-     * variables, including the time dependence via `w`.
+     * Total derivative with respect to time at fixed state and Heaviside
+     * variables.
      * The components for the differential equations are zero.
      * Time derivatives of splines are approximated by one-sided finite
      * differences towards larger `t`.

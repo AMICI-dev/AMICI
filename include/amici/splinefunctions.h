@@ -107,7 +107,7 @@ class AbstractSpline {
      * parameter at a given point
      *
      * @param t point at which the sensitivity is to be evaluated
-     * @param ip index of the parameter
+     * @param ip index of the parameter in `plist`
      * @return sensitivity of the spline with respect to the `ip`th parameter
      * at `t`
      */
@@ -118,7 +118,7 @@ class AbstractSpline {
      * parameter at a given point
      *
      * @param t point at which the sensitivity is to be evaluated
-     * @param ip index of the parameter
+     * @param ip index of the parameter in `plist`
      * @param value value of the spline at the given time point.
      *        It is used e.g. when interpolation is carried out in log-space.
      *        If omitted it will be computed.
@@ -134,7 +134,7 @@ class AbstractSpline {
      * in the scale in which interpolation is carried out (e.g., log-scale)
      *
      * @param t point at which the sensitivity is to be evaluated
-     * @param ip index of the parameter
+     * @param ip index of the parameter in `plist`
      * @return scaled sensitivity of the spline with respect to the `ip`th
      * parameter at `t`
      */
@@ -188,7 +188,7 @@ class AbstractSpline {
      * with respect to the given parameter
      * as the evaluation point tends to positive infinity.
      *
-     * @param ip parameter index
+     * @param ip index of the parameter in `plist`
      * @return limit value
      */
     [[nodiscard]] realtype get_final_sensitivity(int ip) const;
@@ -199,7 +199,7 @@ class AbstractSpline {
      * (in the scale in which interpolation is carried out)
      * as the evaluation point tends to positive infinity.
      *
-     * @param ip parameter index
+     * @param ip index of the parameter in `plist`
      * @return limit value
      */
     [[nodiscard]] realtype get_final_sensitivity_scaled(int ip) const;
