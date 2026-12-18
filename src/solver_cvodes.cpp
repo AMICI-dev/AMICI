@@ -1729,6 +1729,12 @@ static int fxBdot_ss(realtype t, N_Vector xB, N_Vector xBdot, void* user_data) {
     Expects(typed_udata);
     auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
+    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
+    Expects(solver);
+
+    if (solver->time_exceeded(500)) {
+        return AMICI_MAX_TIME_EXCEEDED;
+    }
 
     model->fxBdot_ss(t, xB, xBdot);
     return model->check_finite(

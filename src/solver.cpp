@@ -167,7 +167,7 @@ void Solver::apply_max_num_steps_B() const {
                     "Reached maximum number of steps %ld before "
                     "reaching tout at t=%g in backward "
                     "problem %i.",
-                    maxstepsB_, t_, i_mem_b
+                    maxstepsB, t_, i_mem_b
                 );
             set_max_num_steps_b(i_mem_b, maxstepsB - curstepsB);
         }

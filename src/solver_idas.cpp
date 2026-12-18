@@ -1721,6 +1721,12 @@ static int fxBdot_ss(
     Expects(typed_udata);
     auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
+    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
+    Expects(solver);
+
+    if (solver->time_exceeded(500)) {
+        return AMICI_MAX_TIME_EXCEEDED;
+    }
 
     model->fxBdot_ss(t, xB, dxB, xBdot);
     return model->check_finite(
