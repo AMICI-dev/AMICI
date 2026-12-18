@@ -72,10 +72,12 @@ def models(tmp_path_factory):
   conversion: complex => $enzyme + product; compartment_*k_convert*complex;
   decay: product => ; compartment_*k_decay*product;
 
-  enzyme = init_enzyme;
+  enzyme = init_enzyme * enzyme_scale;
   substrate = init_substrate;
 
   const init_enzyme = 2;
+  // makes the conservation law total depend on a free parameter
+  const enzyme_scale = 1;
   const init_substrate = 5;
   const synthesis_substrate = 0;
   const k_bind = 10;
@@ -199,6 +201,14 @@ def test_compare_conservation_laws_sbml(models, edata_fixture):
     # run simulations
     rdata_cl = get_results(model_with_cl, sensi_order=1)
     assert rdata_cl["status"] == AMICI_SUCCESS
+    # the sensitivities of the eliminated `enzyme` are those of the
+    #  conservation law total, which depends on `enzyme_scale`
+    sx_enzyme = rdata_cl.sx[
+        :,
+        model_with_cl.get_free_parameter_ids().index("enzyme_scale"),
+        model_with_cl.get_state_ids().index("enzyme"),
+    ]
+    assert np.all(np.abs(sx_enzyme) > 1e-3)
     rdata = get_results(model_without_cl, sensi_order=1)
     assert rdata["status"] == AMICI_SUCCESS
 
@@ -344,7 +354,16 @@ def test_adjoint_pre_and_post_equilibration(models, edata_fixture):
             )
             assert raa.status == AMICI_SUCCESS
 
-            assert_allclose(raa_cl["sllh"], raa["sllh"], 1e-5, 1e-5)
+            # The Jacobian of `model` is singular, and its adjoint
+            #  sensitivities w.r.t. `enzyme_scale`, which only affects the
+            #  initial value of the constant species, are wrong with
+            #  post-equilibration (#3646).
+            ip = [
+                i
+                for i, par_id in enumerate(model.get_free_parameter_ids())
+                if par_id != "enzyme_scale"
+            ]
+            assert_allclose(raa_cl["sllh"][ip], raa["sllh"][ip], 1e-5, 1e-5)
 
 
 @skip_on_valgrind

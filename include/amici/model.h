@@ -252,7 +252,8 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param sx Reference to state variable sensitivities
      * @param sdx Reference to time derivative of state sensitivities (DAE only)
      * @param computeSensitivities Flag indicating whether sensitivities are to
-     * be computed
+     * be computed. Also determines whether `ModelState::stotal_cl` is
+     * allocated.
      * @param roots_found boolean indicators indicating whether roots were found
      * at t0 by this fun
      */
@@ -997,7 +998,11 @@ class Model : public AbstractModel, public ModelDimensions {
             throw AmiException("Mismatch in Heaviside size");
         if (gsl::narrow<int>(state.total_cl.size()) != ncl())
             throw AmiException("Mismatch in conservation law size");
-        if (gsl::narrow<int>(state.stotal_cl.size()) != ncl() * np())
+        // empty without sensitivities (see `initialize`)
+        if (!state.stotal_cl.empty()
+            && state.stotal_cl.size()
+                   != static_cast<std::size_t>(ncl())
+                          * static_cast<std::size_t>(np()))
             throw AmiException("Mismatch in conservation law sensitivity size");
         bool const parameters_changed
             = state.fixed_parameters != state_.fixed_parameters
@@ -2901,6 +2906,26 @@ class Model : public AbstractModel, public ModelDimensions {
      * stateIsNonNegative
      */
     realtype const* compute_x_pos(AmiVector const& x);
+
+    /**
+     * @brief Sensitivities of the conservation law totals.
+     *
+     * @return `state_.stotal_cl`, for passing to the model functions
+     * @throws AmiException if `state_.stotal_cl` is not allocated, i.e., the
+     * model was not initialized for sensitivity analysis
+     */
+    [[nodiscard]] realtype const* stotal_cl_data() const;
+
+    /**
+     * @brief Sensitivities of the conservation law totals w.r.t. one
+     * sensitivity parameter.
+     *
+     * @param ip Index in the parameter list
+     * @return The `ncl` entries of `state_.stotal_cl` for parameter
+     * `plist(ip)`, or `nullptr` if there are no conservation laws
+     * @throws AmiException see `stotal_cl_data`
+     */
+    [[nodiscard]] realtype* stotal_cl_slice(int ip);
 
     /** All variables necessary for function evaluation */
     ModelState state_;
