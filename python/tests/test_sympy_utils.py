@@ -1,9 +1,13 @@
 """Tests related to the sympy_utils module."""
 
+import contextlib
+
 import pytest
 import sympy as sp
 from amici._symbolic.sympy_utils import (
+    _DERIVATIVE_PATCHES,
     _MIN_PARALLEL_ELEMENTS,
+    _custom_abs_eval_derivative,
     _custom_pow_eval_derivative,
     _get_mp_context,
     _get_n_procs,
@@ -53,6 +57,34 @@ def test_monkeypatch():
 
     # check that the monkeypatch is transient
     assert (t**n).diff(t).subs(vals) is sp.nan
+
+
+@skip_on_valgrind
+def test_abs_derivative():
+    """``Abs`` derivatives don't involve ``re``, ``im``, or ``arg``, also if
+    sympy can't prove the argument to be real
+    (https://github.com/AMICI-dev/AMICI/issues/3760)."""
+    k, x = sp.symbols("k x", real=True)
+    f = k * sp.log(x)
+    complex_parts = (sp.re, sp.im, sp.arg)
+
+    # sympy can't prove that log(x) is real
+    assert sp.Abs(f).diff(k).has(*complex_parts)
+
+    # sympy's cache doesn't record which rule a derivative was computed with
+    #  (https://github.com/AMICI-dev/AMICI/issues/3737)
+    sp.core.cache.clear_cache()
+    with _monkeypatched(
+        sp.Abs, "_eval_derivative", _custom_abs_eval_derivative
+    ):
+        assert sp.Abs(f).diff(k) == sp.sign(f) * sp.log(x)
+        assert sp.Abs(f).diff(x) == sp.sign(f) * k / x
+        # same as sympy's result for arguments that are known to be real
+        assert sp.Abs(k * x).diff(k) == x * sp.sign(k * x)
+
+    # check that the monkeypatch is transient
+    sp.core.cache.clear_cache()
+    assert sp.Abs(f).diff(k).has(*complex_parts)
 
 
 @skip_on_valgrind
@@ -178,20 +210,23 @@ def test_parallel_applyfunc(nprocs, n_elements, sparse):
 
 @skip_on_valgrind
 @pytest.mark.parametrize("nprocs", [1, 2], indirect=True)
-def test_pool_uses_pow_patch(nprocs):
-    """Derivatives computed in the worker pool must use the ``Pow``
-    derivative patch (https://github.com/AMICI-dev/AMICI/issues/3735),
+@pytest.mark.parametrize("term", ["pow", "abs"])
+def test_pool_uses_derivative_patches(nprocs, term):
+    """Derivatives computed in the worker pool must use the derivative
+    patches (https://github.com/AMICI-dev/AMICI/issues/3735),
     also after the workers computed unpatched derivatives (see
     https://github.com/AMICI-dev/AMICI/issues/3737)."""
     x, k, h = sp.symbols("x K h")
+    term = {"pow": (x / k) ** h, "abs": sp.Abs(k * sp.log(x))}[term]
     # enough elements for the pool to be used
     n = 2 * _MIN_PARALLEL_ELEMENTS
-    eq = sp.Matrix([(x / k) ** h * sp.Symbol(f"z{i}") for i in range(n)])
+    eq = sp.Matrix([term * sp.Symbol(f"z{i}") for i in range(n)])
 
     def patch():
-        return _monkeypatched(
-            sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
-        )
+        stack = contextlib.ExitStack()
+        for cls, func in _DERIVATIVE_PATCHES:
+            stack.enter_context(_monkeypatched(cls, "_eval_derivative", func))
+        return stack
 
     # sympy's cache doesn't record which rule a derivative was computed
     #  with. Start with an empty cache and new workers.
