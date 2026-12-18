@@ -796,6 +796,14 @@ TEST_F(SunMatrixWrapperTest, SparseMultiply) {
     A_sparse.multiply(c, b);
     checkEqualArray(d, c, TEST_ATOL, TEST_RTOL, "multiply");
 
+    // c = a + alpha * A b
+    c = a;
+    A_sparse.multiply(c, b, -2.0);
+    std::vector<double> d_alpha(a.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+        d_alpha[i] = a[i] - 2.0 * (d[i] - a[i]);
+    checkEqualArray(d_alpha, c, TEST_ATOL, TEST_RTOL, "multiply alpha");
+
     auto A_csr = SUNMatrixWrapper(A, 0.0, CSR_MAT);
     c = a;
     A_csr.multiply(c, b);
