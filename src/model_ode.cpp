@@ -190,34 +190,6 @@ std::unique_ptr<Solver> Model_ODE::create_solver() {
     return std::unique_ptr<Solver>(new CVodeSolver());
 }
 
-void Model_ODE::fJSparse(
-    realtype* /*JSparse*/, realtype const /*t*/, realtype const* /*x*/,
-    realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*w*/, realtype const* /*dwdx*/
-) {
-    throw AmiException(
-        "Requested functionality is not supported as %s "
-        "is not implemented for this model!",
-        __func__
-    ); // not implemented
-}
-
-void Model_ODE::fJSparse_colptrs(SUNMatrixWrapper& /*JSparse*/) {
-    throw AmiException(
-        "Requested functionality is not supported as %s "
-        "is not implemented for this model!",
-        __func__
-    ); // not implemented
-}
-
-void Model_ODE::fJSparse_rowvals(SUNMatrixWrapper& /*JSparse*/) {
-    throw AmiException(
-        "Requested functionality is not supported as %s "
-        "is not implemented for this model!",
-        __func__
-    ); // not implemented
-}
-
 void Model_ODE::froot(
     realtype* /*root*/, realtype const /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,

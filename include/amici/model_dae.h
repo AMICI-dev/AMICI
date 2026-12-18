@@ -393,26 +393,6 @@ class Model_DAE : public Model {
     ) override;
 
     /**
-     * @brief Model specific implementation for fJSparse
-     *
-     * @param JSparse Matrix to which the Jacobian will be written
-     * @param t timepoint
-     * @param x Vector with the states
-     * @param p parameter vector
-     * @param k constants vector
-     * @param h Heaviside vector
-     * @param cj scaling factor, inverse of the step size
-     * @param dx Vector with the derivative states
-     * @param w vector with helper variables
-     * @param dwdx derivative of w wrt x
-     **/
-    virtual void fJSparse(
-        SUNMatrixContent_Sparse JSparse, realtype t, realtype const* x,
-        double const* p, double const* k, realtype const* h, realtype cj,
-        realtype const* dx, realtype const* w, realtype const* dwdx
-    );
-
-    /**
      * @brief Model specific implementation for froot
      *
      * @param root values of the trigger function
@@ -564,19 +544,6 @@ class Model_DAE : public Model {
      * @param dx Vector with the derivative states
      */
     void fdxdotdp_explicit(realtype t, const_N_Vector x_pos, const_N_Vector dx);
-
-    /**
-     * @brief Model specific implementation of fM
-     *
-     * @param M mass matrix
-     * @param t timepoint
-     * @param x Vector with the states
-     * @param p parameter vector
-     * @param k constants vector
-     */
-    virtual void
-    fM(realtype* M, realtype t, realtype const* x, realtype const* p,
-       realtype const* k);
 
   private:
     /**

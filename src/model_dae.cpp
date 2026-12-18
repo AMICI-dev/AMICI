@@ -527,19 +527,6 @@ std::unique_ptr<Solver> Model_DAE::create_solver() {
     return std::unique_ptr<Solver>(new IDASolver());
 }
 
-void Model_DAE::fJSparse(
-    SUNMatrixContent_Sparse /*JSparse*/, realtype /*t*/, realtype const* /*x*/,
-    double const* /*p*/, double const* /*k*/, realtype const* /*h*/,
-    realtype /*cj*/, realtype const* /*dx*/, realtype const* /*w*/,
-    realtype const* /*dwdx*/
-) {
-    throw AmiException(
-        "Requested functionality is not supported as %s "
-        "is not implemented for this model!",
-        __func__
-    ); // not implemented
-}
-
 void Model_DAE::froot(
     realtype* /*root*/, realtype const /*t*/, realtype const* /*x*/,
     double const* /*p*/, double const* /*k*/, realtype const* /*h*/,
@@ -635,10 +622,6 @@ void Model_DAE::fdxdotdw_rowvals(SUNMatrixWrapper& /*dxdotdw*/) {
         __func__
     ); // not implemented
 }
-
-void Model_DAE::
-    fM(realtype* /*M*/, realtype const /*t*/, realtype const* /*x*/,
-       realtype const* /*p*/, realtype const* /*k*/) {}
 
 void Model_DAE::fJB(
     realtype const t, realtype cj, AmiVector const& x, AmiVector const& dx,

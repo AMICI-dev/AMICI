@@ -309,38 +309,6 @@ class Model_ODE : public Model {
 
   protected:
     /**
-     * @brief Model specific implementation for fJSparse, data only
-     *
-     * @param JSparse Matrix to which the Jacobian will be written
-     * @param t timepoint
-     * @param x Vector with the states
-     * @param p parameter vector
-     * @param k constants vector
-     * @param h Heaviside vector
-     * @param w vector with helper variables
-     * @param dwdx derivative of w wrt x
-     **/
-    virtual void fJSparse(
-        realtype* JSparse, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* w,
-        realtype const* dwdx
-    );
-
-    /**
-     * @brief Model specific implementation for fJSparse, column pointers
-     *
-     * @param JSparse sparse matrix to which colptrs will be written
-     **/
-    virtual void fJSparse_colptrs(SUNMatrixWrapper& JSparse);
-
-    /**
-     * @brief Model specific implementation for fJSparse, row values
-     *
-     * @param JSparse sparse matrix to which rowvals will be written
-     **/
-    virtual void fJSparse_rowvals(SUNMatrixWrapper& JSparse);
-
-    /**
      * @brief Model specific implementation for froot
      *
      * @param root values of the trigger function
