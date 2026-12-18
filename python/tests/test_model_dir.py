@@ -363,6 +363,35 @@ def test_is_model_dir_complete(tmp_path, monkeypatch):
     assert not is_model_dir_complete(tmp_path, jax=True)
 
 
+def test_build_model_extension_relative_path(tmp_path, monkeypatch):
+    """A relative model directory is resolved against the current directory."""
+    from amici.exporters.sundials import compile
+
+    calls = []
+
+    def run(args, cwd, **kwargs):
+        calls.append((args, cwd))
+        return SimpleNamespace(stdout=b"")
+
+    monkeypatch.setattr(compile.subprocess, "run", run)
+    model_dir = (tmp_path / "model").resolve()
+    _make_files(model_dir, "setup.py")
+    monkeypatch.chdir(tmp_path)
+
+    compile.build_model_extension("model")
+
+    ((args, cwd),) = calls
+    # paths as seen by the build process, which runs in `cwd`
+    assert Path(cwd).resolve() == model_dir
+    assert Path(cwd, args[1]).resolve() == model_dir / "setup.py"
+    for opt, expected in (
+        ("--build-lib=", model_dir),
+        ("--build-temp=", model_dir / "build"),
+    ):
+        (arg,) = (a for a in args[2:] if a.startswith(opt))
+        assert Path(cwd, arg.removeprefix(opt)).resolve() == expected
+
+
 def test_sbml_import(tmp_path, monkeypatch):
     """Marker handling by code generation and compilation."""
     from amici.exporters.sundials import compile
