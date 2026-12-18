@@ -47,6 +47,7 @@ from amici._symbolic.de_model_components import (
     components_from_symbols,
 )
 from amici._symbolic.sympy_utils import (
+    _default_simplify,
     _monkeypatch_sympy,
     _piecewise_to_minmax,
     exact_condition_root,
@@ -66,7 +67,6 @@ from amici.importers.utils import (
     MeasurementChannel,
     _check_unsupported_functions,
     _convert_boolean_piecewise,
-    _default_simplify,
     _eq_to_and,
     _ne_to_or,
     _not_to_nnf,

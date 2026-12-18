@@ -1555,13 +1555,6 @@ sbml_time_symbol = symbol_with_assumptions("time")
 amici_time_symbol = symbol_with_assumptions("t")
 
 
-def _default_simplify(x):
-    """Default simplification applied in DEModel"""
-    # We need this as a free function instead of a lambda to have it picklable
-    #  for parallel simplification
-    return sp.powsimp(x, deep=True)
-
-
 def contains_periodic_subexpression(expr: sp.Expr, symbol: sp.Symbol) -> bool:
     """
     Check if a sympy expression contains any periodic subexpression.

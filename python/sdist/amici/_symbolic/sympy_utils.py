@@ -2,9 +2,11 @@
 
 import atexit
 import contextlib
+import importlib
 import logging
 import os
 import threading
+import types
 from collections.abc import Callable, Iterable, Mapping
 from functools import wraps
 from itertools import starmap
@@ -35,6 +37,9 @@ __all__ = [
 # Number of matrix elements below which the inter-process communication
 #  overhead is expected to outweigh any speed-up from parallel processing.
 _MIN_PARALLEL_ELEMENTS = 16
+
+# `sympy.simplify.powsimp` is shadowed by the function of that name
+_powsimp_module = importlib.import_module("sympy.simplify.powsimp")
 
 # The worker pool for parallel model import, the ``(n_procs, pid)`` it was
 #  created for, and the lock guarding both. Creating a worker pool is expensive
@@ -416,6 +421,67 @@ def _parallel_applyfunc(obj: sp.Matrix, func: Callable) -> sp.Matrix:
 
     dok = {k: v for k, v in zip(dok.keys(), mapped, strict=True) if v != 0}
     return obj._new(obj.rows, obj.cols, dok)
+
+
+def _default_simplify(x):
+    """Default simplification applied in DEModel"""
+    # We need this as a free function instead of a lambda to have it picklable
+    #  for parallel simplification
+    return _memoized_powsimp(x, deep=True)
+
+
+def _memoized_powsimp(expr, *args, **kwargs):
+    """:func:`sympy.powsimp` with memoized recursive calls.
+
+    Same result as :func:`sympy.powsimp`, but each distinct subexpression is
+    simplified only once per call. ``powsimp`` itself is not memoized, and
+    with ``deep=True``, it simplifies repeated subexpressions anew each time
+    they occur, which can take hours for large derivatives.
+
+    ``powsimp`` recurses through its module-level name. Therefore, we call a
+    copy of it whose globals map that name to a caching wrapper, leaving the
+    sympy module unchanged.
+    """
+    orig = _powsimp_module.powsimp
+    if not isinstance(orig, types.FunctionType) or orig.__closure__:
+        # unexpected sympy implementation; don't memoize
+        return sp.powsimp(expr, *args, **kwargs)
+
+    cache = {}
+
+    def cached(expr, *args, **kwargs):
+        if not isinstance(expr, sp.Basic) or expr.is_Atom:
+            # Atoms are returned as is. Not caching them also avoids mixing up
+            #  numbers that compare equal, such as `Float(2)` and `Integer(2)`
+            #  in sympy<1.13.
+            return powsimp(expr, *args, **kwargs)
+        # The recursive calls pass all arguments positionally. Equivalent
+        #  calls with keyword arguments merely get separate entries.
+        key = (expr, args, tuple(sorted(kwargs.items())))
+        try:
+            return cache[key]
+        except KeyError:
+            result = cache[key] = powsimp(expr, *args, **kwargs)
+            return result
+
+    powsimp_globals = orig.__globals__ | {orig.__name__: cached}
+    powsimp = types.FunctionType(
+        orig.__code__,
+        powsimp_globals,
+        orig.__name__,
+        orig.__defaults__,
+    )
+    powsimp.__kwdefaults__ = orig.__kwdefaults__
+    try:
+        return cached(expr, *args, **kwargs)
+    except RecursionError:
+        # `cached` adds a stack frame per recursion level
+        return sp.powsimp(expr, *args, **kwargs)
+    finally:
+        # free the cache now, not only when the garbage collector gets to the
+        #  reference cycle `cached` -> `powsimp` -> `powsimp_globals`
+        cache.clear()
+        powsimp_globals.clear()
 
 
 def _piecewise_to_minmax(
