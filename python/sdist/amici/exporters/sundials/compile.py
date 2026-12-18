@@ -41,8 +41,9 @@ def build_model_extension(
     :param extra_msg:
         Additional message to be printed in case of a failed build.
     """
-    # setup.py assumes it is run from within the model directory
-    package_dir = Path(package_dir)
+    # the build runs with cwd=package_dir, so the paths passed to it must
+    # not be relative to the current directory
+    package_dir = Path(package_dir).absolute()
     script_args = [sys.executable, package_dir / "setup.py"]
 
     if verbose:
