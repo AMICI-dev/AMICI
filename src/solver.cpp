@@ -1274,6 +1274,13 @@ void Solver::select_integrated_sensitivities(
     auto const& plist = model.get_parameter_list();
     auto const& stotal_cl = model.get_model_state().stotal_cl;
     auto const ncl = model.ncl();
+    if (stotal_cl.size()
+        != static_cast<std::size_t>(ncl) * static_cast<std::size_t>(model.np()))
+        throw AmiException(
+            "Sensitivities of the conservation law totals are not "
+            "available. The model was not initialized for sensitivity "
+            "analysis."
+        );
     auto const is_nonzero = [](realtype const value) { return value != 0.0; };
 
     std::vector<int> idxs;

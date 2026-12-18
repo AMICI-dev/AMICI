@@ -317,6 +317,16 @@ void Model::initialize(
     AmiVectorArray& sdx, bool const computeSensitivities,
     std::vector<int>& roots_found
 ) {
+    // Only needed for sensitivities. Don't keep it allocated otherwise, since
+    // the model state is copied for every stored time point.
+    if (computeSensitivities)
+        state_.stotal_cl.assign(
+            static_cast<std::size_t>(ncl()) * static_cast<std::size_t>(np()),
+            0.0
+        );
+    else
+        std::vector<realtype>().swap(state_.stotal_cl);
+
     initialize_state(t, x);
     initialize_splines();
     if (computeSensitivities) {
@@ -561,13 +571,10 @@ void Model::initialize_state_sensitivities(
     if (sx0data_.empty()) {
         fsx0(t, sx, x);
     } else {
-        realtype* stcl = nullptr;
         std::vector<realtype> sx0_solver_slice(nx_solver, 0.0);
         for (int ip = 0; ip < nplist(); ip++) {
-            if (ncl() > 0)
-                stcl = &state_.stotal_cl.at(plist(ip) * ncl());
             fstotal_cl(
-                stcl, &sx0data_.at(ip * nx_rdata), plist(ip),
+                stotal_cl_slice(ip), &sx0data_.at(ip * nx_rdata), plist(ip),
                 derived_state_.x_rdata_.data(),
                 state_.unscaled_parameters.data(),
                 state_.fixed_parameters.data(), state_.total_cl.data()
@@ -1808,8 +1815,7 @@ void Model::get_event_time_sensitivity(
             &stau.at(ip), t, compute_x_pos(x),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
             state_.h.data(), derived_state_.w_.data(), dx.data(),
-            state_.total_cl.data(), state_.stotal_cl.data(), sx.data(ip),
-            plist(ip), ie
+            state_.total_cl.data(), stotal_cl_data(), sx.data(ip), plist(ip), ie
         );
     }
 }
@@ -1903,7 +1909,7 @@ void Model::add_state_sensitivity_event_update(
             h_assign.data(), derived_state_.w_.data(), plist(ip), ie,
             xdot.data(), xdot_eval.data(), xdot_pre.data(), sx.data(ip),
             sx_eval.data(ip), &stau.at(ip), state_.total_cl.data(),
-            state_.stotal_cl.data(), x_eval.data()
+            stotal_cl_data(), x_eval.data()
         );
         if (always_check_finite_) {
             check_finite(
@@ -1950,8 +1956,7 @@ void Model::add_adjoint_event_update(
             derived_state_.deltaqB_.data(), t, x_pos,
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
             h_assign.data(), dx.data(), state_.total_cl.data(),
-            state_.stotal_cl.data(), plist(ip), ie, x_eval.data(),
-            xB_diff.data()
+            stotal_cl_data(), plist(ip), ie, x_eval.data(), xB_diff.data()
         );
         if (always_check_finite_) {
             check_finite(derived_state_.deltaqB_, ModelQuantity::deltaqB, t);
@@ -2049,7 +2054,7 @@ void Model::add_adjoint_event_time_update(
             &dtaudp, t, x_pos, state_.unscaled_parameters.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
-            state_.stotal_cl.data(), plist(ip), ie
+            stotal_cl_data(), plist(ip), ie
         );
         if (always_check_finite_) {
             check_finite(
@@ -2480,10 +2485,8 @@ void Model::fx0_fixedParameters(realtype t, AmiVector& x) {
 
 void Model::fsx0(realtype t, AmiVectorArray& sx, AmiVector const& x) {
     /* this function  also computes initial total abundance sensitivities */
-    realtype* stcl = nullptr;
     for (int ip = 0; ip < nplist(); ip++) {
-        if (ncl() > 0)
-            stcl = &state_.stotal_cl.at(plist(ip) * ncl());
+        auto* const stcl = stotal_cl_slice(ip);
         std::ranges::fill(derived_state_.sx_rdata_, 0.0);
         fsx0(
             derived_state_.sx_rdata_.data(), t, compute_x_pos(x),
@@ -2504,10 +2507,8 @@ void Model::fsx0_fixedParameters(
 ) {
     if (!get_reinitialize_fixed_parameter_initial_states())
         return;
-    realtype* stcl = nullptr;
     for (int ip = 0; ip < nplist(); ip++) {
-        if (ncl() > 0)
-            stcl = &state_.stotal_cl.at(plist(ip) * ncl());
+        auto* const stcl = stotal_cl_slice(ip);
         fsx_rdata(
             derived_state_.sx_rdata_.data(), sx.data(ip), stcl,
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
@@ -2545,12 +2546,9 @@ void Model::fsx_rdata(
     gsl::span<realtype> sx_rdata, AmiVectorArray const& sx,
     AmiVector const& x_solver
 ) {
-    realtype* stcl = nullptr;
     for (int ip = 0; ip < nplist(); ip++) {
-        if (ncl() > 0)
-            stcl = &state_.stotal_cl.at(plist(ip) * ncl());
         fsx_rdata(
-            &sx_rdata[ip * nx_rdata], sx.data(ip), stcl,
+            &sx_rdata[ip * nx_rdata], sx.data(ip), stotal_cl_slice(ip),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
             x_solver.data(), state_.total_cl.data(), plist(ip)
         );
@@ -2653,7 +2651,7 @@ void Model::fdydp(
             row.data(), gsl::narrow<int>(iy), t, x_pos,
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
             state_.h.data(), derived_state_.w_.data(), state_.total_cl.data(),
-            state_.stotal_cl.data(), derived_state_.spl_.data(),
+            stotal_cl_data(), derived_state_.spl_.data(),
             derived_state_.sspl_.data()
         );
         if (always_check_finite_)
@@ -2997,8 +2995,7 @@ void Model::fdzdp(int const ie, realtype const t, AmiVector const& x) {
         fdzdp(
             &derived_state_.dzdp_.at(ip * nz), ie, t, compute_x_pos(x),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), state_.total_cl.data(), state_.stotal_cl.data(),
-            plist(ip)
+            state_.h.data(), state_.total_cl.data(), stotal_cl_data(), plist(ip)
         );
     }
 
@@ -3075,8 +3072,7 @@ void Model::fdrzdp(int const ie, realtype const t, AmiVector const& x) {
         fdrzdp(
             &derived_state_.drzdp_.at(ip * nz), ie, t, compute_x_pos(x),
             state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), state_.total_cl.data(), state_.stotal_cl.data(),
-            plist(ip)
+            state_.h.data(), state_.total_cl.data(), stotal_cl_data(), plist(ip)
         );
     }
 
@@ -3547,7 +3543,7 @@ void Model::fdwdp_partial(
         derived_state_.dwdp_hierarchical_.at(0).data(), t, x,
         state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
         state_.h.data(), derived_state_.w_.data(), state_.total_cl.data(),
-        state_.stotal_cl.data(), derived_state_.spl_.data(),
+        stotal_cl_data(), derived_state_.spl_.data(),
         derived_state_.sspl_.data(), include_static
     );
 }
@@ -3898,6 +3894,27 @@ realtype const* Model::compute_x_pos(AmiVector const& x) {
         return derived_state_.x_pos_tmp_.data();
     }
     return x.data();
+}
+
+realtype const* Model::stotal_cl_data() const {
+    if (state_.stotal_cl.size()
+        != static_cast<std::size_t>(ncl()) * static_cast<std::size_t>(np()))
+        throw AmiException(
+            "Sensitivities of the conservation law totals are not "
+            "available. The model was not initialized for sensitivity "
+            "analysis."
+        );
+    return state_.stotal_cl.data();
+}
+
+realtype* Model::stotal_cl_slice(int const ip) {
+    if (ncl() == 0)
+        return nullptr;
+    // check the allocation
+    (void)stotal_cl_data();
+    return &state_.stotal_cl.at(
+        static_cast<std::size_t>(plist(ip)) * static_cast<std::size_t>(ncl())
+    );
 }
 
 void Model::set_reinitialization_state_idxs(std::vector<int> const& idxs) {
