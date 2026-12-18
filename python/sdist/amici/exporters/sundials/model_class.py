@@ -165,7 +165,6 @@ def remove_argument_types(signature: str) -> str:
         "const int ",
         "int ",
         "bool ",
-        "SUNMatrixContent_Sparse ",
         "gsl::span<const int>",
     ]
 

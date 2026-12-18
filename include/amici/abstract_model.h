@@ -511,23 +511,6 @@ class AbstractModel {
        realtype const* k, realtype const* h, realtype const* tcl);
 
     /**
-     * @brief Model-specific implementation of fsz
-     *
-     * @param sz Sensitivity of rz, total derivative
-     * @param ie event index
-     * @param t current time
-     * @param x current state
-     * @param p parameter vector
-     * @param k constant vector
-     * @param h Heaviside vector
-     * @param sx current state sensitivity
-     * @param ip sensitivity index
-     */
-    virtual void
-    fsz(realtype* sz, int ie, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* sx, int ip);
-
-    /**
      * @brief Model-specific implementation of frz
      *
      * @param rz value of root function at current timepoint (non-output events
@@ -543,24 +526,6 @@ class AbstractModel {
     virtual void
     frz(realtype* rz, int ie, realtype t, realtype const* x, realtype const* p,
         realtype const* k, realtype const* h, realtype const* tcl);
-
-    /**
-     * @brief Model-specific implementation of fsrz
-     *
-     * @param srz Sensitivity of rz, total derivative
-     * @param ie event index
-     * @param t current time
-     * @param x current state
-     * @param p parameter vector
-     * @param k constant vector
-     * @param sx current state sensitivity
-     * @param h Heaviside vector
-     * @param ip sensitivity index
-     */
-    virtual void fsrz(
-        realtype* srz, int ie, realtype t, realtype const* x, realtype const* p,
-        realtype const* k, realtype const* h, realtype const* sx, int ip
-    );
 
     /**
      * @brief Model-specific implementation of fdzdp

@@ -177,12 +177,6 @@ functions = {
     ),
     "spl": _FunctionInfo(generate_body=False),
     "sspl": _FunctionInfo(generate_body=False),
-    "spline_values": _FunctionInfo(
-        "const realtype *p, const realtype *k", generate_body=False
-    ),
-    "spline_slopes": _FunctionInfo(
-        "const realtype *p, const realtype *k", generate_body=False
-    ),
     "dspline_valuesdp": _FunctionInfo(
         "realtype *dspline_valuesdp, const realtype *p, const realtype *k, "
         "const int ip"

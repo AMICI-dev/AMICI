@@ -231,12 +231,10 @@ class Model : public AbstractModel, public ModelDimensions {
     using AbstractModel::frz;
     using AbstractModel::fsigmay;
     using AbstractModel::fsigmaz;
-    using AbstractModel::fsrz;
     using AbstractModel::fstau;
     using AbstractModel::fstauB;
     using AbstractModel::fsx0;
     using AbstractModel::fsx0_fixedParameters;
-    using AbstractModel::fsz;
     using AbstractModel::fw;
     using AbstractModel::fx0;
     using AbstractModel::fx0_fixedParameters;

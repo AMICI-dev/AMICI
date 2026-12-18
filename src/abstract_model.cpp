@@ -180,32 +180,9 @@ void AbstractModel::
 }
 
 void AbstractModel::
-    fsz(realtype* /*sz*/, int const /*ie*/, realtype const /*t*/,
-        realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-        realtype const* /*h*/, realtype const* /*sx*/, int const /*ip*/) {
-    throw AmiException(
-        "Requested functionality is not supported as %s is "
-        "not implemented for this model!",
-        __func__
-    );
-}
-
-void AbstractModel::
     frz(realtype* /*rz*/, int const /*ie*/, realtype const /*t*/,
         realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
         realtype const* /*h*/, realtype const* /*tcl*/) {
-    throw AmiException(
-        "Requested functionality is not supported as %s is "
-        "not implemented for this model!",
-        __func__
-    );
-}
-
-void AbstractModel::fsrz(
-    realtype* /*srz*/, int const /*ie*/, realtype const /*t*/,
-    realtype const* /*x*/, realtype const* /*p*/, realtype const* /*k*/,
-    realtype const* /*h*/, realtype const* /*sx*/, int const /*ip*/
-) {
     throw AmiException(
         "Requested functionality is not supported as %s is "
         "not implemented for this model!",
