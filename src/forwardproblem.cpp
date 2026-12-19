@@ -1222,8 +1222,9 @@ int EventHandlingSimulator::detect_secondary_events() {
         }
         if (by_slope && changed && above && rootval < 0.0 && h.at(ie) > 0.0
             && solver_->get_logger()) {
-            solver_->get_logger()->log(
+            solver_->get_logger()->log_with_subject(
                 LogSeverity::warning, "TRIGGER_WITHIN_TOLERANCE",
+                std::to_string(ie),
                 "At t = %.17g, the trigger of event %s is below zero by less "
                 "than its uncertainty after the discontinuity, while it is "
                 "increasing. This may be due to event assignments or, for "
@@ -1439,8 +1440,8 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
         if (first_dropped < 0)
             first_dropped = ie;
         if (solver_->get_logger()) {
-            solver_->get_logger()->log(
-                LogSeverity::debug, "ROOT_IGNORED",
+            solver_->get_logger()->log_with_subject(
+                LogSeverity::debug, "ROOT_IGNORED", std::to_string(ie),
                 "Ignored root of root function %d at t = %g, as it does not "
                 "change the Heaviside variable.",
                 ie, ws_->sol.t

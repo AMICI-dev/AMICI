@@ -662,8 +662,9 @@ void Model::reinit_explicit_roots(AmiVector const& x) {
                 // current parameters and state, e.g., `time * k >= 1` for
                 // `k = 0`
                 if (std::isnan(root) && logger_) {
-                    logger_->log(
+                    logger_->log_with_subject(
                         LogSeverity::warning, "AMICI:NaN",
+                        "trigger time of event " + std::to_string(ie),
                         "The trigger time of event %s is NaN. The event will "
                         "not trigger.",
                         events_.at(ie).get_id().c_str()
@@ -2198,8 +2199,9 @@ int Model::check_finite(
                          ? std::string(" at t=" + std::to_string(t) + " ")
                          : std::string();
 
-        logger_->log(
+        logger_->log_with_subject(
             LogSeverity::warning, msg_id,
+            model_quantity_str + "[" + std::to_string(flat_index) + "]",
             "AMICI encountered a %s value for %s[%i] (%s)%s",
             non_finite_type.c_str(), model_quantity_str.c_str(),
             gsl::narrow<int>(flat_index), element_id.c_str(), t_msg.c_str()
@@ -2320,8 +2322,9 @@ int Model::check_finite(
                          ? std::string(" at t=" + std::to_string(t) + " ")
                          : std::string();
 
-        logger_->log(
+        logger_->log_with_subject(
             LogSeverity::warning, msg_id,
+            model_quantity_str + "[" + std::to_string(flat_index) + "]",
             "AMICI encountered a %s value for %s[%i] (%s, %s)%s",
             non_finite_type.c_str(), model_quantity_str.c_str(),
             gsl::narrow<int>(flat_index), row_id.c_str(), col_id.c_str(),
@@ -2417,8 +2420,9 @@ int Model::check_finite(
     }
 
     if (logger_)
-        logger_->log(
+        logger_->log_with_subject(
             LogSeverity::warning, msg_id,
+            model_quantity_str + "[" + std::to_string(flat_index) + "]",
             "AMICI encountered a %s value for %s[%i] (%s, %s) at t=%g",
             non_finite_type.c_str(), model_quantity_str.c_str(),
             gsl::narrow<int>(flat_index), row_id.c_str(), col_id.c_str(), t

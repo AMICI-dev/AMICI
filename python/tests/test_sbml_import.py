@@ -30,6 +30,7 @@ from amici.importers.utils import (
     symbol_with_assumptions,
 )
 from amici.sim.sundials import (
+    AMICI_CONV_FAILURE,
     AMICI_ERROR,
     AMICI_FIRST_RHSFUNC_ERR,
     AMICI_SUCCESS,
@@ -3264,6 +3265,31 @@ def test_adjoint_infinite_derivative(tempdir):
         m.identifier == "AMICI:NaN" and "xBdot" in m.message
         for m in rdata.messages
     )
+
+    # Repeated messages are limited per quantity and index. With Newton
+    # iterations, the solver retries with smaller steps until it gives up.
+    model.set_always_check_finite(True)
+    solver = model.create_solver()
+    rdata = run_simulation(model, solver)
+    assert rdata.status == AMICI_CONV_FAILURE
+    messages = [m.message for m in rdata.messages]
+    prefix = "AMICI encountered a Inf value for"
+    dwdx = [msg for msg in messages if msg.startswith(f"{prefix} dwdx[0]")]
+    jac = [msg for msg in messages if msg.startswith(f"{prefix} J[0]")]
+    summaries = [
+        msg
+        for msg in messages
+        if re.match(
+            r"\d+ similar message\(s\) suppressed\. "
+            rf"Last one: {prefix} dwdx\[0\]",
+            msg,
+        )
+    ]
+    # dwdx[0] is limited independently of the interleaved J[0] messages
+    assert len(dwdx) == 10, messages
+    assert jac, messages
+    assert len(summaries) == 1, messages
+    assert rdata.messages[-1].identifier == "FORWARD_FAILURE", messages
 
 
 def test_adjoint_undefined_derivative_of_unused_expression(tempdir):

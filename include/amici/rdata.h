@@ -589,7 +589,15 @@ class ReturnData : public ModelDimensions {
      */
     bool sigma_res{false};
 
-    /** Log messages. */
+    /**
+     * Log messages.
+     *
+     * Repeated messages are limited: per severity, identifier and subject
+     * (e.g., `xdot[0]`), the first 10 messages are kept, and further ones are
+     * replaced by a single message counting them. At most 1000 messages per
+     * severity are kept, plus one message counting further ones. Errors are
+     * always kept.
+     */
     std::vector<LogItem> messages;
 
     /** The final internal time of the solver. */
