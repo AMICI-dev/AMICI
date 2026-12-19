@@ -34,7 +34,10 @@ from amici._symbolic.de_model_components import (
     FreeParameter,
     components_from_symbols,
 )
-from amici._symbolic.sympy_utils import _default_simplify
+from amici._symbolic.sympy_utils import (
+    _default_simplify,
+    _monkeypatch_sympy,
+)
 from amici.constants import SymbolId
 from amici.logging import get_logger, log_execution_time, set_log_level
 
@@ -470,6 +473,7 @@ def _compute_input_hash(
     )
 
 
+@_monkeypatch_sympy
 @log_execution_time("creating ODE model", logger)
 def ode_model_from_pysb_importer(
     model: pysb.Model,

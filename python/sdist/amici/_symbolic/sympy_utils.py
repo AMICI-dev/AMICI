@@ -215,15 +215,29 @@ def _monkeypatched(obj: object, name: str, patch: Any):
 def _monkeypatch_sympy(func):
     """
     Decorator that temporarily applies :data:`_DERIVATIVE_PATCHES`.
+
+    SymPy caches derivatives of sums and products without recording which
+    derivative rules were in use. Therefore, SymPy's cache is cleared
+    whenever the patches are applied or removed, so that derivatives
+    computed with and without the patches don't mix.
     """
 
     @wraps(func)
     def wrapper(*args, **kwargs):
+        changes_rules = any(
+            cls._eval_derivative is not patch
+            for cls, patch in _DERIVATIVE_PATCHES
+        )
         with contextlib.ExitStack() as stack:
+            if changes_rules:
+                # registered first, so it runs after the patches are removed
+                stack.callback(sp.core.cache.clear_cache)
             for cls, patch in _DERIVATIVE_PATCHES:
                 stack.enter_context(
                     _monkeypatched(cls, "_eval_derivative", patch)
                 )
+            if changes_rules:
+                sp.core.cache.clear_cache()
             return func(*args, **kwargs)
 
     return wrapper

@@ -8,13 +8,11 @@ import sympy as sp
 from amici._symbolic.sympy_utils import (
     _DERIVATIVE_PATCHES,
     _MIN_PARALLEL_ELEMENTS,
-    _custom_abs_eval_derivative,
-    _custom_pow_eval_derivative,
     _get_mp_context,
     _get_n_procs,
     _get_pool,
     _memoized_powsimp,
-    _monkeypatched,
+    _monkeypatch_sympy,
     _parallel_applyfunc,
     _piecewise_to_minmax,
     _shutdown_pool,
@@ -43,22 +41,21 @@ def _diff_x(expr):
 
 
 @skip_on_valgrind
-def test_monkeypatch():
-    t = sp.Symbol("t")
-    n = sp.Symbol("n")
-    vals = [(t, 0), (n, 1)]
+def test_pow_derivative():
+    """AMICI's ``Pow`` derivative rule avoids a removable singularity."""
+    t, n = sp.symbols("t n")
+
+    def diff_t():
+        return (t**n).diff(t).subs([(t, 0), (n, 1)])
 
     # check that the removable singularity still exists
-    assert (t**n).diff(t).subs(vals) is sp.nan
+    assert diff_t() is sp.nan
 
     # check that we can monkeypatch it out
-    with _monkeypatched(
-        sp.Pow, "_eval_derivative", _custom_pow_eval_derivative
-    ):
-        assert (t**n).diff(t).subs(vals) is not sp.nan
+    assert _monkeypatch_sympy(diff_t)() == 1
 
     # check that the monkeypatch is transient
-    assert (t**n).diff(t).subs(vals) is sp.nan
+    assert diff_t() is sp.nan
 
 
 @skip_on_valgrind
@@ -73,19 +70,16 @@ def test_abs_derivative():
     # sympy can't prove that log(x) is real
     assert sp.Abs(f).diff(k).has(*complex_parts)
 
-    # sympy's cache doesn't record which rule a derivative was computed with
-    #  (https://github.com/AMICI-dev/AMICI/issues/3737)
-    sp.core.cache.clear_cache()
-    with _monkeypatched(
-        sp.Abs, "_eval_derivative", _custom_abs_eval_derivative
-    ):
+    @_monkeypatch_sympy
+    def check_patched():
         assert sp.Abs(f).diff(k) == sp.sign(f) * sp.log(x)
         assert sp.Abs(f).diff(x) == sp.sign(f) * k / x
         # same as sympy's result for arguments that are known to be real
         assert sp.Abs(k * x).diff(k) == x * sp.sign(k * x)
 
+    check_patched()
+
     # check that the monkeypatch is transient
-    sp.core.cache.clear_cache()
     assert sp.Abs(f).diff(k).has(*complex_parts)
 
 
@@ -211,43 +205,126 @@ def test_parallel_applyfunc(nprocs, n_elements, sparse):
 
 
 @skip_on_valgrind
+@pytest.mark.parametrize("term", ["pow", "abs"])
+@pytest.mark.parametrize(
+    "patched_first", [True, False], ids=["patched_first", "unpatched_first"]
+)
+@pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
+def test_monkeypatch_sympy_rule_switch(term, patched_first, raises):
+    """Switching derivative rules doesn't reuse SymPy's cached derivatives.
+
+    Also if the patched function raises.
+    See https://github.com/AMICI-dev/AMICI/issues/3737.
+    """
+    x, k, h, z = sp.symbols("x K h z")
+    # derivatives of products are cached by sympy
+    expr = {"pow": (x / k) ** h, "abs": sp.Abs(k * sp.log(x))}[term] * z
+
+    def diff_x():
+        return expr.diff(x)
+
+    results = []
+
+    @_monkeypatch_sympy
+    def diff_x_patched():
+        results.append(diff_x())
+        if raises:
+            raise RuntimeError("expected")
+
+    def run_patched():
+        with (
+            pytest.raises(RuntimeError, match="expected")
+            if raises
+            else contextlib.nullcontext()
+        ):
+            diff_x_patched()
+        return results.pop()
+
+    sp.core.cache.clear_cache()
+    expected_patched = run_patched()
+    sp.core.cache.clear_cache()
+    expected_unpatched = diff_x()
+    # the test only means something if the patch changes the result
+    assert expected_patched != expected_unpatched
+
+    sp.core.cache.clear_cache()
+    if patched_first:
+        assert run_patched() == expected_patched
+        assert diff_x() == expected_unpatched
+    else:
+        assert diff_x() == expected_unpatched
+        assert run_patched() == expected_patched
+
+    for cls, patch in _DERIVATIVE_PATCHES:
+        assert cls._eval_derivative is not patch
+
+
+@skip_on_valgrind
+def test_monkeypatch_sympy_nested(monkeypatch):
+    """Nested patching doesn't clear SymPy's cache again."""
+    n_clears = 0
+    clear_cache = sp.core.cache.clear_cache
+
+    def counting_clear_cache():
+        nonlocal n_clears
+        n_clears += 1
+        clear_cache()
+
+    monkeypatch.setattr(sp.core.cache, "clear_cache", counting_clear_cache)
+
+    @_monkeypatch_sympy
+    def inner():
+        return n_clears
+
+    @_monkeypatch_sympy
+    def outer():
+        return inner()
+
+    # cleared once upon entering the outer function, not by the inner one
+    assert outer() == 1
+    # and once more upon leaving the outer function
+    assert n_clears == 2
+    for cls, patch in _DERIVATIVE_PATCHES:
+        assert cls._eval_derivative is not patch
+
+
+@skip_on_valgrind
 @pytest.mark.parametrize("nprocs", [1, 2], indirect=True)
 @pytest.mark.parametrize("term", ["pow", "abs"])
 def test_pool_uses_derivative_patches(nprocs, term):
-    """Derivatives computed in the worker pool must use the derivative
-    patches (https://github.com/AMICI-dev/AMICI/issues/3735),
-    also after the workers computed unpatched derivatives (see
-    https://github.com/AMICI-dev/AMICI/issues/3737)."""
+    """Derivatives computed in the worker pool use the derivative patches.
+
+    Also after the workers did work for an unpatched caller, and without
+    reusing the importing process's unpatched derivatives (nprocs=1).
+    See https://github.com/AMICI-dev/AMICI/issues/3735 and
+    https://github.com/AMICI-dev/AMICI/issues/3737.
+    """
     x, k, h = sp.symbols("x K h")
     term = {"pow": (x / k) ** h, "abs": sp.Abs(k * sp.log(x))}[term]
     # enough elements for the pool to be used
     n = 2 * _MIN_PARALLEL_ELEMENTS
     eq = sp.Matrix([term * sp.Symbol(f"z{i}") for i in range(n)])
 
-    def patch():
-        stack = contextlib.ExitStack()
-        for cls, func in _DERIVATIVE_PATCHES:
-            stack.enter_context(_monkeypatched(cls, "_eval_derivative", func))
-        return stack
-
-    # sympy's cache doesn't record which rule a derivative was computed
-    #  with. Start with an empty cache and new workers.
-    sp.core.cache.clear_cache()
+    # start with new workers
     _shutdown_pool()
-    with patch():
-        expected = eq.jacobian([x])
-    sp.core.cache.clear_cache()
+    expected = _monkeypatch_sympy(eq.jacobian)([x])
     # the test only means something if the patch changes the result
+    #  (clearing the cache here keeps this check independent of the clearing
+    #  upon removing the patches, which is tested separately)
+    sp.core.cache.clear_cache()
     assert expected != eq.jacobian([x])
 
-    # unpatched work first, so that its derivatives may get cached
+    # an unpatched caller must not make the workers use sympy's rules
     smart_jacobian(eq, sp.Matrix([x]))
-    # only the caches of the workers are under test here
-    sp.core.cache.clear_cache()
 
-    with patch():
-        jacobian = smart_jacobian(eq, sp.Matrix([x]))
-        applied = _parallel_applyfunc(eq, _diff_x)
+    @_monkeypatch_sympy
+    def compute():
+        return (
+            smart_jacobian(eq, sp.Matrix([x])),
+            _parallel_applyfunc(eq, _diff_x),
+        )
+
+    jacobian, applied = compute()
 
     assert sp.Matrix(jacobian) == expected
     assert applied == expected
