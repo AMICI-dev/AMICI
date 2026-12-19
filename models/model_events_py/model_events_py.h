@@ -667,7 +667,7 @@ class Model_model_events_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "84032155127e9155294d6710fa1195b4eb596166";
+        return "12dee2627800ce00ef17ce3a0839dfabbe5da85b";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {
