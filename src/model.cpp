@@ -572,6 +572,25 @@ void Model::initialize_state_sensitivities(
                 state_.unscaled_parameters.data(),
                 state_.fixed_parameters.data(), state_.total_cl.data()
             );
+            // The model equations would ignore these sensitivities
+            for (int icl = 0; icl < ncl(); ++icl) {
+                if (stcl[icl] != 0.0
+                    && !has_total_cl_sensitivity(icl, plist(ip))) {
+                    auto const par_id
+                        = has_free_parameter_ids()
+                              ? std::string(get_free_parameter_ids()[plist(ip)])
+                              : std::to_string(plist(ip));
+                    throw AmiException(
+                        "The provided initial state sensitivities w.r.t. "
+                        "parameter %s imply a non-zero sensitivity of the "
+                        "total of conservation law %d (e.g., of a constant "
+                        "species), which the model equations don't take into "
+                        "account. Import the model with "
+                        "`compute_conservation_laws=False`.",
+                        par_id.c_str(), icl
+                    );
+                }
+            }
             fsx_solver(sx0_solver_slice.data(), &sx0data_.at(ip * nx_rdata));
             for (int ix = 0; ix < nx_solver; ix++) {
                 sx.at(ix, ip) = sx0_solver_slice.at(ix);

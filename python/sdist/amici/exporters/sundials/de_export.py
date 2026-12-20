@@ -976,6 +976,15 @@ class DEExporter:
             return ""
 
         output_parameter_idxs = self.model.output_parameter_indices()
+        # entries of the conservation law total sensitivities that the model
+        #  equations take into account (in the `stotal_cl` layout)
+        dtcldp = self.model.sym("dtcldp")
+        total_cl_sensitivity_idxs = sorted(
+            ip * self.model.num_cons_law() + icl
+            for icl in range(dtcldp.rows)
+            for ip in range(dtcldp.cols)
+            if not dtcldp[icl, ip].is_zero
+        )
 
         tpl_data = {
             "MODEL_TYPE_LOWER": model_type.lower(),
@@ -1098,6 +1107,10 @@ class DEExporter:
             ),
             "REINIT_FIXPAR_INITCOND": AmiciCxxCodePrinter.print_bool(
                 self.allow_reinit_fixpar_initcond
+            ),
+            "N_TOTAL_CL_SENSITIVITIES": len(total_cl_sensitivity_idxs),
+            "TOTAL_CL_SENSITIVITY_IDXS_INITIALIZER_LIST": ", ".join(
+                map(str, total_cl_sensitivity_idxs)
             ),
             "N_OUTPUT_PARAMETERS": len(output_parameter_idxs),
             "OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST": ", ".join(

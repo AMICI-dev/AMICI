@@ -92,5 +92,6 @@
 %ignore fdspline_valuesdp;
 %ignore fdspline_slopesdp;
 %ignore fexplicit_roots;
+%ignore has_total_cl_sensitivity;
 
 %include "amici/abstract_model.h"

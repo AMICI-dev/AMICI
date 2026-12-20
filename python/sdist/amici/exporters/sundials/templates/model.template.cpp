@@ -72,6 +72,10 @@ extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs = {
     TPL_OUTPUT_PARAMETER_IDXS_INITIALIZER_LIST
 };
 
+// sorted in ascending order
+extern const std::array<int, TPL_N_TOTAL_CL_SENSITIVITIES>
+    total_cl_sensitivity_idxs = {TPL_TOTAL_CL_SENSITIVITY_IDXS_INITIALIZER_LIST};
+
 TPL_SPARSE_INDEX_ARRAYS
 
 // clang-format on
