@@ -268,7 +268,10 @@ class Solver {
     /**
      * @brief Set sensitivity method for preequilibration
      *
-     * @param sensi_meth_preeq
+     * Adjoint sensitivities are not compatible with
+     * RDataReporting::residuals.
+     *
+     * @param sensi_meth_preeq Sensitivity method for preequilibration
      */
     void set_sensitivity_method_pre_equilibration(
         SensitivityMethod sensi_meth_preeq
@@ -680,7 +683,8 @@ class Solver {
     /**
      * @brief Set the maximum CPU time allowed for integration
      *
-     * @param maxtime Time in seconds. Zero means infinite time.
+     * @param maxtime Time in seconds (non-negative). Zero means infinite
+     * time.
      */
     void set_max_time(double maxtime);
 
@@ -839,6 +843,9 @@ class Solver {
 
     /**
      * @brief sets the ReturnData reporting mode
+     *
+     * RDataReporting::residuals is not compatible with adjoint sensitivities,
+     * neither for the simulation nor for preequilibration.
      *
      * @param rdrm ReturnData reporting mode
      */
@@ -1285,7 +1292,8 @@ class Solver {
      * See
      * https://sundials.readthedocs.io/en/latest/cvode/Usage/index.html#c.CVodeSetConstraints.
      *
-     * @param constraints
+     * @param constraints One value per state, see amici::Constraint: 0 (no
+     * constraint), 1 (>= 0), -1 (<= 0), 2 (> 0), or -2 (< 0).
      */
     void set_constraints(std::vector<realtype> const& constraints);
 

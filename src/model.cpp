@@ -18,6 +18,29 @@
 
 namespace amici {
 
+namespace {
+// No `default` case, so that -Wswitch flags unhandled enumerators.
+constexpr bool is_valid(SteadyStateComputationMode const mode) {
+    switch (mode) {
+    case SteadyStateComputationMode::newtonOnly:
+    case SteadyStateComputationMode::integrationOnly:
+    case SteadyStateComputationMode::integrateIfNewtonFails:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(SteadyStateSensitivityMode const mode) {
+    switch (mode) {
+    case SteadyStateSensitivityMode::newtonOnly:
+    case SteadyStateSensitivityMode::integrationOnly:
+    case SteadyStateSensitivityMode::integrateIfNewtonFails:
+        return true;
+    }
+    return false;
+}
+} // namespace
+
 /**
  * @brief Maps ModelQuantity items to their string value
  */
@@ -284,7 +307,11 @@ bool operator==(Model const& a, Model const& b) {
            && (a.state_is_non_negative_ == b.state_is_non_negative_)
            && (a.sigma_res_ == b.sigma_res_) && (a.min_sigma_ == b.min_sigma_)
            && (a.state_ == b.state_)
-           && (a.steadystate_mask_ == b.steadystate_mask_);
+           && (a.steadystate_mask_ == b.steadystate_mask_)
+           && (a.steadystate_computation_mode_
+               == b.steadystate_computation_mode_)
+           && (a.steadystate_sensitivity_mode_
+               == b.steadystate_sensitivity_mode_);
 }
 
 bool operator==(ModelDimensions const& a, ModelDimensions const& b) {
@@ -1323,6 +1350,10 @@ void Model::set_unscaled_initial_state_sensitivities(
 void Model::set_steady_state_computation_mode(
     SteadyStateComputationMode const mode
 ) {
+    if (!is_valid(mode))
+        throw AmiException(
+            "Invalid steady-state computation mode %d", static_cast<int>(mode)
+        );
     if (mode != SteadyStateComputationMode::integrationOnly && ne && logger_) {
         logger_->log(
             LogSeverity::warning, "WARNING",
@@ -1340,6 +1371,10 @@ SteadyStateComputationMode Model::get_steady_state_computation_mode() const {
 void Model::set_steady_state_sensitivity_mode(
     SteadyStateSensitivityMode const mode
 ) {
+    if (!is_valid(mode))
+        throw AmiException(
+            "Invalid steady-state sensitivity mode %d", static_cast<int>(mode)
+        );
     steadystate_sensitivity_mode_ = mode;
 }
 

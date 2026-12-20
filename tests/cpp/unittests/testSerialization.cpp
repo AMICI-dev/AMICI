@@ -112,6 +112,9 @@ class SolverSerializationTest : public ::testing::Test {
         solver.set_relative_tolerance_steady_state(1e-9);
         solver.set_sensitivity_method(amici::SensitivityMethod::adjoint);
         solver.set_sensitivity_order(amici::SensitivityOrder::second);
+        solver.set_sensitivity_method_pre_equilibration(
+            amici::SensitivityMethod::adjoint
+        );
         solver.set_max_steps(1e1);
         solver.set_max_steps_backward_problem(1e2);
         solver.set_newton_max_steps(1e3);
