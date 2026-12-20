@@ -1230,6 +1230,7 @@ class AbstractModel {
      * @param h Heaviside vector
      * @param w vector with helper variables
      * @param tcl Total abundances for conservation laws
+     * @param spl spline values
      * @param include_static Whether to (re-)evaluate only dynamic expressions
      * (false) or also static expressions (true).
      * Dynamic expressions are those that depend directly or indirectly on time,
@@ -1238,7 +1239,7 @@ class AbstractModel {
     virtual void fdwdw(
         realtype* dwdw, realtype t, realtype const* x, realtype const* p,
         realtype const* k, realtype const* h, realtype const* w,
-        realtype const* tcl, bool include_static = true
+        realtype const* tcl, realtype const* spl, bool include_static = true
     );
 
     /**

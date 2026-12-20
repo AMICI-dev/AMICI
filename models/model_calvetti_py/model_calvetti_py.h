@@ -56,7 +56,7 @@ extern void drootdt_total_or_nan_model_calvetti_py(realtype *drootdt_total_or_na
 extern void dwdx_model_calvetti_py(realtype *dwdx, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static);
 extern const std::array<sunindextype, 7> dwdx_colptrs_model_calvetti_py;
 extern const std::array<sunindextype, 15> dwdx_rowvals_model_calvetti_py;
-extern void dwdw_model_calvetti_py(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, bool include_static);
+extern void dwdw_model_calvetti_py(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static);
 extern const std::array<sunindextype, 17> dwdw_colptrs_model_calvetti_py;
 extern const std::array<sunindextype, 18> dwdw_rowvals_model_calvetti_py;
 extern void dxdotdw_model_calvetti_py(realtype *dxdotdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *dx, const realtype *w);
@@ -325,8 +325,8 @@ class Model_model_calvetti_py : public amici::Model_DAE {
     }
 
 
-    void fdwdw(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, bool include_static) override {
-        dwdw_model_calvetti_py(dwdw, t, x, p, k, h, w, tcl, include_static);
+    void fdwdw(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static) override {
+        dwdw_model_calvetti_py(dwdw, t, x, p, k, h, w, tcl, spl, include_static);
     }
 
     void fdwdw_colptrs(SUNMatrixWrapper &colptrs) override {
@@ -639,7 +639,7 @@ class Model_model_calvetti_py : public amici::Model_DAE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "84032155127e9155294d6710fa1195b4eb596166";
+        return "fa181878626296c77937b821ad8c01b9f2e9ae30";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

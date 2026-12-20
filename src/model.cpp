@@ -3733,7 +3733,8 @@ void Model::fdwdw(realtype const t, realtype const* x, bool include_static) {
     fdwdw(
         derived_state_.dwdw_.data(), t, x, state_.unscaled_parameters.data(),
         state_.fixed_parameters.data(), state_.h.data(),
-        derived_state_.w_.data(), state_.total_cl.data(), include_static
+        derived_state_.w_.data(), state_.total_cl.data(),
+        derived_state_.spl_.data(), include_static
     );
 
     if (always_check_finite_) {

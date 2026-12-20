@@ -663,7 +663,8 @@ void AbstractModel::fdwdx_rowvals(SUNMatrixWrapper& /*dwdx*/) {
 void AbstractModel::fdwdw(
     realtype* /*dwdw*/, realtype /*t*/, realtype const* /*x*/,
     realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
-    realtype const* /*w*/, realtype const* /*tcl*/, bool /*include_static*/
+    realtype const* /*w*/, realtype const* /*tcl*/, realtype const* /*spl*/,
+    bool /*include_static*/
 ) {
     throw AmiException(
         "Requested functionality is not supported as %s "
