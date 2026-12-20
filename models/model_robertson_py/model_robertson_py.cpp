@@ -90,6 +90,10 @@ extern const std::array<int, 0> output_parameter_idxs = {
     
 };
 
+// sorted in ascending order
+extern const std::array<int, 0>
+    total_cl_sensitivity_idxs = {};
+
 extern const std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_model_robertson_py = {{
     {0, 1},
     {0, 1},

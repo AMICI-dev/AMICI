@@ -30,6 +30,12 @@ bool AbstractModel::is_output_parameter(int const /*ip*/) const {
     return false;
 }
 
+bool AbstractModel::has_total_cl_sensitivity(
+    int const /*icl*/, int const /*ip*/
+) const {
+    return true;
+}
+
 void AbstractModel::fx0_fixedParameters(
     realtype* /*x0*/, realtype const /*t*/, realtype const* /*p*/,
     realtype const* /*k*/, gsl::span<int const> /*reinitialization_state_idxs*/

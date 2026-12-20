@@ -33,6 +33,8 @@ extern const std::array<std::string_view const, 3> observable_ids;
 extern const std::array<std::string_view const, 1> expression_ids;
 extern std::array<int, 9> state_idxs_solver;
 extern const std::array<int, 7> output_parameter_idxs;
+extern const std::array<int, 0>
+    total_cl_sensitivity_idxs;
 
 extern void Jy_model_jakstat_adjoint_py(realtype *Jy, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
 extern void dJydsigmay_model_jakstat_adjoint_py(realtype *dJydsigmay, const int iy, const realtype *p, const realtype *k, const realtype *y, const realtype *sigmay, const realtype *my);
@@ -628,6 +630,19 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
     }
 
     /**
+     * @brief Whether the model equations take a sensitivity of a conservation
+     * law total into account.
+     * @param icl Index of the conservation law.
+     * @param ip Index of the free parameter.
+     * @return Whether the sensitivity is not structurally zero.
+     */
+    bool has_total_cl_sensitivity(int icl, int ip) const override {
+        return std::ranges::binary_search(
+            total_cl_sensitivity_idxs, ip * ncl() + icl
+        );
+    }
+
+    /**
      * @brief returns the AMICI version that was used to generate the model
      * @return AMICI version string
      */
@@ -640,7 +655,7 @@ class Model_model_jakstat_adjoint_py : public amici::Model_ODE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "84032155127e9155294d6710fa1195b4eb596166";
+        return "fa181878626296c77937b821ad8c01b9f2e9ae30";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {

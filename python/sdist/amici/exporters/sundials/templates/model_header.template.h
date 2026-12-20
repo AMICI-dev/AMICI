@@ -33,6 +33,8 @@ extern const std::array<std::string_view const, TPL_NY> observable_ids;
 extern const std::array<std::string_view const, TPL_NW> expression_ids;
 extern std::array<int, TPL_NX_SOLVER> state_idxs_solver;
 extern const std::array<int, TPL_N_OUTPUT_PARAMETERS> output_parameter_idxs;
+extern const std::array<int, TPL_N_TOTAL_CL_SENSITIVITIES>
+    total_cl_sensitivity_idxs;
 
 TPL_JY_DEF
 TPL_DJYDSIGMAY_DEF
@@ -460,6 +462,19 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
      */
     bool is_output_parameter(int ip) const override {
         return std::ranges::binary_search(output_parameter_idxs, ip);
+    }
+
+    /**
+     * @brief Whether the model equations take a sensitivity of a conservation
+     * law total into account.
+     * @param icl Index of the conservation law.
+     * @param ip Index of the free parameter.
+     * @return Whether the sensitivity is not structurally zero.
+     */
+    bool has_total_cl_sensitivity(int icl, int ip) const override {
+        return std::ranges::binary_search(
+            total_cl_sensitivity_idxs, ip * ncl() + icl
+        );
     }
 
     /**

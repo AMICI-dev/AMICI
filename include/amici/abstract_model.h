@@ -272,6 +272,21 @@ class AbstractModel {
     [[nodiscard]] virtual bool is_output_parameter(int ip) const;
 
     /**
+     * @brief Whether the model equations take a sensitivity of a
+     * conservation law total into account.
+     *
+     * Sensitivities of totals that the generated model equations don't take
+     * into account are structurally zero, e.g., for a constant species, for
+     * parameters its initial value doesn't depend on.
+     *
+     * @param icl Index of the conservation law.
+     * @param ip Index of the free parameter.
+     * @return Whether the sensitivity is not structurally zero. `true` if
+     * this is not known for the model.
+     */
+    [[nodiscard]] virtual bool has_total_cl_sensitivity(int icl, int ip) const;
+
+    /**
      * @brief Model-specific implementation of fx0_fixedParameters
      *
      * @param x0 initial state

@@ -144,6 +144,10 @@ extern const std::array<int, 7> output_parameter_idxs = {
     10, 11, 12, 13, 14, 15, 16
 };
 
+// sorted in ascending order
+extern const std::array<int, 0>
+    total_cl_sensitivity_idxs = {};
+
 extern const std::array<std::array<sunindextype, 2>, 3> dJydsigmay_colptrs_model_jakstat_adjoint_py = {{
     {0, 1},
     {0, 1},

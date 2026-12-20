@@ -3727,3 +3727,75 @@ def test_abs_derivative(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert np.all(rdata.sx[1:, 0, 0] != 0)
     check_derivatives(model, solver=solver)
+
+
+@skip_on_valgrind
+def test_custom_initial_state_sensitivities_conservation_laws(tempdir):
+    """Custom initial state sensitivities of eliminated constant species.
+
+    For constant species eliminated via conservation laws, sensitivities
+    w.r.t. parameters that the species' initial value doesn't
+    depend on aren't taken into account by the model equations, so they
+    must be rejected.
+    """
+    ant_model = """
+    species A = 2; species $B = b0; species $E = e0
+    k1 = 0.8; b0 = 1.5; e0 = 0.7
+    R1: A -> ; k1 * A * B * E
+    """
+    models = {}
+    for cls in (True, False):
+        model_name = f"custom_sx0_cl_{cls}"
+        antimony2amici(
+            ant_model,
+            model_name=model_name,
+            output_dir=Path(tempdir, model_name),
+            observation_model=[MC("obs_A", formula="A")],
+            compute_conservation_laws=cls,
+        )
+        model = import_model_module(
+            model_name, Path(tempdir, model_name)
+        ).get_model()
+        model.set_timepoints(np.linspace(0, 5, 6))
+        models[cls] = model
+    assert models[True].nx_solver == 1
+
+    par_ids = list(models[True].get_free_parameter_ids())
+    state_ids = list(models[True].get_state_ids())
+    ik1, ib0, ie0 = (par_ids.index(p) for p in ("k1", "b0", "e0"))
+    iA, iB, iE = (state_ids.index(s) for s in ("A", "B", "E"))
+
+    def simulate(model, sx0):
+        model.set_unscaled_initial_state_sensitivities(sx0.flatten())
+        solver = model.create_solver()
+        solver.set_sensitivity_order(SensitivityOrder.first)
+        solver.set_sensitivity_method(SensitivityMethod.forward)
+        solver.set_relative_tolerance(1e-12)
+        solver.set_absolute_tolerance(1e-12)
+        return run_simulation(model, solver)
+
+    # sensitivities that the model equations take into account
+    sx0 = np.zeros((len(par_ids), len(state_ids)))
+    sx0[ib0, iB] = 2.0
+    sx0[ie0, iE] = 3.0
+    sx0[ik1, iA] = 0.5
+    rdatas = {cls: simulate(model, sx0) for cls, model in models.items()}
+    assert rdatas[True].status == AMICI_SUCCESS
+    assert rdatas[False].status == AMICI_SUCCESS
+    for field in ("sx", "sy"):
+        assert_allclose(
+            rdatas[True][field], rdatas[False][field], rtol=1e-8, atol=1e-12
+        )
+
+    # sensitivities of the constant species w.r.t. parameters their initial
+    #  values don't depend on
+    for ip, ix in ((ik1, iB), (ie0, iB), (ib0, iE)):
+        sx0_bad = sx0.copy()
+        sx0_bad[ip, ix] = 0.5
+        rdata = simulate(models[True], sx0_bad)
+        assert rdata.status != AMICI_SUCCESS
+        assert any(
+            "compute_conservation_laws=False" in m.message
+            for m in rdata.messages
+        )
+        assert simulate(models[False], sx0_bad).status == AMICI_SUCCESS
