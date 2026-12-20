@@ -6,7 +6,7 @@
 set(CMAKE_FIND_PACKAGE_SORT_DIRECTION DEC)
 find_package(SWIG REQUIRED)
 
-set(SWIG_VERSION_MIN "4.1")
+set(SWIG_VERSION_MIN "4.4")
 if(${SWIG_VERSION} VERSION_LESS ${SWIG_VERSION_MIN})
   message(FATAL_ERROR "Requiring SWIG>=${SWIG_VERSION_MIN} "
                       "but found only ${SWIG_VERSION}.")

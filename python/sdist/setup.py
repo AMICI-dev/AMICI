@@ -6,7 +6,7 @@ All sources are compiled anew.
 This file expects to be run from within its directory.
 
 Non-python-package requirements:
-- swig>=4.0
+- swig>=4.4
 - Optional: hdf5 libraries and headers
 """
 

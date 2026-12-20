@@ -8,7 +8,7 @@ requires = [
     "numpy>=2.0",
     "cmake-build-extension==0.6.0",
     "scipy-openblas64==0.3.30.0.1; platform_system!='Darwin'",
-    "swig",
+    "swig>=4.4",
 ]
 build-backend = "setuptools.build_meta"
 
@@ -97,7 +97,7 @@ build = [
     "numpy>=2.0",
     "cmake-build-extension==0.6.0",
     "scipy-openblas64==0.3.30.0.1; platform_system!='Darwin'",
-    "swig",
+    "swig>=4.4",
 ]
 
 benchmark-models-petab = [

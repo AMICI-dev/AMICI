@@ -8,7 +8,6 @@ for analyzing the simulation results.
 
 import logging
 import os
-import warnings
 from types import ModuleType
 from typing import Protocol, runtime_checkable
 
@@ -37,18 +36,8 @@ if has_clibs:
     # Import SWIG module and swig-dependent submodules
     #  if required and available
 
-    # prevent segfaults under pytest
-    #  see also:
-    #  https://github.com/swig/swig/issues/2881
-    #  https://github.com/AMICI-dev/AMICI/issues/2565
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            category=DeprecationWarning,
-            message="builtin type .* has no __module__ attribute",
-        )
-        # The swig-generated Python module
-        from amici._installation import amici as amici_swig_py
+    # The swig-generated Python module
+    from amici._installation import amici as amici_swig_py
 
     # TODO: selective import to avoid loading unneeded symbols
     from amici._installation.amici import *

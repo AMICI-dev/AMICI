@@ -1,7 +1,6 @@
 """AMICI-generated module for model model_nested_events_py"""
 
 import sys
-import warnings
 from pathlib import Path
 
 import amici
@@ -17,21 +16,10 @@ if "1.3.0" != amici.__version__:
         "version currently installed."
     )
 
-# prevent segfaults under pytest
-#  see also:
-#  https://github.com/swig/swig/issues/2881
-#  https://github.com/AMICI-dev/AMICI/issues/2565
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        category=DeprecationWarning,
-        message="builtin type .* has no __module__ attribute",
-    )
-
-    model_nested_events_py = amici._module_from_path(
-        "model_nested_events_py.model_nested_events_py",
-        Path(__file__).parent / "model_nested_events_py.py",
-    )
+model_nested_events_py = amici._module_from_path(
+    "model_nested_events_py.model_nested_events_py",
+    Path(__file__).parent / "model_nested_events_py.py",
+)
 
 for var in dir(model_nested_events_py):
     if not var.startswith("_"):
