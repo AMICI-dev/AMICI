@@ -1154,7 +1154,7 @@ class DEModel:
                 amici_time_symbol,
                 *self.sym("x"),
                 *self.sym("h"),
-                *(self.sym("spl") if name in ("dwdw", "dwdx") else ()),
+                *self.sym("spl"),
                 *(self.sym("sspl") if name == "dwdp" else ()),
                 *self.sym("dspl"),
             ]
