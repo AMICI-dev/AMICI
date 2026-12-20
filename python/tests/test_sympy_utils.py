@@ -18,6 +18,7 @@ from amici._symbolic.sympy_utils import (
     _parallel_applyfunc,
     _piecewise_to_minmax,
     _shutdown_pool,
+    _solve_unrounded,
     free_symbols_recursive,
     smart_jacobian,
 )
@@ -393,3 +394,18 @@ def test_memoized_powsimp_recursion_error(monkeypatch):
     monkeypatch.setattr(sp, "powsimp", counting_powsimp)
     assert sp.srepr(_memoized_powsimp(e, deep=True)) == sp.srepr(expected)
     assert n_fallback == 1
+
+
+def test_solve_unrounded():
+    """Equations aren't solved with rounded floats."""
+    t = sp.Symbol("t", real=True)
+    with pytest.raises(NotImplementedError):
+        _solve_unrounded(t - 1.00000001, t)
+    # not changed, or only by rounding errors (and no overflow for huge
+    #  floats)
+    for expr in (
+        t - 2.5,
+        sp.exp(t) - 0.6931471805599453,
+        t - sp.Float("1e400"),
+    ):
+        assert _solve_unrounded(expr, t) == sp.solve(expr, t)

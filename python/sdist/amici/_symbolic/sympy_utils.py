@@ -484,6 +484,32 @@ def _memoized_powsimp(expr, *args, **kwargs):
         powsimp_globals.clear()
 
 
+def _solve_unrounded(expr: sp.Expr, sym: sp.Symbol) -> list[sp.Expr]:
+    """Solve ``expr = 0`` for ``sym`` without rounding floats.
+
+    :func:`sympy.solve` replaces floats by the results of
+    :func:`sympy.nsimplify`, which may differ from the floats' values
+    (e.g., ``nsimplify(1.00000001)`` is ``1``), so its solutions would be
+    those of a different equation. Here, :func:`sympy.solve` is only used if
+    ``nsimplify`` changes no float by more than ``1e-14`` (relative):
+    it changes most floats with 16-17 significant digits by rounding
+    errors. (In ill-conditioned equations, such changes may still change
+    the solutions considerably, as for exact floats.)
+
+    :param expr: The expression.
+    :param sym: The symbol to solve for.
+    :return: The solutions.
+    :raises NotImplementedError: If :func:`sympy.solve` would round floats.
+    """
+    for f in expr.atoms(sp.Float):
+        value = sp.Rational(f)
+        if abs(sp.nsimplify(f, rational=True) - value) > abs(value) / 10**14:
+            raise NotImplementedError(
+                f"Can't solve {expr} for {sym} without rounding {f}"
+            )
+    return sp.solve(expr, sym)
+
+
 def _piecewise_to_minmax(
     *expr_cond_pairs: tuple[tuple[sp.Basic, sp.Basic], ...],
 ) -> sp.Basic:
@@ -595,7 +621,10 @@ def solve_minmax_trigger_for_t(expr: sp.Basic, t: sp.Symbol) -> sp.Expr | None:
         elif increasing is not arg_increasing:
             # not monotonic as a whole -- may cross zero more than once
             return None
-        sol = sp.solve(arg, t)
+        try:
+            sol = _solve_unrounded(arg, t)
+        except NotImplementedError:
+            return None
         if len(sol) != 1:
             return None
         roots.append(sol[0])
