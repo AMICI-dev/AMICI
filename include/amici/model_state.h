@@ -27,7 +27,6 @@ struct ModelState {
     explicit ModelState(ModelDimensions const& dim) {
         h.resize(dim.ne, 0.0);
         total_cl.resize(dim.nx_rdata - dim.nx_solver, 0.0);
-        stotal_cl.resize((dim.nx_rdata - dim.nx_solver) * dim.np, 0.0);
         unscaled_parameters.resize(dim.np);
         fixed_parameters.resize(dim.nk);
     }
@@ -42,8 +41,11 @@ struct ModelState {
      (dimension: `nx_rdata - nx_solver`) */
     std::vector<realtype> total_cl;
 
-    /** Sensitivities of total abundances for conservation laws
-     (dimension: `(nx_rdata-nx_solver) x np`, row-major) */
+    /**
+     * Sensitivities of total abundances for conservation laws
+     * (dimension: `np x (nx_rdata-nx_solver)`, row-major, if sensitivities
+     * are computed, otherwise empty; see `Model::initialize`)
+     */
     std::vector<realtype> stotal_cl;
 
     /** Unscaled parameters (dimension: `np`) */
