@@ -178,6 +178,26 @@ def check_trajectories_with_adjoint_sensitivities(amici_model: AmiciModel):
     )
 
 
+#: Solver and model setters taking an enum
+ENUM_SETTERS = {
+    f"set_{name}"
+    for name in (
+        "sensitivity_order",
+        "sensitivity_method",
+        "sensitivity_method_pre_equilibration",
+        "internal_sensitivity_method",
+        "newton_damping_factor_mode",
+        "linear_multistep_method",
+        "non_linear_solver_iteration",
+        "linear_solver",
+        "interpolation_type",
+        "return_data_reporting_mode",
+        "steady_state_computation_mode",
+        "steady_state_sensitivity_mode",
+    )
+}
+
+
 def modify_solver_attrs(solver):
     """Change all settings of `solver` to non-default values."""
     import random
@@ -199,8 +219,8 @@ def modify_solver_attrs(solver):
         elif attr == "set_return_data_reporting_mode":
             cval = RDataReporting.likelihood
         elif attr == "set_max_time":
-            # default value is the maximum, must not add to that
-            cval = random.random()
+            # default value 0 means unlimited
+            cval = random.random() + 1
         elif attr == "set_constraints":
             cval = [1.0, 1.0]
         elif isinstance(val, int):
@@ -208,7 +228,13 @@ def modify_solver_attrs(solver):
         else:
             cval = val + random.random()
 
-        getattr(solver, attr)(cval)
+        try:
+            getattr(solver, attr)(cval)
+        except RuntimeError:
+            # enums: use the previous value if there is no next one
+            if attr not in ENUM_SETTERS:
+                raise
+            getattr(solver, attr)(val - 1)
 
 
 def check_solver_reuse_across_sensitivity_settings(

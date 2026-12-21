@@ -48,7 +48,7 @@ from amici.sim.sundials import (
     set_solver_settings,
 )
 from amici.testing import skip_on_valgrind
-from util import modify_solver_attrs
+from util import ENUM_SETTERS, modify_solver_attrs
 
 
 def test_version_number(pysb_example_presimulation_module):
@@ -88,6 +88,11 @@ def test_copy_constructors(pysb_example_presimulation_module):
             except AttributeError:
                 # some attributes cannot be set
                 continue
+            except RuntimeError:
+                # enums: use the previous value if there is no next one
+                if "s" + attr[1:] not in ENUM_SETTERS:
+                    raise
+                set_val(obj, attr, val - 1)
 
             obj_clone = obj.clone()
 

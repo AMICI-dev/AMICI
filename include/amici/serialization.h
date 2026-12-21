@@ -97,6 +97,7 @@ void serialize(Archive& ar, amici::Solver& s, unsigned int const /*version*/) {
     ar & s.max_nonlin_iters_;
     ar & s.constraints_;
     ar & s.max_step_size_;
+    ar & s.sensi_meth_preeq_;
 }
 
 /**

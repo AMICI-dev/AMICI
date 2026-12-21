@@ -14,6 +14,8 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace amici {
 using std::isnan;
@@ -47,6 +49,137 @@ void check_tolerance(
 bool equal_or_both_nan(realtype const a, realtype const b) {
     return a == b || (isnan(a) && isnan(b));
 }
+
+// The `is_valid` functions intentionally have no `default` case, so that
+// -Wswitch flags enumerators that are not handled.
+
+constexpr bool is_valid(Constraint const value) {
+    switch (value) {
+    case Constraint::none:
+    case Constraint::non_negative:
+    case Constraint::non_positive:
+    case Constraint::positive:
+    case Constraint::negative:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(SensitivityOrder const value) {
+    switch (value) {
+    case SensitivityOrder::none:
+    case SensitivityOrder::first:
+    case SensitivityOrder::second:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(SensitivityMethod const value) {
+    switch (value) {
+    case SensitivityMethod::none:
+    case SensitivityMethod::forward:
+    case SensitivityMethod::adjoint:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(InternalSensitivityMethod const value) {
+    switch (value) {
+    case InternalSensitivityMethod::simultaneous:
+    case InternalSensitivityMethod::staggered:
+    case InternalSensitivityMethod::staggered1:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(NewtonDampingFactorMode const value) {
+    switch (value) {
+    case NewtonDampingFactorMode::off:
+    case NewtonDampingFactorMode::on:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(LinearMultistepMethod const value) {
+    switch (value) {
+    case LinearMultistepMethod::adams:
+    case LinearMultistepMethod::BDF:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(NonlinearSolverIteration const value) {
+    switch (value) {
+    case NonlinearSolverIteration::fixedpoint:
+    case NonlinearSolverIteration::newton:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(LinearSolver const value) {
+    switch (value) {
+    case LinearSolver::dense:
+    case LinearSolver::band:
+    case LinearSolver::LAPACKDense:
+    case LinearSolver::LAPACKBand:
+    case LinearSolver::diag:
+    case LinearSolver::SPGMR:
+    case LinearSolver::SPBCG:
+    case LinearSolver::SPTFQMR:
+    case LinearSolver::KLU:
+    case LinearSolver::SuperLUMT:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(InterpolationType const value) {
+    switch (value) {
+    case InterpolationType::hermite:
+    case InterpolationType::polynomial:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_valid(RDataReporting const value) {
+    switch (value) {
+    case RDataReporting::full:
+    case RDataReporting::residuals:
+    case RDataReporting::likelihood:
+    case RDataReporting::observables_likelihood:
+        return true;
+    }
+    return false;
+}
+
+/** Throw if `value` is not a valid enumerator. */
+template <typename E> void check_enum(E const value, char const* name) {
+    if (!is_valid(value))
+        throw AmiException(
+            "Invalid value %d for %s", static_cast<int>(value), name
+        );
+}
+
+/** Check that all constraint values are valid for SUNDIALS. */
+void check_constraints(std::vector<realtype> const& constraints) {
+    for (auto const c : constraints) {
+        // The range check avoids undefined behavior in the cast to int.
+        if (!(std::abs(c) <= 1000 && c == std::trunc(c)
+              && is_valid(static_cast<Constraint>(static_cast<int>(c)))))
+            throw AmiException(
+                "Invalid constraint value %g, must be one of 0, 1, -1, 2, -2.",
+                c
+            );
+    }
+}
+
 } // namespace
 
 /* Error handler passed to SUNDIALS. */
@@ -683,6 +816,7 @@ bool operator==(Solver const& a, Solver const& b) {
            && equal_or_both_nan(a.rtolB_, b.rtolB_)
            && equal_or_both_nan(a.atolB_, b.atolB_) && (a.sensi_ == b.sensi_)
            && (a.sensi_meth_ == b.sensi_meth_)
+           && (a.sensi_meth_preeq_ == b.sensi_meth_preeq_)
            && (a.newton_step_steadystate_conv_
                == b.newton_step_steadystate_conv_)
            && (a.check_sensi_steadystate_conv_
@@ -799,6 +933,7 @@ SensitivityMethod Solver::get_sensitivity_method_pre_equilibration() const {
 }
 
 void Solver::set_sensitivity_method(SensitivityMethod const sensi_meth) {
+    check_enum(sensi_meth, "sensitivity_method");
     check_sensitivity_method(sensi_meth, false);
     this->sensi_meth_ = sensi_meth;
 }
@@ -806,6 +941,7 @@ void Solver::set_sensitivity_method(SensitivityMethod const sensi_meth) {
 void Solver::set_sensitivity_method_pre_equilibration(
     SensitivityMethod const sensi_meth_preeq
 ) {
+    check_enum(sensi_meth_preeq, "sensitivity_method_pre_equilibration");
     check_sensitivity_method(sensi_meth_preeq, true);
     sensi_meth_preeq_ = sensi_meth_preeq;
 }
@@ -842,8 +978,9 @@ void Solver::set_max_conv_fails(int const max_conv_fails) {
 int Solver::get_max_conv_fails() const { return max_conv_fails_; }
 
 void Solver::set_constraints(std::vector<realtype> const& constraints) {
+    check_constraints(constraints);
     auto any_constraint
-        = std::ranges::any_of(constraints, [](bool x) { return x != 0.0; });
+        = std::ranges::any_of(constraints, [](realtype x) { return x != 0.0; });
 
     if (!any_constraint) {
         // all-0 must be converted to empty, otherwise sundials will fail
@@ -855,8 +992,10 @@ void Solver::set_constraints(std::vector<realtype> const& constraints) {
 }
 
 void Solver::set_max_step_size(realtype max_step_size) {
-    if (max_step_size < 0)
-        throw AmiException("max_step_size must be non-negative.");
+    if (!(max_step_size >= 0))
+        throw AmiException(
+            "max_step_size must be non-negative, got %g.", max_step_size
+        );
     max_step_size_ = max_step_size;
 }
 
@@ -877,6 +1016,7 @@ NewtonDampingFactorMode Solver::get_newton_damping_factor_mode() const {
 void Solver::set_newton_damping_factor_mode(
     NewtonDampingFactorMode dampingFactorMode
 ) {
+    check_enum(dampingFactorMode, "newton_damping_factor_mode");
     newton_damping_factor_mode_ = dampingFactorMode;
 }
 
@@ -887,12 +1027,17 @@ double Solver::get_newton_damping_factor_lower_bound() const {
 void Solver::set_newton_damping_factor_lower_bound(
     double const dampingFactorLowerBound
 ) {
+    if (isnan(dampingFactorLowerBound))
+        throw AmiException(
+            "newton_damping_factor_lower_bound must not be NaN."
+        );
     newton_damping_factor_lower_bound_ = dampingFactorLowerBound;
 }
 
 SensitivityOrder Solver::get_sensitivity_order() const { return sensi_; }
 
 void Solver::set_sensitivity_order(SensitivityOrder const sensi) {
+    check_enum(sensi, "sensitivity_order");
     if (sensi_ != sensi)
         reset_mutable_memory(nx(), nplist(), nquad());
     sensi_ = sensi;
@@ -1128,6 +1273,8 @@ long int Solver::get_max_steps() const { return maxsteps_; }
 double Solver::get_max_time() const { return maxtime_.count(); }
 
 void Solver::set_max_time(double const maxtime) {
+    if (!(maxtime >= 0))
+        throw AmiException("max_time must be non-negative, got %g.", maxtime);
     maxtime_ = std::chrono::duration<double>(maxtime);
 }
 
@@ -1171,6 +1318,7 @@ LinearMultistepMethod Solver::get_linear_multistep_method() const {
 }
 
 void Solver::set_linear_multistep_method(LinearMultistepMethod const lmm) {
+    check_enum(lmm, "linear_multistep_method");
     if (solver_memory_)
         reset_mutable_memory(nx(), nplist(), nquad());
     lmm_ = lmm;
@@ -1183,6 +1331,7 @@ NonlinearSolverIteration Solver::get_non_linear_solver_iteration() const {
 void Solver::set_non_linear_solver_iteration(
     NonlinearSolverIteration const iter
 ) {
+    check_enum(iter, "non_linear_solver_iteration");
     if (solver_memory_)
         reset_mutable_memory(nx(), nplist(), nquad());
     iter_ = iter;
@@ -1193,6 +1342,7 @@ InterpolationType Solver::get_interpolation_type() const {
 }
 
 void Solver::set_interpolation_type(InterpolationType const interpType) {
+    check_enum(interpType, "interpolation_type");
     if (!solver_memory_B_.empty())
         reset_mutable_memory(nx(), nplist(), nquad());
     interp_type_ = interpType;
@@ -1237,6 +1387,7 @@ void Solver::set_stability_limit_flag(bool const stldet) {
 LinearSolver Solver::get_linear_solver() const { return linsol_; }
 
 void Solver::set_linear_solver(LinearSolver const linsol) {
+    check_enum(linsol, "linear_solver");
     if (solver_memory_)
         reset_mutable_memory(nx(), nplist(), nquad());
     linsol_ = linsol;
@@ -1249,6 +1400,7 @@ InternalSensitivityMethod Solver::get_internal_sensitivity_method() const {
 void Solver::set_internal_sensitivity_method(
     InternalSensitivityMethod const ism
 ) {
+    check_enum(ism, "internal_sensitivity_method");
     if (solver_memory_)
         reset_mutable_memory(nx(), nplist(), nquad());
     ism_ = ism;
@@ -1259,8 +1411,10 @@ RDataReporting Solver::get_return_data_reporting_mode() const {
 }
 
 void Solver::set_return_data_reporting_mode(RDataReporting const rdrm) {
+    check_enum(rdrm, "return_data_reporting_mode");
     if (rdrm == RDataReporting::residuals
-        && sensi_meth_ == SensitivityMethod::adjoint)
+        && (sensi_meth_ == SensitivityMethod::adjoint
+            || sensi_meth_preeq_ == SensitivityMethod::adjoint))
         throw AmiException(
             "Adjoint Sensitivity Analysis cannot report "
             "residuals!"

@@ -212,6 +212,37 @@ TEST_F(ModelTest, CheckFiniteSparseMatrix) {
     );
 }
 
+TEST_F(ModelTest, SteadyStateModes) {
+    std::unique_ptr<Model> other(model.clone());
+    ASSERT_TRUE(model == *other);
+
+    other->set_steady_state_computation_mode(
+        SteadyStateComputationMode::newtonOnly
+    );
+    ASSERT_FALSE(model == *other);
+    other->set_steady_state_computation_mode(
+        model.get_steady_state_computation_mode()
+    );
+    ASSERT_TRUE(model == *other);
+    other->set_steady_state_sensitivity_mode(
+        SteadyStateSensitivityMode::newtonOnly
+    );
+    ASSERT_FALSE(model == *other);
+
+    ASSERT_THROW(
+        model.set_steady_state_computation_mode(
+            static_cast<SteadyStateComputationMode>(3)
+        ),
+        AmiException
+    );
+    ASSERT_THROW(
+        model.set_steady_state_sensitivity_mode(
+            static_cast<SteadyStateSensitivityMode>(-1)
+        ),
+        AmiException
+    );
+}
+
 TEST(SymbolicFunctionsTest, Sign) {
     ASSERT_EQ(-1, sign(-2));
     ASSERT_EQ(0, sign(0));
@@ -641,6 +672,94 @@ TEST_F(SolverTest, EqualityOfUnsetTolerances) {
         2 * a.get_steady_state_tolerance_factor()
     );
     ASSERT_FALSE(a == b);
+}
+
+TEST(SolverTestBasic, SetterValidation) {
+    CVodeSolver s;
+    auto const nan = std::numeric_limits<double>::quiet_NaN();
+
+    ASSERT_THROW(
+        s.set_sensitivity_order(static_cast<SensitivityOrder>(99)), AmiException
+    );
+    ASSERT_THROW(
+        s.set_sensitivity_method(static_cast<SensitivityMethod>(99)),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_sensitivity_method_pre_equilibration(
+            static_cast<SensitivityMethod>(-2)
+        ),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_internal_sensitivity_method(
+            static_cast<InternalSensitivityMethod>(99)
+        ),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_newton_damping_factor_mode(
+            static_cast<NewtonDampingFactorMode>(2)
+        ),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_linear_multistep_method(static_cast<LinearMultistepMethod>(0)),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_non_linear_solver_iteration(
+            static_cast<NonlinearSolverIteration>(3)
+        ),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_linear_solver(static_cast<LinearSolver>(99)), AmiException
+    );
+    ASSERT_THROW(
+        s.set_interpolation_type(static_cast<InterpolationType>(3)),
+        AmiException
+    );
+    ASSERT_THROW(
+        s.set_return_data_reporting_mode(static_cast<RDataReporting>(99)),
+        AmiException
+    );
+
+    ASSERT_THROW(s.set_max_time(-1.0), AmiException);
+    ASSERT_THROW(s.set_max_time(nan), AmiException);
+    ASSERT_THROW(s.set_max_step_size(nan), AmiException);
+    ASSERT_THROW(s.set_newton_damping_factor_lower_bound(nan), AmiException);
+    ASSERT_THROW(s.set_constraints({1.0, nan}), AmiException);
+    ASSERT_THROW(s.set_constraints({1.0, 0.5}), AmiException);
+
+    // rejected values are not applied
+    ASSERT_EQ(s, CVodeSolver());
+
+    s.set_constraints({0.0, 1.0, -1.0, 2.0, -2.0});
+    ASSERT_EQ(s.get_constraints().size(), 5);
+}
+
+TEST(SolverTestBasic, ResidualsIncompatibleWithAdjointPreequilibration) {
+    CVodeSolver s1;
+    s1.set_sensitivity_method_pre_equilibration(SensitivityMethod::adjoint);
+    ASSERT_THROW(
+        s1.set_return_data_reporting_mode(RDataReporting::residuals),
+        AmiException
+    );
+
+    CVodeSolver s2;
+    s2.set_return_data_reporting_mode(RDataReporting::residuals);
+    ASSERT_THROW(
+        s2.set_sensitivity_method_pre_equilibration(SensitivityMethod::adjoint),
+        AmiException
+    );
+}
+
+TEST(SolverTestBasic, EqualityIncludesPreequilibrationSensitivityMethod) {
+    CVodeSolver s1, s2;
+    s2.set_sensitivity_method_pre_equilibration(SensitivityMethod::adjoint);
+    ASSERT_FALSE(s1 == s2);
+    ASSERT_TRUE(s2 == *std::unique_ptr<Solver>(s2.clone()));
 }
 
 class AmiVectorTest : public ::testing::Test {
