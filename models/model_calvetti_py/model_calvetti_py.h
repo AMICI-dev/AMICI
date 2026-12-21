@@ -182,10 +182,10 @@ class Model_model_calvetti_py : public amici::Model_DAE {
               std::vector<realtype>{1.0, 1.0, 1.0, 0.0, 0.0, 0.0},   // idlist
               std::vector<int>{},               // z2events
               std::vector<Event>{
-                  Event("Heaviside_0", true, true, NAN),
-                  Event("Heaviside_1", true, true, NAN),
-                  Event("Heaviside_2", true, true, NAN),
-                  Event("Heaviside_3", true, true, NAN)
+                  Event{.id = "Heaviside_0", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_1", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_2", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_3", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN}
               } // events
           ) {
           }

@@ -184,12 +184,12 @@ TEST(ModelSerializationTest, ToFile) {
         amici::SecondOrderMode::none, std::vector<realtype>(nx, 0.0),
         std::vector<int>(nz, 0),
         {
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
         }
     );
 
@@ -259,12 +259,12 @@ TEST(ReturnDataSerializationTest, ToString) {
         amici::SecondOrderMode::none, std::vector<realtype>(nx, 0.0),
         std::vector<int>(nz, 0),
         {
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
-            amici::Event("e1", true, true, 1),
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
+            amici::Event{.id = "e1", .priority = 1},
         }
     );
 

@@ -66,10 +66,10 @@ class ExpDataTest : public ::testing::Test {
         ),
         SecondOrderMode::none, std::vector<realtype>(), std::vector<int>(),
         {
-            Event("e1", true, true, 1),
-            Event("e1", true, true, 1),
-            Event("e1", true, true, 1),
-            Event("e1", true, true, 1),
+            Event{.id = "e1", .priority = 1},
+            Event{.id = "e1", .priority = 1},
+            Event{.id = "e1", .priority = 1},
+            Event{.id = "e1", .priority = 1},
         }
     );
 };

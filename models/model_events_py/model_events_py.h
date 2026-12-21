@@ -182,12 +182,12 @@ class Model_model_events_py : public amici::Model_ODE {
               std::vector<realtype>{1.0, 1.0, 1.0},   // idlist
               std::vector<int>{0, 1},               // z2events
               std::vector<Event>{
-                  Event("event_1", false, true, NAN),
-                  Event("event_2", false, true, NAN),
-                  Event("Heaviside_2", true, true, NAN),
-                  Event("Heaviside_3", true, true, NAN),
-                  Event("Heaviside_4", true, true, NAN),
-                  Event("Heaviside_5", true, true, NAN)
+                  Event{.id = "event_1", .use_values_from_trigger_time = false, .initial_value = true, .priority = NAN},
+                  Event{.id = "event_2", .use_values_from_trigger_time = false, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_2", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_3", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_4", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN},
+                  Event{.id = "Heaviside_5", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN}
               } // events
           ) {
           }
