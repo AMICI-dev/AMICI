@@ -1114,11 +1114,9 @@ def test_event_outputs_at_last_timepoint(tempdir):
         (2.5, 6.0, all_sensi_meths),
         # E2 is located within roundoff before T. The root-finding of the
         # solver doesn't resolve it from T, so the root is returned at T.
-        # (Not with adjoint sensitivities: then, the solver only reports the
-        # root after returning at T, i.e., after the end of the simulation.)
         # If such events are mishandled, this case may not terminate, so keep
         # it last.
-        (T - 1e-14, 6.0, all_sensi_meths[:2]),
+        (T - 1e-14, 6.0, all_sensi_meths),
     ]:
         model.set_free_parameter_by_id("thr", thr)
         model.set_free_parameter_by_id("t1", t1)

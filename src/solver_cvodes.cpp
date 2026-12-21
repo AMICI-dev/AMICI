@@ -779,6 +779,14 @@ void CVodeSolver::reset_state(void* ami_mem, const_N_Vector y0) const {
     N_VScale(ONE, const_cast<N_Vector>(y0), cv_mem->cv_zn[0]);
 }
 
+bool CVodeSolver::get_root_recheck() const {
+    return static_cast<CVodeMem>(solver_memory_.get())->cv_irfnd != 0;
+}
+
+void CVodeSolver::set_root_recheck(bool const recheck) const {
+    static_cast<CVodeMem>(solver_memory_.get())->cv_irfnd = recheck ? 1 : 0;
+}
+
 bool CVodeSolver::reinit_post_process_f(realtype const tnext) const {
     // The new initial state is set (see `reinit`). Store it for the adjoint
     // interpolation before `reInit_post_process` takes the first step, which

@@ -174,23 +174,85 @@ void Solver::apply_max_num_steps_B() const {
     }
 }
 
-int Solver::run(realtype const tout) const {
-    gsl_ExpectsDebug(std::isfinite(tout));
+int Solver::run(
+    realtype const tstop, std::function<void()> const& on_step
+) const {
+    gsl_ExpectsDebug(std::isfinite(tstop));
 
-    set_stop_time(tout);
     CpuTimer const cpu_timer;
     int status = AMICI_SUCCESS;
 
+    if (nx() == 0) {
+        t_ = tstop;
+        if (on_step)
+            on_step();
+        cpu_time_ += cpu_timer.elapsed_milliseconds();
+        return status;
+    }
+
+    // The limit on the number of steps applies as for a single call in
+    // AMICI_NORMAL mode: AmiException if no steps are left at the start,
+    // AMICI_TOO_MUCH_WORK once the remaining steps are used up. Solver calls
+    // are counted, as `CVodeF`/`IDASolveF` do. Unlike steps, they include
+    // the rare calls that return without taking a step. The
+    // post-processing step after reinitialization does not count.
     apply_max_num_steps();
+    long int max_steps;
+    get_num_steps(solver_memory_.get(), &max_steps);
+    max_steps = maxsteps_ - max_steps;
+    long int n_calls = 0;
+    bool first_solve = true;
+
     apply_root_directions();
-    if (nx() > 0) {
-        if (get_adj_init_done()) {
-            status = solve_f(tout, AMICI_NORMAL, &ncheckPtr_);
-        } else {
-            status = solve(tout, AMICI_NORMAL);
+    while (true) {
+        if (n_calls >= max_steps) {
+            constexpr auto id = "Solver:run:TOO_MUCH_WORK";
+            char message[100];
+            std::snprintf(
+                message, sizeof(message),
+                "At t = %.15g, mxstep steps taken before reaching tout.", t_
+            );
+            if (get_logger())
+                get_logger()->log(LogSeverity::debug, id, "%s", message);
+            throw IntegrationFailure(
+                AMICI_TOO_MUCH_WORK, t_, std::string("[") + id + "] " + message
+            );
         }
-    } else {
-        t_ = tout;
+        // The solver clears the stop time when returning there, and the
+        // post-processing step after a reinitialization sets its own.
+        set_stop_time(tstop);
+        if (force_reinit_postprocess_F_) {
+            // Return after the post-processing step, which `solve` would
+            // otherwise follow by another step. With adjoint sensitivities,
+            // if this step reaches tstop, the CVodeF/IDASolveF call that
+            // AMICI_NORMAL mode made afterwards is skipped. It took no step,
+            // but updated the number of stored data points (`ca_np`/`ia_np`),
+            // which only sets where the backward interpolation starts
+            // searching (forward runs in increasing time).
+            status = reinit_post_process_f(tstop) ? AMICI_ROOT_RETURN
+                                                  : AMICI_SUCCESS;
+            solver_was_called_F_ = true;
+        } else if (get_adj_init_done()) {
+            status = solve_f(tstop, AMICI_ONE_STEP, &ncheckPtr_);
+            ++n_calls;
+            first_solve = false;
+        } else {
+            // In AMICI_NORMAL mode, the solver re-checks the roots at the
+            // last returned time only at the start of the call.
+            bool const recheck = get_root_recheck();
+            if (!first_solve)
+                set_root_recheck(false);
+            status = solve(tstop, AMICI_ONE_STEP);
+            ++n_calls;
+            if (!first_solve && status != AMICI_ROOT_RETURN)
+                set_root_recheck(recheck);
+            first_solve = false;
+        }
+        if (on_step)
+            on_step();
+        if (status == AMICI_ILL_INPUT || status == AMICI_ROOT_RETURN
+            || t_ >= tstop)
+            break;
     }
     cpu_time_ += cpu_timer.elapsed_milliseconds();
     return status;

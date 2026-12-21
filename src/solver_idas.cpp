@@ -578,6 +578,14 @@ void IDASolver::reset_state(
     ida_mem->ida_kk = 0;
 }
 
+bool IDASolver::get_root_recheck() const {
+    return static_cast<IDAMem>(solver_memory_.get())->ida_irfnd != 0;
+}
+
+void IDASolver::set_root_recheck(bool const recheck) const {
+    static_cast<IDAMem>(solver_memory_.get())->ida_irfnd = recheck ? 1 : 0;
+}
+
 bool IDASolver::reinit_post_process_f(realtype const tnext) const {
     // After reinitialization (e.g., event assignments), the algebraic states
     // and the derivatives of the differential states are generally
