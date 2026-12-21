@@ -174,10 +174,8 @@ class Model_model_nested_events_py : public amici::Model_ODE {
                   .w_recursion_depth = 0,
                   .w_recursion_depth_dynamic = 0,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{}, // fixedParameters
-                  std::vector<realtype>{0.10000000000000001, 1000.0, 2.0, 0.80000000000000004, 1.6000000000000001}        // free parameters
-              ),
+              std::vector<realtype>{}, // fixed parameters
+              std::vector<realtype>{0.10000000000000001, 1000.0, 2.0, 0.80000000000000004, 1.6000000000000001},  // free parameters
               amici::SecondOrderMode::none,                                  // o2mode
               std::vector<realtype>{1.0},   // idlist
               std::vector<int>{},               // z2events

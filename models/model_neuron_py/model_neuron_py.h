@@ -174,10 +174,8 @@ class Model_model_neuron_py : public amici::Model_ODE {
                   .w_recursion_depth = 0,
                   .w_recursion_depth_dynamic = 0,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{-60.0, 10.0}, // fixedParameters
-                  std::vector<realtype>{0.02, 0.29999999999999999, 65.0, 0.90000000000000002}        // free parameters
-              ),
+              std::vector<realtype>{-60.0, 10.0}, // fixed parameters
+              std::vector<realtype>{0.02, 0.29999999999999999, 65.0, 0.90000000000000002},  // free parameters
               amici::SecondOrderMode::none,                                  // o2mode
               std::vector<realtype>{1.0, 1.0},   // idlist
               std::vector<int>{0},               // z2events

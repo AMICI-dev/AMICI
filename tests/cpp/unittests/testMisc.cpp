@@ -43,7 +43,6 @@ class ModelTest : public ::testing::Test {
     int nx = 1, ny = 2, nz = 3, nmaxevent = 0;
     std::vector<realtype> p{1.0};
     std::vector<realtype> k{0.5, 0.4, 0.7};
-    std::vector<int> plist{1};
     std::vector<realtype> idlist{0};
     std::vector<int> z2event{0, 0, 0};
     Model_Test model = Model_Test(
@@ -77,8 +76,7 @@ class ModelTest : public ::testing::Test {
             .ubw = 0,
             .lbw = 0
         },
-        SimulationParameters(k, p, plist), SecondOrderMode::none, idlist,
-        z2event, {}
+        k, p, SecondOrderMode::none, idlist, z2event, {}
     );
     std::vector<double> unscaled{NAN};
 };
@@ -121,6 +119,22 @@ TEST_F(ModelTest, ParameterListIsChecked) {
     ASSERT_THROW(model.set_parameter_list({0, 0}), AmiException);
     // unchanged by the rejected lists
     ASSERT_EQ(model.get_parameter_list(), std::vector<int>{0});
+}
+
+TEST_F(ModelTest, RestoringModelStateKeepsSettings) {
+    model.set_parameter_scale(ParameterScaling::log10);
+    auto const state = model.get_model_state();
+    model.set_free_parameters({2.0});
+    model.set_parameter_list({});
+    model.set_fixed_parameters({1.0, 2.0, 3.0});
+
+    model.set_model_state(state);
+
+    // fixed parameters are part of the state, the others are settings
+    ASSERT_EQ(model.get_fixed_parameters(), k);
+    ASSERT_EQ(model.get_free_parameters(), std::vector<realtype>{2.0});
+    ASSERT_NEAR(model.get_unscaled_parameters()[0], 100.0, 1e-12);
+    ASSERT_EQ(model.nplist(), 0);
 }
 
 TEST_F(ModelTest, UnsortedTimepointsThrow) {
@@ -337,10 +351,7 @@ class SolverTest : public ::testing::Test {
             .lbw = 0
         },
 
-        SimulationParameters(
-            std::vector<realtype>(3, 0.0), std::vector<realtype>(1, 0.0),
-            std::vector<int>(2, 1)
-        ),
+        std::vector<realtype>(3, 0.0), std::vector<realtype>(1, 0.0),
         SecondOrderMode::none, std::vector<realtype>(0, 0.0),
         std::vector<int>(), {}
     );

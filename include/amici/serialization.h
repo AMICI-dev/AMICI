@@ -134,6 +134,48 @@ void serialize(
 }
 
 /**
+ * @brief Serialize a scalar that may be NaN.
+ *
+ * Text archives cannot read back NaN, so NaN is stored as a flag.
+ *
+ * @param ar Archive
+ * @param value Value to serialize
+ */
+template <class Archive>
+void serialize_maybe_nan(Archive& ar, amici::realtype& value) {
+    bool is_nan = std::isnan(value);
+    ar & is_nan;
+    if (is_nan) {
+        if (Archive::is_loading::value)
+            value = std::numeric_limits<amici::realtype>::quiet_NaN();
+    } else {
+        ar & value;
+    }
+}
+
+/**
+ * @brief Serialize amici::ConditionSettings to boost archive
+ *
+ * @param ar Archive
+ * @param s ConditionSettings instance to serialize
+ */
+template <class Archive>
+void serialize(
+    Archive& ar, amici::ConditionSettings& s, unsigned int const /*version*/
+) {
+    ar & s.free_parameters;
+    ar & s.pscale;
+    ar & s.plist;
+    ar & s.x0;
+    ar & s.sx0_unscaled;
+    ar & s.timepoints;
+    serialize_maybe_nan(ar, s.t_start);
+    serialize_maybe_nan(ar, s.t_start_preeq);
+    ar & s.reinitialize_fixed_parameter_initial_states;
+    ar & s.reinitialization_state_idxs_sim;
+}
+
+/**
  * @brief Serialize amici::Model to boost archive
  *
  * @param ar Archive
@@ -142,16 +184,13 @@ void serialize(
 template <class Archive>
 void serialize(Archive& ar, amici::Model& m, unsigned int const /*version*/) {
     ar& dynamic_cast<amici::ModelDimensions&>(m);
-    ar & m.simulation_parameters_;
+    ar & m.condition_settings_;
     ar & m.o2_mode_;
     ar & m.z2event_;
     ar & m.id_list_;
     ar & m.state_.h;
-    ar & m.state_.unscaled_parameters;
+    ar & m.unscaled_parameters_;
     ar & m.state_.fixed_parameters;
-    ar & m.state_.plist;
-    ar & m.x0data_;
-    ar & m.sx0data_;
     ar & m.nmaxevent_;
     ar & m.state_is_non_negative_;
     ar & m.min_sigma_;
@@ -181,22 +220,7 @@ void serialize(
     ar & s.pscale;
     ar & s.plist;
     ar & s.timepoints;
-    // for some reason, serializing NAN fails
-    if (Archive::is_loading::value) {
-        bool tstart_preeq_is_nan;
-        ar & tstart_preeq_is_nan;
-        if (tstart_preeq_is_nan) {
-            s.t_start_preeq = std::numeric_limits<amici::realtype>::quiet_NaN();
-        } else {
-            ar & s.t_start_preeq;
-        }
-    } else {
-        bool tstart_preeq_is_nan = std::isnan(s.t_start_preeq);
-        ar & tstart_preeq_is_nan;
-        if (!tstart_preeq_is_nan) {
-            ar & s.t_start_preeq;
-        }
-    }
+    serialize_maybe_nan(ar, s.t_start_preeq);
     ar & s.t_start;
     ar & s.t_presim;
     ar & s.reinitialize_fixed_parameter_initial_states;

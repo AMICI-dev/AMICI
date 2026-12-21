@@ -174,10 +174,8 @@ class Model_model_robertson_py : public amici::Model_DAE {
                   .w_recursion_depth = 0,
                   .w_recursion_depth_dynamic = 0,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{0.90000000000000002}, // fixedParameters
-                  std::vector<realtype>{0.040000000000000001, 10000.0, 30000000.0}        // free parameters
-              ),
+              std::vector<realtype>{0.90000000000000002}, // fixed parameters
+              std::vector<realtype>{0.040000000000000001, 10000.0, 30000000.0},  // free parameters
               amici::SecondOrderMode::none,                                  // o2mode
               std::vector<realtype>{1.0, 1.0, 0.0},   // idlist
               std::vector<int>{},               // z2events

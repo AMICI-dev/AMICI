@@ -27,7 +27,6 @@ struct ModelState {
     explicit ModelState(ModelDimensions const& dim) {
         h.resize(dim.ne, 0.0);
         total_cl.resize(dim.nx_rdata - dim.nx_solver, 0.0);
-        unscaled_parameters.resize(dim.np);
         fixed_parameters.resize(dim.nk);
     }
 
@@ -48,25 +47,105 @@ struct ModelState {
      */
     std::vector<realtype> stotal_cl;
 
-    /** Unscaled parameters (dimension: `np`) */
-    std::vector<realtype> unscaled_parameters;
-
-    /** Constants (dimension: `nk`) */
-    std::vector<realtype> fixed_parameters;
-
     /**
-     * Indexes of parameters wrt to which sensitivities are computed
-     * (dimension: nplist)
+     * Constants (dimension: `nk`).
+     *
+     * These are the values for the current simulation period
+     * (pre-equilibration, pre-simulation, or main simulation).
      */
-    std::vector<int> plist;
+    std::vector<realtype> fixed_parameters;
 };
 
+/**
+ * @brief Equality operator for ModelState.
+ * @param a First object
+ * @param b Second object
+ * @return Whether a and b are equal
+ */
 inline bool operator==(ModelState const& a, ModelState const& b) {
     return is_equal(a.h, b.h) && is_equal(a.total_cl, b.total_cl)
            && is_equal(a.stotal_cl, b.stotal_cl)
-           && is_equal(a.unscaled_parameters, b.unscaled_parameters)
-           && is_equal(a.fixed_parameters, b.fixed_parameters)
-           && a.plist == b.plist;
+           && is_equal(a.fixed_parameters, b.fixed_parameters);
+}
+
+/**
+ * @brief Condition-specific settings of a `Model`.
+ *
+ * Parameters, initial states, timepoints, start times, and reinitialization
+ * settings. These settings can be overridden per simulation by `ExpData`.
+ * The fixed parameters are stored in `ModelState`, as they change between
+ * simulation periods.
+ */
+struct ConditionSettings {
+    /** Free parameters, scaled according to `pscale` (dimension: `np`) */
+    std::vector<realtype> free_parameters;
+
+    /** Parameter scaling (dimension: `np`) */
+    std::vector<ParameterScaling> pscale;
+
+    /**
+     * Indexes of parameters w.r.t. which sensitivities are computed
+     * (dimension: `nplist`)
+     */
+    std::vector<int> plist;
+
+    /**
+     * Custom initial state (dimension: `nx_rdata`), or empty if the initial
+     * state is computed from the model equations
+     */
+    std::vector<realtype> x0;
+
+    /**
+     * Custom initial state sensitivities w.r.t. the unscaled parameters
+     * (dimension: `nplist x nx_rdata`, row-major), or empty if they are
+     * computed from the model equations
+     */
+    std::vector<realtype> sx0_unscaled;
+
+    /** Output timepoints (dimension: `nt`) */
+    std::vector<realtype> timepoints;
+
+    /** Start time of the main simulation */
+    realtype t_start{0.0};
+
+    /** Start time of pre-equilibration (NaN: use `t_start`) */
+    realtype t_start_preeq{NAN};
+
+    /**
+     * Whether all states depending on fixed parameters are reinitialized
+     * when the fixed parameters change between simulation periods
+     */
+    bool reinitialize_fixed_parameter_initial_states{false};
+
+    /**
+     * Indexes of states to be reinitialized at the start of the main
+     * simulation
+     */
+    std::vector<int> reinitialization_state_idxs_sim;
+};
+
+/**
+ * @brief Equality operator for ConditionSettings.
+ *
+ * NaN values in the same position are considered equal.
+ *
+ * @param a First object
+ * @param b Second object
+ * @return Whether a and b are equal
+ */
+inline bool operator==(ConditionSettings const& a, ConditionSettings const& b) {
+    return is_equal(a.free_parameters, b.free_parameters)
+           && a.pscale == b.pscale && a.plist == b.plist && is_equal(a.x0, b.x0)
+           && is_equal(a.sx0_unscaled, b.sx0_unscaled)
+           && is_equal(a.timepoints, b.timepoints)
+           && (a.t_start == b.t_start
+               || (std::isnan(a.t_start) && std::isnan(b.t_start)))
+           && (a.t_start_preeq == b.t_start_preeq
+               || (std::isnan(a.t_start_preeq) && std::isnan(b.t_start_preeq)))
+           && a.reinitialize_fixed_parameter_initial_states
+                  == b.reinitialize_fixed_parameter_initial_states
+           && a.reinitialization_state_idxs_sim
+                  == b.reinitialization_state_idxs_sim;
 }
 
 /**

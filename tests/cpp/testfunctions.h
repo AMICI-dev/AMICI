@@ -41,25 +41,27 @@ class Model_Test : public Model {
     /** constructor with model dimensions
      * @param model_dimensions ModelDimensions model_dimensions,
      * @param o2mode second order sensitivity mode
-     * @param simulation_parameters Simulation parameters
+     * @param fixed_parameters Nominal values of the fixed parameters
+     * @param free_parameters Nominal values of the free parameters
      * @param idlist indexes indicating algebraic components (DAE only)
      * @param z2event mapping of event outputs to events
      */
     Model_Test(
         ModelDimensions const& model_dimensions,
-        SimulationParameters simulation_parameters,
-        SecondOrderMode const o2mode, std::vector<realtype> const idlist,
-        std::vector<int> const z2event, std::vector<Event> const events
+        std::vector<realtype> fixed_parameters,
+        std::vector<realtype> free_parameters, SecondOrderMode const o2mode,
+        std::vector<realtype> const idlist, std::vector<int> const z2event,
+        std::vector<Event> const events
     )
         : Model(
-              model_dimensions, simulation_parameters, o2mode, idlist, z2event,
-              events
+              model_dimensions, std::move(fixed_parameters),
+              std::move(free_parameters), o2mode, idlist, z2event, events
           ) {}
 
     /** default constructor */
     Model_Test()
         : Model(
-              ModelDimensions(), SimulationParameters(), SecondOrderMode::none,
+              ModelDimensions(), {}, {}, SecondOrderMode::none,
               std::vector<realtype>(), std::vector<int>()
           ) {}
 

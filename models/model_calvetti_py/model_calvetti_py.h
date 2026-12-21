@@ -174,10 +174,8 @@ class Model_model_calvetti_py : public amici::Model_DAE {
                   .w_recursion_depth = 2,
                   .w_recursion_depth_dynamic = 1,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{0.28999999999999998, 0.73999999999999999, 0.44, 0.080000000000000002, 0.27000000000000002, 0.17999999999999999}, // fixedParameters
-                  std::vector<realtype>{}        // free parameters
-              ),
+              std::vector<realtype>{0.28999999999999998, 0.73999999999999999, 0.44, 0.080000000000000002, 0.27000000000000002, 0.17999999999999999}, // fixed parameters
+              std::vector<realtype>{},  // free parameters
               amici::SecondOrderMode::none,                                  // o2mode
               std::vector<realtype>{1.0, 1.0, 1.0, 0.0, 0.0, 0.0},   // idlist
               std::vector<int>{},               // z2events

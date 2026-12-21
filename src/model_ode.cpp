@@ -84,7 +84,7 @@ void Model_ODE::froot(
     std::ranges::fill(root, 0.0);
     froot(
         root.data(), t, N_VGetArrayPointerConst(x_pos),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), derived_state_.w_.data(), state_.total_cl.data()
     );
 }
@@ -102,7 +102,7 @@ void Model_ODE::fxdot(realtype const t, const_N_Vector x, N_Vector xdot) {
     N_VConst(0.0, xdot);
     fxdot(
         N_VGetArrayPointer(xdot), t, N_VGetArrayPointerConst(x_pos),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), derived_state_.w_.data()
     );
 }
@@ -126,7 +126,7 @@ void Model_ODE::fdxdotdw(realtype const t, const_N_Vector x) {
         fdxdotdw_rowvals(derived_state_.dxdotdw_);
         fdxdotdw(
             derived_state_.dxdotdw_.data(), t, N_VGetArrayPointerConst(x_pos),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), derived_state_.w_.data()
         );
     }
@@ -139,7 +139,7 @@ void Model_ODE::fdxdotdp_explicit(realtype const t, const_N_Vector x_pos) {
         fdxdotdp_explicit_rowvals(derived_state_.dxdotdp_explicit);
         fdxdotdp_explicit(
             derived_state_.dxdotdp_explicit.data(), t,
-            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
+            N_VGetArrayPointerConst(x_pos), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data()
         );
@@ -153,7 +153,7 @@ void Model_ODE::fdxdotdx_explicit(realtype const t, const_N_Vector x_pos) {
         fdxdotdx_explicit_rowvals(derived_state_.dxdotdx_explicit);
         fdxdotdx_explicit(
             derived_state_.dxdotdx_explicit.data(), t,
-            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
+            N_VGetArrayPointerConst(x_pos), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data()
         );
@@ -389,7 +389,9 @@ void Model_ODE::fqBdot(
     fdwdp_partial(t, N_VGetArrayPointerConst(x_pos), false);
 
     fdxdotdp_explicit(t, x_pos);
-    derived_state_.dxdotdp_explicit.multiply(qBdot, xB, state_.plist, true);
+    derived_state_.dxdotdp_explicit.multiply(
+        qBdot, xB, get_parameter_list(), true
+    );
 
     if (nw > 0 && ndwdp > 0) {
         fdxdotdw(t, x_pos);

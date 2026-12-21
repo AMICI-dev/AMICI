@@ -174,10 +174,8 @@ class Model_model_steadystate_py : public amici::Model_ODE {
                   .w_recursion_depth = 0,
                   .w_recursion_depth_dynamic = 0,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{0.10000000000000001, 0.40000000000000002, 0.69999999999999996, 1.0}, // fixedParameters
-                  std::vector<realtype>{1.0, 0.5, 0.40000000000000002, 2.0, 0.10000000000000001}        // free parameters
-              ),
+              std::vector<realtype>{0.10000000000000001, 0.40000000000000002, 0.69999999999999996, 1.0}, // fixed parameters
+              std::vector<realtype>{1.0, 0.5, 0.40000000000000002, 2.0, 0.10000000000000001},  // free parameters
               amici::SecondOrderMode::none,                                  // o2mode
               std::vector<realtype>{1.0, 1.0, 1.0},   // idlist
               std::vector<int>{},               // z2events

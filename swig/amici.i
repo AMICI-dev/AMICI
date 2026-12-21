@@ -265,6 +265,9 @@ wrap_unique_ptr(ExpDataPtr, amici::ExpData)
 %ignore amici::ModelContext;
 %ignore amici::ContextManager;
 %ignore amici::ModelState;
+%ignore amici::ConditionSettings;
+%ignore amici::operator==(ConditionSettings const&, ConditionSettings const&);
+%ignore amici::operator==(ModelState const&, ModelState const&);
 %ignore amici::ModelStateDerived;
 %ignore amici::unravel_index;
 %ignore amici::backtraceString;

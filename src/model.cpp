@@ -231,7 +231,8 @@ static int set_value_by_id_regex(
 
 Model::Model(
     ModelDimensions const& model_dimensions,
-    SimulationParameters simulation_parameters, SecondOrderMode const o2mode,
+    std::vector<realtype> fixed_parameters,
+    std::vector<realtype> free_parameters, SecondOrderMode const o2mode,
     std::vector<realtype> idlist, std::vector<int> z2event,
     std::vector<Event> events
 )
@@ -242,30 +243,23 @@ Model::Model(
     , state_is_non_negative_(nx_solver, false)
     , o2_mode_(o2mode)
     , id_list_(std::move(idlist))
-    , simulation_parameters_(std::move(simulation_parameters))
     , events_(std::move(events)) {
     model_dimensions.validate();
-    Expects(
-        model_dimensions.np
-        == gsl::narrow<int>(simulation_parameters_.free_parameters.size())
-    );
-    Expects(
-        model_dimensions.nk
-        == gsl::narrow<int>(simulation_parameters_.fixed_parameters.size())
-    );
+    Expects(model_dimensions.np == gsl::narrow<int>(free_parameters.size()));
+    Expects(model_dimensions.nk == gsl::narrow<int>(fixed_parameters.size()));
 
     Expects((events_.size() == (unsigned long)ne));
 
-    simulation_parameters_.pscale = std::vector<ParameterScaling>(
+    condition_settings_.free_parameters = std::move(free_parameters);
+    condition_settings_.pscale = std::vector<ParameterScaling>(
         model_dimensions.np, ParameterScaling::none
     );
-
+    unscaled_parameters_.resize(model_dimensions.np);
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
-    state_.fixed_parameters = simulation_parameters_.fixed_parameters;
-    state_.plist = simulation_parameters_.plist;
+    state_.fixed_parameters = std::move(fixed_parameters);
 
     require_sensitivities_for_all_parameters();
 }
@@ -278,8 +272,8 @@ bool operator==(Model const& a, Model const& b) {
             == static_cast<ModelDimensions const&>(b))
            && (a.o2_mode_ == b.o2_mode_) && (a.z2event_ == b.z2event_)
            && (a.id_list_ == b.id_list_)
-           && (a.simulation_parameters_ == b.simulation_parameters_)
-           && (a.x0data_ == b.x0data_) && (a.sx0data_ == b.sx0data_)
+           && (a.condition_settings_ == b.condition_settings_)
+           && is_equal(a.unscaled_parameters_, b.unscaled_parameters_)
            && (a.nmaxevent_ == b.nmaxevent_)
            && (a.state_is_non_negative_ == b.state_is_non_negative_)
            && (a.sigma_res_ == b.sigma_res_) && (a.min_sigma_ == b.min_sigma_)
@@ -392,8 +386,8 @@ void Model::reinitialize_b(
     if (!get_reinitialize_fixed_parameter_initial_states() || nx_reinit() == 0)
         return;
 
-    auto const& idxs = simulation_parameters_.reinitialization_state_idxs_sim;
-    auto const* p = state_.unscaled_parameters.data();
+    auto const& idxs = condition_settings_.reinitialization_state_idxs_sim;
+    auto const* p = unscaled_parameters_.data();
     auto const* k = state_.fixed_parameters.data();
     auto const* x_pos = compute_x_pos(x);
 
@@ -445,9 +439,9 @@ void Model::check_reinitialize_b_supported() {
         // fx0_fixedParameters are actually reinitialized.
         std::vector<realtype> x0_rdata(nx_rdata, NAN);
         fx0_fixedParameters(
-            x0_rdata.data(), t0(), state_.unscaled_parameters.data(),
+            x0_rdata.data(), t0(), unscaled_parameters_.data(),
             state_.fixed_parameters.data(),
-            simulation_parameters_.reinitialization_state_idxs_sim
+            condition_settings_.reinitialization_state_idxs_sim
         );
         for (int ix = 0; ix < nx_rdata; ++ix) {
             if (std::isnan(x0_rdata[ix]))
@@ -478,15 +472,15 @@ void Model::check_reinitialize_b_supported() {
 }
 
 void Model::initialize_state(realtype t, AmiVector& x) {
-    if (x0data_.empty()) {
+    if (condition_settings_.x0.empty()) {
         fx0(t, x);
     } else {
         std::vector<realtype> x0_solver(nx_solver, 0.0);
         ftotal_cl(
-            state_.total_cl.data(), x0data_.data(),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data()
+            state_.total_cl.data(), condition_settings_.x0.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data()
         );
-        fx_solver(x0_solver.data(), x0data_.data());
+        fx_solver(x0_solver.data(), condition_settings_.x0.data());
         std::copy(x0_solver.cbegin(), x0_solver.cend(), x.data());
     }
 
@@ -495,7 +489,7 @@ void Model::initialize_state(realtype t, AmiVector& x) {
 
 void Model::initialize_splines() {
     splines_ = fcreate_splines(
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data()
+        unscaled_parameters_.data(), state_.fixed_parameters.data()
     );
     derived_state_.spl_.resize(splines_.size(), 0.0);
     for (auto& spline : splines_) {
@@ -530,11 +524,11 @@ void Model::initialize_spline_sensitivities() {
         std::ranges::fill(tmp_dvalues, 0.0);
         std::ranges::fill(tmp_dslopes, 0.0);
         fdspline_valuesdp(
-            tmp_dvalues.data(), state_.unscaled_parameters.data(),
+            tmp_dvalues.data(), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), plist(ip)
         );
         fdspline_slopesdp(
-            tmp_dslopes.data(), state_.unscaled_parameters.data(),
+            tmp_dslopes.data(), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), plist(ip)
         );
         /* NB dspline_valuesdp/dspline_slopesdp must be filled
@@ -568,18 +562,21 @@ void Model::initialize_spline_sensitivities() {
 void Model::initialize_state_sensitivities(
     realtype t, AmiVectorArray& sx, AmiVector const& x
 ) {
-    if (sx0data_.empty()) {
+    if (condition_settings_.sx0_unscaled.empty()) {
         fsx0(t, sx, x);
     } else {
         std::vector<realtype> sx0_solver_slice(nx_solver, 0.0);
         for (int ip = 0; ip < nplist(); ip++) {
             fstotal_cl(
-                stotal_cl_slice(ip), &sx0data_.at(ip * nx_rdata), plist(ip),
-                derived_state_.x_rdata_.data(),
-                state_.unscaled_parameters.data(),
+                stotal_cl_slice(ip),
+                &condition_settings_.sx0_unscaled.at(ip * nx_rdata), plist(ip),
+                derived_state_.x_rdata_.data(), unscaled_parameters_.data(),
                 state_.fixed_parameters.data(), state_.total_cl.data()
             );
-            fsx_solver(sx0_solver_slice.data(), &sx0data_.at(ip * nx_rdata));
+            fsx_solver(
+                sx0_solver_slice.data(),
+                &condition_settings_.sx0_unscaled.at(ip * nx_rdata)
+            );
             for (int ix = 0; ix < nx_solver; ix++) {
                 sx.at(ix, ip) = sx0_solver_slice.at(ix);
             }
@@ -651,7 +648,7 @@ void Model::reinit_explicit_roots(AmiVector const& x) {
     // may depend on static expressions.
     // That happens during model initialization or pre-equilibration.
     auto const exp_roots = fexplicit_roots(
-        compute_x_pos(x), state_.unscaled_parameters.data(),
+        compute_x_pos(x), unscaled_parameters_.data(),
         state_.fixed_parameters.data(), derived_state_.w_.data()
     );
     Expects(exp_roots.size() == gsl::narrow<size_t>(ne - ne_solver));
@@ -688,7 +685,9 @@ void Model::reinit_explicit_roots(AmiVector const& x) {
     }
 }
 
-int Model::nplist() const { return gsl::narrow<int>(state_.plist.size()); }
+int Model::nplist() const {
+    return gsl::narrow<int>(condition_settings_.plist.size());
+}
 
 int Model::np() const {
     return gsl::narrow<int>(static_cast<ModelDimensions const&>(*this).np);
@@ -709,46 +708,46 @@ int Model::n_max_event() const { return nmaxevent_; }
 void Model::set_n_max_event(int nmaxevent) { nmaxevent_ = nmaxevent; }
 
 int Model::nt() const {
-    return gsl::narrow<int>(simulation_parameters_.timepoints.size());
+    return gsl::narrow<int>(condition_settings_.timepoints.size());
 }
 
 std::vector<ParameterScaling> const& Model::get_parameter_scale() const {
-    return simulation_parameters_.pscale;
+    return condition_settings_.pscale;
 }
 
 void Model::set_parameter_scale(ParameterScaling pscale) {
-    simulation_parameters_.pscale.assign(
-        simulation_parameters_.pscale.size(), pscale
+    condition_settings_.pscale.assign(
+        condition_settings_.pscale.size(), pscale
     );
     scale_parameters(
-        state_.unscaled_parameters, simulation_parameters_.pscale,
-        simulation_parameters_.free_parameters
+        unscaled_parameters_, condition_settings_.pscale,
+        condition_settings_.free_parameters
     );
-    sx0data_.clear();
+    condition_settings_.sx0_unscaled.clear();
 }
 
 void Model::set_parameter_scale(
     std::vector<ParameterScaling> const& pscaleVec
 ) {
-    if (pscaleVec.size() != simulation_parameters_.free_parameters.size())
+    if (pscaleVec.size() != condition_settings_.free_parameters.size())
         throw AmiException(
             "Dimension mismatch. Size of parameter scaling does "
             "not match number of model parameters."
         );
-    simulation_parameters_.pscale = pscaleVec;
+    condition_settings_.pscale = pscaleVec;
     scale_parameters(
-        state_.unscaled_parameters, simulation_parameters_.pscale,
-        simulation_parameters_.free_parameters
+        unscaled_parameters_, condition_settings_.pscale,
+        condition_settings_.free_parameters
     );
-    sx0data_.clear();
+    condition_settings_.sx0_unscaled.clear();
 }
 
 std::vector<realtype> const& Model::get_unscaled_parameters() const {
-    return state_.unscaled_parameters;
+    return unscaled_parameters_;
 }
 
 std::vector<realtype> const& Model::get_free_parameters() const {
-    return simulation_parameters_.free_parameters;
+    return condition_settings_.free_parameters;
 }
 
 realtype Model::get_free_parameter_by_id(std::string const& par_id) const {
@@ -757,8 +756,8 @@ realtype Model::get_free_parameter_by_id(std::string const& par_id) const {
             "Could not access parameters by id as they are not set"
         );
     return get_value_by_id(
-        get_free_parameter_ids(), simulation_parameters_.free_parameters,
-        par_id, "parameters", "id"
+        get_free_parameter_ids(), condition_settings_.free_parameters, par_id,
+        "parameters", "id"
     );
 }
 
@@ -768,7 +767,7 @@ realtype Model::get_free_parameter_by_name(std::string const& par_name) const {
             "Could not access parameters by name as they are not set"
         );
     return get_value_by_id(
-        get_free_parameter_names(), simulation_parameters_.free_parameters,
+        get_free_parameter_names(), condition_settings_.free_parameters,
         par_name, "parameters", "name"
     );
 }
@@ -779,13 +778,11 @@ void Model::set_free_parameters(std::vector<realtype> const& p) {
             "Dimension mismatch. Size of parameters does not "
             "match number of model parameters."
         );
-    simulation_parameters_.free_parameters = p;
-    state_.unscaled_parameters.resize(
-        simulation_parameters_.free_parameters.size()
-    );
+    condition_settings_.free_parameters = p;
+    unscaled_parameters_.resize(condition_settings_.free_parameters.size());
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
 }
 
@@ -811,12 +808,12 @@ void Model::set_free_parameter_by_id(
         );
 
     set_value_by_id(
-        get_free_parameter_ids(), simulation_parameters_.free_parameters, value,
+        get_free_parameter_ids(), condition_settings_.free_parameters, value,
         par_id, "parameter", "id"
     );
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
 }
 
@@ -828,12 +825,12 @@ int Model::set_free_parameters_by_id_regex(
             "Could not access parameters by id as they are not set"
         );
     int n_found = set_value_by_id_regex(
-        get_free_parameter_ids(), simulation_parameters_.free_parameters, value,
+        get_free_parameter_ids(), condition_settings_.free_parameters, value,
         par_id_regex, "parameter", "id"
     );
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
     return n_found;
 }
@@ -847,12 +844,12 @@ void Model::set_free_parameter_by_name(
         );
 
     set_value_by_id(
-        get_free_parameter_names(), simulation_parameters_.free_parameters,
-        value, par_name, "parameter", "name"
+        get_free_parameter_names(), condition_settings_.free_parameters, value,
+        par_name, "parameter", "name"
     );
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
 }
 
@@ -878,13 +875,13 @@ int Model::set_free_parameters_by_name_regex(
         );
 
     int n_found = set_value_by_id_regex(
-        get_free_parameter_names(), simulation_parameters_.free_parameters,
-        value, par_name_regex, "parameter", "name"
+        get_free_parameter_names(), condition_settings_.free_parameters, value,
+        par_name_regex, "parameter", "name"
     );
 
     unscale_parameters(
-        simulation_parameters_.free_parameters, simulation_parameters_.pscale,
-        state_.unscaled_parameters
+        condition_settings_.free_parameters, condition_settings_.pscale,
+        unscaled_parameters_
     );
     return n_found;
 }
@@ -1119,11 +1116,11 @@ bool Model::is_quadratic_llh(ExpData const* edata) const {
 bool Model::has_quadratic_llh() const { return is_quadratic_llh(nullptr); }
 
 std::vector<realtype> const& Model::get_timepoints() const {
-    return simulation_parameters_.timepoints;
+    return condition_settings_.timepoints;
 }
 
 double Model::get_timepoint(int const it) const {
-    return simulation_parameters_.timepoints.at(it);
+    return condition_settings_.timepoints.at(it);
 }
 
 void Model::set_timepoints(std::vector<realtype> const& ts) {
@@ -1133,17 +1130,17 @@ void Model::set_timepoints(std::vector<realtype> const& ts) {
             " timepoints such that they are monotonically"
             " increasing!"
         );
-    simulation_parameters_.timepoints = ts;
+    condition_settings_.timepoints = ts;
 }
 
-double Model::t0() const { return simulation_parameters_.t_start; }
+double Model::t0() const { return condition_settings_.t_start; }
 
-void Model::set_t0(double t0) { simulation_parameters_.t_start = t0; }
+void Model::set_t0(double t0) { condition_settings_.t_start = t0; }
 
-double Model::t0_preeq() const { return simulation_parameters_.t_start_preeq; }
+double Model::t0_preeq() const { return condition_settings_.t_start_preeq; }
 
 void Model::set_t0_preeq(double t0_preeq) {
-    simulation_parameters_.t_start_preeq = t0_preeq;
+    condition_settings_.t_start_preeq = t0_preeq;
 }
 
 std::vector<bool> const& Model::get_state_is_non_negative() const {
@@ -1179,10 +1176,10 @@ void Model::set_all_states_non_negative() {
 }
 
 std::vector<int> const& Model::get_parameter_list() const {
-    return state_.plist;
+    return condition_settings_.plist;
 }
 
-int Model::plist(int pos) const { return state_.plist.at(pos); }
+int Model::plist(int pos) const { return condition_settings_.plist.at(pos); }
 
 void Model::set_parameter_list(std::vector<int> const& plist) {
     int np = this->np(); // cannot capture 'this' in lambda expression
@@ -1201,14 +1198,14 @@ void Model::set_parameter_list(std::vector<int> const& plist) {
             );
         selected[idx] = true;
     }
-    state_.plist = plist;
+    condition_settings_.plist = plist;
 
     initialize_vectors();
 }
 
 std::vector<realtype> Model::get_initial_state(realtype t0) {
-    if (!x0data_.empty()) {
-        return x0data_;
+    if (!condition_settings_.x0.empty()) {
+        return condition_settings_.x0;
     }
 
     /* Initial states have not been set explicitly on this instance, so we
@@ -1216,7 +1213,7 @@ std::vector<realtype> Model::get_initial_state(realtype t0) {
      * changing parameters etc.
      */
     std::vector<realtype> x0(nx_rdata, 0.0);
-    fx0(x0.data(), t0, state_.unscaled_parameters.data(),
+    fx0(x0.data(), t0, unscaled_parameters_.data(),
         state_.fixed_parameters.data());
     return x0;
 }
@@ -1229,18 +1226,20 @@ void Model::set_initial_state(std::vector<realtype> const& x0) {
         );
 
     if (x0.empty()) {
-        x0data_.clear();
+        condition_settings_.x0.clear();
         return;
     }
 
-    x0data_ = x0;
+    condition_settings_.x0 = x0;
 }
 
-bool Model::has_custom_initial_state() const { return !x0data_.empty(); }
+bool Model::has_custom_initial_state() const {
+    return !condition_settings_.x0.empty();
+}
 
 std::vector<realtype> Model::get_initial_state_sensitivities(realtype t0) {
-    if (!sx0data_.empty()) {
-        return sx0data_;
+    if (!condition_settings_.sx0_unscaled.empty()) {
+        return condition_settings_.sx0_unscaled;
     }
 
     /* Initial state sensitivities have not been set explicitly on this
@@ -1251,9 +1250,8 @@ std::vector<realtype> Model::get_initial_state_sensitivities(realtype t0) {
     auto x0 = get_initial_state(t0);
     for (int ip = 0; ip < nplist(); ip++) {
         fsx0(
-            &sx0.at(ip * nx_rdata), t0, x0.data(),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            plist(ip)
+            &sx0.at(ip * nx_rdata), t0, x0.data(), unscaled_parameters_.data(),
+            state_.fixed_parameters.data(), plist(ip)
         );
     }
     return sx0;
@@ -1268,7 +1266,7 @@ void Model::set_initial_state_sensitivities(std::vector<realtype> const& sx0) {
         );
 
     if (sx0.empty()) {
-        sx0data_.clear();
+        condition_settings_.sx0_unscaled.clear();
         return;
     }
 
@@ -1277,13 +1275,12 @@ void Model::set_initial_state_sensitivities(std::vector<realtype> const& sx0) {
     for (int ip = 0; ip < nplist(); ip++) {
 
         // revert chainrule
-        switch (simulation_parameters_.pscale.at(plist(ip))) {
+        switch (condition_settings_.pscale.at(plist(ip))) {
         case ParameterScaling::log10:
-            chainrulefactor
-                = state_.unscaled_parameters.at(plist(ip)) * log(10);
+            chainrulefactor = unscaled_parameters_.at(plist(ip)) * log(10);
             break;
         case ParameterScaling::ln:
-            chainrulefactor = state_.unscaled_parameters.at(plist(ip));
+            chainrulefactor = unscaled_parameters_.at(plist(ip));
             break;
         case ParameterScaling::none:
             chainrulefactor = 1.0;
@@ -1299,7 +1296,7 @@ void Model::set_initial_state_sensitivities(std::vector<realtype> const& sx0) {
 }
 
 bool Model::has_custom_initial_state_sensitivities() const {
-    return !sx0data_.empty();
+    return !condition_settings_.sx0_unscaled.empty();
 }
 
 void Model::set_unscaled_initial_state_sensitivities(
@@ -1313,11 +1310,11 @@ void Model::set_unscaled_initial_state_sensitivities(
         );
 
     if (sx0.empty()) {
-        sx0data_.clear();
+        condition_settings_.sx0_unscaled.clear();
         return;
     }
 
-    sx0data_ = sx0;
+    condition_settings_.sx0_unscaled = sx0;
 }
 
 void Model::set_steady_state_computation_mode(
@@ -1355,26 +1352,29 @@ void Model::set_reinitialize_fixed_parameter_initial_states(bool flag) {
             " this was because some initial states depending on "
             "fixedParameters also depended on parameters."
         );
-    simulation_parameters_.reinitialize_fixed_parameter_initial_states = flag;
+    condition_settings_.reinitialize_fixed_parameter_initial_states = flag;
 
     if (flag) {
-        simulation_parameters_
-            .reinitialize_all_fixed_parameter_dependent_initial_states_for_simulation(
-                nx_rdata
-            );
+        condition_settings_.reinitialization_state_idxs_sim.resize(nx_rdata);
+        std::iota(
+            condition_settings_.reinitialization_state_idxs_sim.begin(),
+            condition_settings_.reinitialization_state_idxs_sim.end(), 0
+        );
     } else {
-        simulation_parameters_.reinitialization_state_idxs_sim.clear();
+        condition_settings_.reinitialization_state_idxs_sim.clear();
     }
 }
 
 bool Model::get_reinitialize_fixed_parameter_initial_states() const {
-    return simulation_parameters_.reinitialize_fixed_parameter_initial_states
-           || !simulation_parameters_.reinitialization_state_idxs_sim.empty();
+    return condition_settings_.reinitialize_fixed_parameter_initial_states
+           || !condition_settings_.reinitialization_state_idxs_sim.empty();
 }
 
 void Model::require_sensitivities_for_all_parameters() {
-    state_.plist.resize(np());
-    std::iota(state_.plist.begin(), state_.plist.end(), 0);
+    condition_settings_.plist.resize(np());
+    std::iota(
+        condition_settings_.plist.begin(), condition_settings_.plist.end(), 0
+    );
     initialize_vectors();
 }
 
@@ -1467,7 +1467,7 @@ void Model::add_observable_objective(
     auto const my = measurements_at(it, edata);
     edata.for_each_measurement(it, [&](int const iyt, realtype) {
         std::ranges::fill(nllh, 0.0);
-        fJy(nllh.data(), iyt, state_.unscaled_parameters.data(),
+        fJy(nllh.data(), iyt, unscaled_parameters_.data(),
             state_.fixed_parameters.data(), derived_state_.y_.data(),
             derived_state_.sigmay_.data(), my);
         Jy -= nllh.at(0);
@@ -1650,7 +1650,7 @@ void Model::add_event_objective(
         if (z2event_.at(iztrue) == ie
             && edata.is_set_event_measurement(nroots, iztrue)) {
             std::ranges::fill(nllh, 0.0);
-            fJz(nllh.data(), iztrue, state_.unscaled_parameters.data(),
+            fJz(nllh.data(), iztrue, unscaled_parameters_.data(),
                 state_.fixed_parameters.data(), derived_state_.z_.data(),
                 derived_state_.sigmaz_.data(),
                 edata.get_event_measurements_ptr(nroots));
@@ -1672,7 +1672,7 @@ void Model::add_event_objective_regularization(
             && edata.is_set_event_measurement(nroots, iztrue)) {
             std::ranges::fill(nllh, 0.0);
             fJrz(
-                nllh.data(), iztrue, state_.unscaled_parameters.data(),
+                nllh.data(), iztrue, unscaled_parameters_.data(),
                 state_.fixed_parameters.data(), derived_state_.rz_.data(),
                 derived_state_.sigmaz_.data()
             );
@@ -1812,10 +1812,10 @@ void Model::get_event_time_sensitivity(
 
     for (int ip = 0; ip < nplist(); ip++) {
         fstau(
-            &stau.at(ip), t, compute_x_pos(x),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            state_.h.data(), derived_state_.w_.data(), dx.data(),
-            state_.total_cl.data(), stotal_cl_data(), sx.data(ip), plist(ip), ie
+            &stau.at(ip), t, compute_x_pos(x), unscaled_parameters_.data(),
+            state_.fixed_parameters.data(), state_.h.data(),
+            derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
+            stotal_cl_data(), sx.data(ip), plist(ip), ie
         );
     }
 }
@@ -1828,7 +1828,7 @@ void Model::fdrootdt_total_or_nan(
     fw(t, x_pos, false);
     drootdt.assign(ne, 0.0);
     fdrootdt_total_or_nan(
-        drootdt.data(), t, x_pos, state_.unscaled_parameters.data(),
+        drootdt.data(), t, x_pos, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(),
         derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
         derived_state_.spl_.data()
@@ -1843,7 +1843,7 @@ void Model::fdrootdx(
     fw(t, x_pos, false);
     drootdx.assign(ne * nx_solver, 0.0);
     fdrootdx(
-        drootdx.data(), t, x_pos, state_.unscaled_parameters.data(),
+        drootdx.data(), t, x_pos, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(),
         derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
         derived_state_.spl_.data()
@@ -1867,10 +1867,9 @@ void Model::add_state_event_update(
 
     // compute update
     fdeltax(
-        derived_state_.deltax_.data(), t, x.data(),
-        state.unscaled_parameters.data(), state.fixed_parameters.data(),
-        state.h.data(), state.total_cl.data(), ie, xdot.data(),
-        xdot_eval.data(), x_eval.data()
+        derived_state_.deltax_.data(), t, x.data(), unscaled_parameters_.data(),
+        state.fixed_parameters.data(), state.h.data(), state.total_cl.data(),
+        ie, xdot.data(), xdot_eval.data(), x_eval.data()
     );
 
     if (always_check_finite_) {
@@ -1890,10 +1889,9 @@ void Model::add_state_sensitivity_event_update(
     fspl(t);
     // evaluated for other Heaviside variables, not cached (see `fw`)
     derived_state_.w_inputs_.valid = false;
-    fw(derived_state_.w_.data(), t, x_eval.data(),
-       state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-       h_assign.data(), state_.total_cl.data(), derived_state_.spl_.data(),
-       false);
+    fw(derived_state_.w_.data(), t, x_eval.data(), unscaled_parameters_.data(),
+       state_.fixed_parameters.data(), h_assign.data(), state_.total_cl.data(),
+       derived_state_.spl_.data(), false);
     if (always_check_finite_) {
         check_finite(derived_state_.w_, ModelQuantity::w, t);
     }
@@ -1905,7 +1903,7 @@ void Model::add_state_sensitivity_event_update(
         // compute update
         fdeltasx(
             derived_state_.deltasx_.data(), t, x.data(),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             h_assign.data(), derived_state_.w_.data(), plist(ip), ie,
             xdot.data(), xdot_eval.data(), xdot_pre.data(), sx.data(ip),
             sx_eval.data(ip), &stau.at(ip), state_.total_cl.data(),
@@ -1954,7 +1952,7 @@ void Model::add_adjoint_event_update(
         derived_state_.deltaqB_.assign(nJ, 0.0);
         fdeltaqB(
             derived_state_.deltaqB_.data(), t, x_pos,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             h_assign.data(), dx.data(), state_.total_cl.data(),
             stotal_cl_data(), plist(ip), ie, x_eval.data(), xB_diff.data()
         );
@@ -1967,7 +1965,7 @@ void Model::add_adjoint_event_update(
 
     std::vector<realtype> stauB_ie(nJ, 0.0);
     fstauB(
-        stauB_ie.data(), t, x_pos, state_.unscaled_parameters.data(),
+        stauB_ie.data(), t, x_pos, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), h_assign.data(), dx.data(), ie,
         xdot.data(), xdot_eval.data(), xdot_pre.data(), x_eval.data(),
         xB_diff.data(), state_.total_cl.data()
@@ -1983,7 +1981,7 @@ void Model::add_adjoint_event_update(
         derived_state_.deltaxB_.assign(nxtrue_solver * nJ, 0.0);
         fdeltaxB_at_trigger(
             derived_state_.deltaxB_.data(), t, x_pos,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             h_assign.data(), dx.data(), ie, x_eval.data(), xB_diff.data(),
             state_.total_cl.data()
         );
@@ -2001,10 +1999,9 @@ void Model::add_adjoint_event_update(
 
     derived_state_.deltaxB_.assign(nxtrue_solver * nJ, 0.0);
     fdeltaxB(
-        derived_state_.deltaxB_.data(), t, x_pos,
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-        h_assign.data(), dx.data(), ie, x_eval.data(), xB_diff.data(),
-        state_.total_cl.data()
+        derived_state_.deltaxB_.data(), t, x_pos, unscaled_parameters_.data(),
+        state_.fixed_parameters.data(), h_assign.data(), dx.data(), ie,
+        x_eval.data(), xB_diff.data(), state_.total_cl.data()
     );
     if (always_check_finite_) {
         check_finite(derived_state_.deltaxB_, ModelQuantity::deltaxB, t);
@@ -2028,7 +2025,7 @@ void Model::add_adjoint_event_time_update(
 
     std::vector<realtype> dtaudx(nx_solver, 0.0);
     fdtaudx(
-        dtaudx.data(), t, x_pos, state_.unscaled_parameters.data(),
+        dtaudx.data(), t, x_pos, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(),
         derived_state_.w_.data(), dx.data(), state_.total_cl.data(), ie
     );
@@ -2051,7 +2048,7 @@ void Model::add_adjoint_event_time_update(
     for (int ip = 0; ip < nplist(); ip++) {
         realtype dtaudp = 0.0;
         fdtaudp(
-            &dtaudp, t, x_pos, state_.unscaled_parameters.data(),
+            &dtaudp, t, x_pos, unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data(), dx.data(), state_.total_cl.data(),
             stotal_cl_data(), plist(ip), ie
@@ -2214,7 +2211,7 @@ int Model::check_finite(
     if (model_quantity != ModelQuantity::k && model_quantity != ModelQuantity::p
         && model_quantity != ModelQuantity::ts) {
         check_finite(state_.fixed_parameters, ModelQuantity::k, t);
-        check_finite(state_.unscaled_parameters, ModelQuantity::p, t);
+        check_finite(unscaled_parameters_, ModelQuantity::p, t);
         if (!always_check_finite_ && model_quantity != ModelQuantity::w) {
             // don't check twice if always_check_finite_ is true
             check_finite(derived_state_.w_, ModelQuantity::w, t);
@@ -2336,7 +2333,7 @@ int Model::check_finite(
 
     // check upstream
     check_finite(state_.fixed_parameters, ModelQuantity::k, t);
-    check_finite(state_.unscaled_parameters, ModelQuantity::p, t);
+    check_finite(unscaled_parameters_, ModelQuantity::p, t);
     check_finite(derived_state_.w_, ModelQuantity::w, t);
 
     return AMICI_RECOVERABLE_ERROR;
@@ -2431,7 +2428,7 @@ int Model::check_finite(
 
     // check upstream
     check_finite(state_.fixed_parameters, ModelQuantity::k, t);
-    check_finite(state_.unscaled_parameters, ModelQuantity::p, t);
+    check_finite(unscaled_parameters_, ModelQuantity::p, t);
     check_finite(derived_state_.w_, ModelQuantity::w, t);
 
     return AMICI_RECOVERABLE_ERROR;
@@ -2446,12 +2443,12 @@ bool Model::get_always_check_finite() const { return always_check_finite_; }
 void Model::fx0(realtype t, AmiVector& x) {
     std::ranges::fill(derived_state_.x_rdata_, 0.0);
     /* this function  also computes initial total abundances */
-    fx0(derived_state_.x_rdata_.data(), t, state_.unscaled_parameters.data(),
+    fx0(derived_state_.x_rdata_.data(), t, unscaled_parameters_.data(),
         state_.fixed_parameters.data());
     fx_solver(x.data(), derived_state_.x_rdata_.data());
     ftotal_cl(
         state_.total_cl.data(), derived_state_.x_rdata_.data(),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data()
+        unscaled_parameters_.data(), state_.fixed_parameters.data()
     );
 
     check_finite(derived_state_.x_rdata_, ModelQuantity::x0_rdata, t);
@@ -2467,19 +2464,19 @@ void Model::fx0_fixedParameters(realtype t, AmiVector& x) {
      after updating the state variables */
     fx_rdata(
         derived_state_.x_rdata_.data(), compute_x_pos(x),
-        state_.total_cl.data(), state_.unscaled_parameters.data(),
+        state_.total_cl.data(), unscaled_parameters_.data(),
         state_.fixed_parameters.data()
     );
     fx0_fixedParameters(
-        derived_state_.x_rdata_.data(), t, state_.unscaled_parameters.data(),
+        derived_state_.x_rdata_.data(), t, unscaled_parameters_.data(),
         state_.fixed_parameters.data(),
-        simulation_parameters_.reinitialization_state_idxs_sim
+        condition_settings_.reinitialization_state_idxs_sim
     );
     fx_solver(x.data(), derived_state_.x_rdata_.data());
     /* update total abundances */
     ftotal_cl(
         state_.total_cl.data(), derived_state_.x_rdata_.data(),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data()
+        unscaled_parameters_.data(), state_.fixed_parameters.data()
     );
 }
 
@@ -2490,13 +2487,13 @@ void Model::fsx0(realtype t, AmiVectorArray& sx, AmiVector const& x) {
         std::ranges::fill(derived_state_.sx_rdata_, 0.0);
         fsx0(
             derived_state_.sx_rdata_.data(), t, compute_x_pos(x),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             plist(ip)
         );
         fsx_solver(sx.data(ip), derived_state_.sx_rdata_.data());
         fstotal_cl(
             stcl, derived_state_.sx_rdata_.data(), plist(ip),
-            derived_state_.x_rdata_.data(), state_.unscaled_parameters.data(),
+            derived_state_.x_rdata_.data(), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.total_cl.data()
         );
     }
@@ -2511,18 +2508,18 @@ void Model::fsx0_fixedParameters(
         auto* const stcl = stotal_cl_slice(ip);
         fsx_rdata(
             derived_state_.sx_rdata_.data(), sx.data(ip), stcl,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             x.data(), state_.total_cl.data(), plist(ip)
         );
         fsx0_fixedParameters(
             derived_state_.sx_rdata_.data(), t, compute_x_pos(x),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
-            plist(ip), simulation_parameters_.reinitialization_state_idxs_sim
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
+            plist(ip), condition_settings_.reinitialization_state_idxs_sim
         );
         fsx_solver(sx.data(ip), derived_state_.sx_rdata_.data());
         fstotal_cl(
             stcl, derived_state_.sx_rdata_.data(), plist(ip),
-            derived_state_.x_rdata_.data(), state_.unscaled_parameters.data(),
+            derived_state_.x_rdata_.data(), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.total_cl.data()
         );
     }
@@ -2533,7 +2530,7 @@ void Model::fsdx0() {}
 void Model::fx_rdata(gsl::span<realtype> x_rdata, AmiVector const& x) {
     fx_rdata(
         x_rdata.data(), compute_x_pos(x), state_.total_cl.data(),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data()
+        unscaled_parameters_.data(), state_.fixed_parameters.data()
     );
     if (always_check_finite_)
         check_finite(
@@ -2549,7 +2546,7 @@ void Model::fsx_rdata(
     for (int ip = 0; ip < nplist(); ip++) {
         fsx_rdata(
             &sx_rdata[ip * nx_rdata], sx.data(ip), stotal_cl_slice(ip),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             x_solver.data(), state_.total_cl.data(), plist(ip)
         );
     }
@@ -2605,7 +2602,7 @@ void Model::check_llh_buffer_size(
         );
 }
 
-void Model::initialize_vectors() { sx0data_.clear(); }
+void Model::initialize_vectors() { condition_settings_.sx0_unscaled.clear(); }
 
 void Model::fy(realtype const t, AmiVector const& x) {
     if (!ny)
@@ -2616,7 +2613,7 @@ void Model::fy(realtype const t, AmiVector const& x) {
     derived_state_.y_.assign(ny, 0.0);
 
     fw(t, x_pos, false);
-    fy(derived_state_.y_.data(), t, x_pos, state_.unscaled_parameters.data(),
+    fy(derived_state_.y_.data(), t, x_pos, unscaled_parameters_.data(),
        state_.fixed_parameters.data(), state_.h.data(),
        derived_state_.w_.data());
 
@@ -2649,7 +2646,7 @@ void Model::fdydp(
         auto row = compressed_vector(dydp, gsl::narrow<int>(iy));
         fdydp(
             row.data(), gsl::narrow<int>(iy), t, x_pos,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), derived_state_.w_.data(), state_.total_cl.data(),
             stotal_cl_data(), derived_state_.spl_.data(),
             derived_state_.sspl_.data()
@@ -2680,7 +2677,7 @@ void Model::fdydx(
         auto row = compressed_vector(dydx, gsl::narrow<int>(iy));
         fdydx(
             row.data(), gsl::narrow<int>(iy), t, x_pos,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), derived_state_.w_.data()
         );
         if (always_check_finite_)
@@ -2696,7 +2693,7 @@ void Model::fsigmay(int const it, ExpData const* edata) {
 
     fsigmay(
         derived_state_.sigmay_.data(), get_timepoint(it),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         derived_state_.y_.data()
     );
 
@@ -2756,7 +2753,7 @@ void Model::fdsigmaydp(
         }
         fdsigmaydp(
             row.data(), gsl::narrow<int>(isigmay), get_timepoint(it),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             derived_state_.y_.data()
         );
         if (always_check_finite_)
@@ -2774,7 +2771,7 @@ void Model::fdsigmaydy(int const it, ExpData const* edata) {
     fdsigmaydy_colptrs(dsigmaydy);
     fdsigmaydy_rowvals(dsigmaydy);
     fdsigmaydy(
-        dsigmaydy.data(), get_timepoint(it), state_.unscaled_parameters.data(),
+        dsigmaydy.data(), get_timepoint(it), unscaled_parameters_.data(),
         state_.fixed_parameters.data(), derived_state_.y_.data()
     );
 
@@ -2820,7 +2817,7 @@ void Model::fdJydy(int const it, AmiVector const& x, ExpData const& edata) {
         fdJydy_colptrs(dJydy, iyt);
         fdJydy_rowvals(dJydy, iyt);
         fdJydy(
-            dJydy.data(), iyt, state_.unscaled_parameters.data(),
+            dJydy.data(), iyt, unscaled_parameters_.data(),
             state_.fixed_parameters.data(), derived_state_.y_.data(),
             derived_state_.sigmay_.data(), my
         );
@@ -2862,7 +2859,7 @@ void Model::fdJydsigmay(
         fdJydsigmay_colptrs(dJydsigmay, iyt);
         fdJydsigmay_rowvals(dJydsigmay, iyt);
         fdJydsigmay(
-            dJydsigmay.data(), iyt, state_.unscaled_parameters.data(),
+            dJydsigmay.data(), iyt, unscaled_parameters_.data(),
             state_.fixed_parameters.data(), derived_state_.y_.data(),
             derived_state_.sigmay_.data(), my
         );
@@ -2954,11 +2951,11 @@ void Model::fdJydx(int const it, AmiVector const& x, ExpData const& edata) {
 
 gsl::span<int const> Model::plist_index() {
     auto& index = derived_state_.plist_index_;
-    if (derived_state_.plist_index_for_ != state_.plist) {
+    if (derived_state_.plist_index_for_ != condition_settings_.plist) {
         index.assign(np(), -1);
         for (int iplist = 0; iplist < nplist(); ++iplist)
             index.at(plist(iplist)) = iplist;
-        derived_state_.plist_index_for_ = state_.plist;
+        derived_state_.plist_index_for_ = condition_settings_.plist;
     }
     return index;
 }
@@ -2981,7 +2978,7 @@ void Model::fz(int const ie, realtype const t, AmiVector const& x) {
     derived_state_.z_.assign(nz, 0.0);
 
     fz(derived_state_.z_.data(), ie, t, compute_x_pos(x),
-       state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+       unscaled_parameters_.data(), state_.fixed_parameters.data(),
        state_.h.data(), state_.total_cl.data());
 }
 
@@ -2994,7 +2991,7 @@ void Model::fdzdp(int const ie, realtype const t, AmiVector const& x) {
     for (int ip = 0; ip < nplist(); ip++) {
         fdzdp(
             &derived_state_.dzdp_.at(ip * nz), ie, t, compute_x_pos(x),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), state_.total_cl.data(), stotal_cl_data(), plist(ip)
         );
     }
@@ -3012,7 +3009,7 @@ void Model::fdzdx(int const ie, realtype const t, AmiVector const& x) {
 
     fdzdx(
         derived_state_.dzdx_.data(), ie, t, compute_x_pos(x),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), state_.total_cl.data()
     );
 
@@ -3035,7 +3032,7 @@ void Model::fdzdt(
     derived_state_.dzdt_.assign(nz, 0.0);
     fdzdt(
         derived_state_.dzdt_.data(), ie, t, compute_x_pos(x),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), state_.total_cl.data()
     );
 
@@ -3058,7 +3055,7 @@ void Model::frz(int const ie, realtype const t, AmiVector const& x) {
     derived_state_.rz_.assign(nz, 0.0);
 
     frz(derived_state_.rz_.data(), ie, t, compute_x_pos(x),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), state_.total_cl.data());
 }
 
@@ -3071,7 +3068,7 @@ void Model::fdrzdp(int const ie, realtype const t, AmiVector const& x) {
     for (int ip = 0; ip < nplist(); ip++) {
         fdrzdp(
             &derived_state_.drzdp_.at(ip * nz), ie, t, compute_x_pos(x),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), state_.total_cl.data(), stotal_cl_data(), plist(ip)
         );
     }
@@ -3089,7 +3086,7 @@ void Model::fdrzdx(int const ie, realtype const t, AmiVector const& x) {
 
     fdrzdx(
         derived_state_.drzdx_.data(), ie, t, compute_x_pos(x),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), state_.total_cl.data()
     );
 
@@ -3106,7 +3103,7 @@ void Model::fsigmaz(
 
     derived_state_.sigmaz_.assign(nz, 0.0);
     fsigmaz(
-        derived_state_.sigmaz_.data(), t, state_.unscaled_parameters.data(),
+        derived_state_.sigmaz_.data(), t, unscaled_parameters_.data(),
         state_.fixed_parameters.data()
     );
 
@@ -3146,7 +3143,7 @@ void Model::fdsigmazdp(
         // get dsigmazdp slice (nz) for current event and parameter
         fdsigmazdp(
             &derived_state_.dsigmazdp_.at(ip * nz), t,
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             plist(ip)
         );
     }
@@ -3186,9 +3183,8 @@ void Model::fdJzdz(
         if (edata.is_set_event_measurement(nroots, iztrue)) {
             fdJzdz(
                 &derived_state_.dJzdz_.at(iztrue * nz * nJ), iztrue,
-                state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.z_.data(),
-                derived_state_.sigmaz_.data(),
+                unscaled_parameters_.data(), state_.fixed_parameters.data(),
+                derived_state_.z_.data(), derived_state_.sigmaz_.data(),
                 edata.get_event_measurements_ptr(nroots)
             );
             if (always_check_finite_) {
@@ -3219,9 +3215,8 @@ void Model::fdJzdsigmaz(
         if (edata.is_set_event_measurement(nroots, iztrue)) {
             fdJzdsigmaz(
                 &derived_state_.dJzdsigmaz_.at(iztrue * nz * nJ), iztrue,
-                state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.z_.data(),
-                derived_state_.sigmaz_.data(),
+                unscaled_parameters_.data(), state_.fixed_parameters.data(),
+                derived_state_.z_.data(), derived_state_.sigmaz_.data(),
                 edata.get_event_measurements_ptr(nroots)
             );
             if (always_check_finite_) {
@@ -3408,9 +3403,8 @@ void Model::fdJrzdrz(
         if (edata.is_set_event_measurement(nroots, iztrue)) {
             fdJrzdrz(
                 &derived_state_.dJrzdrz_.at(iztrue * nz * nJ), iztrue,
-                state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.rz_.data(),
-                derived_state_.sigmaz_.data()
+                unscaled_parameters_.data(), state_.fixed_parameters.data(),
+                derived_state_.rz_.data(), derived_state_.sigmaz_.data()
             );
             if (always_check_finite_) {
                 check_finite(
@@ -3440,9 +3434,8 @@ void Model::fdJrzdsigmaz(
         if (edata.is_set_event_measurement(nroots, iztrue)) {
             fdJrzdsigmaz(
                 &derived_state_.dJrzdsigmaz_.at(iztrue * nz * nJ), iztrue,
-                state_.unscaled_parameters.data(),
-                state_.fixed_parameters.data(), derived_state_.rz_.data(),
-                derived_state_.sigmaz_.data()
+                unscaled_parameters_.data(), state_.fixed_parameters.data(),
+                derived_state_.rz_.data(), derived_state_.sigmaz_.data()
             );
             if (always_check_finite_) {
                 check_finite(
@@ -3492,7 +3485,7 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
         inputs.valid = false;
     } else if (
         inputs.valid && inputs.t == t && bitwise_equal(inputs.x, x)
-        && bitwise_equal(inputs.p, state_.unscaled_parameters.data())
+        && bitwise_equal(inputs.p, unscaled_parameters_.data())
         && bitwise_equal(inputs.k, state_.fixed_parameters.data())
         && bitwise_equal(inputs.h, state_.h.data())
         && bitwise_equal(inputs.tcl, state_.total_cl.data())
@@ -3504,7 +3497,7 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
         std::ranges::fill(derived_state_.w_, 0.0);
     }
     fspl(t);
-    fw(derived_state_.w_.data(), t, x, state_.unscaled_parameters.data(),
+    fw(derived_state_.w_.data(), t, x, unscaled_parameters_.data(),
        state_.fixed_parameters.data(), state_.h.data(), state_.total_cl.data(),
        derived_state_.spl_.data(), include_static);
 
@@ -3516,7 +3509,7 @@ void Model::fw(realtype const t, realtype const* x, bool include_static) {
         inputs.valid = true;
         inputs.t = t;
         inputs.x.assign(x, x + nx_solver);
-        inputs.p = state_.unscaled_parameters;
+        inputs.p = unscaled_parameters_;
         inputs.k = state_.fixed_parameters;
         inputs.h = state_.h;
         inputs.tcl = state_.total_cl;
@@ -3541,7 +3534,7 @@ void Model::fdwdp_partial(
     }
     fdwdp(
         derived_state_.dwdp_hierarchical_.at(0).data(), t, x,
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), derived_state_.w_.data(), state_.total_cl.data(),
         stotal_cl_data(), derived_state_.spl_.data(),
         derived_state_.sspl_.data(), include_static
@@ -3558,7 +3551,7 @@ void Model::add_vector_dwdp_product(
     //  v^T * dwdp = (sum_k (dwdw^T)^k * v)^T * dwdp_partial.
     apply_dwdw_chain_transposed(v, w_recursion_depth);
     derived_state_.dwdp_hierarchical_.at(0).transpose_multiply(
-        c, v, state_.plist, w_in_xdot()
+        c, v, condition_settings_.plist, w_in_xdot()
     );
 }
 
@@ -3681,7 +3674,7 @@ void Model::fdwdx_partial(
         fdwdx_rowvals(dwdx_hierarchical_0);
     }
     fdwdx(
-        dwdx_hierarchical_0.data(), t, x, state_.unscaled_parameters.data(),
+        dwdx_hierarchical_0.data(), t, x, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(),
         derived_state_.w_.data(), state_.total_cl.data(),
         derived_state_.spl_.data(), include_static
@@ -3727,7 +3720,7 @@ void Model::fdwdw(realtype const t, realtype const* x, bool include_static) {
     }
 
     fdwdw(
-        derived_state_.dwdw_.data(), t, x, state_.unscaled_parameters.data(),
+        derived_state_.dwdw_.data(), t, x, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(),
         derived_state_.w_.data(), state_.total_cl.data(), include_static
     );
@@ -3923,11 +3916,11 @@ void Model::set_reinitialization_state_idxs(std::vector<int> const& idxs) {
             throw AmiException("Invalid state index given: %d", idx);
     }
 
-    simulation_parameters_.reinitialization_state_idxs_sim = idxs;
+    condition_settings_.reinitialization_state_idxs_sim = idxs;
 }
 
 std::vector<int> const& Model::get_reinitialization_state_idxs() const {
-    return simulation_parameters_.reinitialization_state_idxs_sim;
+    return condition_settings_.reinitialization_state_idxs_sim;
 }
 
 SUNMatrixWrapper const& Model::get_dxdotdp_full() const {
