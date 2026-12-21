@@ -11,7 +11,7 @@ import sympy as sp
 from amici import import_model_module
 from amici.adapters.fiddy import run_simulation_to_function_and_derivative
 from amici.importers.antimony import antimony2amici, antimony2sbml
-from amici.importers.sbml import SbmlImporter
+from amici.importers.sbml import SBMLException, SbmlImporter
 from amici.importers.sbml.splines import CubicHermiteSpline
 from amici.importers.utils import MeasurementChannel as MC
 from amici.importers.utils import amici_time_symbol
@@ -867,6 +867,96 @@ def test_multiple_event_assignment_with_compartment(tempdir):
         rtol=0,
         atol=1e-15,
     )
+
+
+@skip_on_valgrind
+def test_event_resizes_compartment_with_assignment_rule(tempdir):
+    """Events changing compartment sizes through assignment rules preserve
+    species amounts.
+
+    See https://github.com/AMICI-dev/AMICI/issues/3789.
+    """
+    model_name = "test_event_resizes_compartment_with_assignment_rule"
+    antimony2amici(
+        """
+        p = 3
+        V1 = 1; V2 = 1; Va = 1; Vb = 2
+        compartment C1, C2, C3, C4, C5
+        C1 := 2 * V1     # rule scales the event target
+        W2 := V2
+        C2 := 2 * W2     # rule depends on the event target via another rule
+        C3 := Va + Vb    # rule depends on two event targets
+        C4 = 1; C4' = 0  # rate-rule compartment, assigned directly
+        C5 := 2 * C4     # rule depends on the rate-rule compartment
+        species S1 in C1, S2 in C2, S3 in C3, S4 in C4, S5 in C5, S6 in C1
+        S1 = 1; S2 = 1; S3 = 1; S4 = 1; S5 = 1; S6 = 1
+        # swap Va and Vb
+        E: at time >= 1: V1 = p, V2 = 3, Va = Vb, Vb = Va + 4, C4 = 3, S6 = 2
+        """,
+        model_name=model_name,
+        output_dir=tempdir,
+    )
+    model = import_model_module(model_name, tempdir).get_model()
+    model.set_timepoints([0.5, 2.0])
+    solver = model.create_solver()
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.forward)
+    rdata = run_simulation(model, solver)
+    assert rdata.status == AMICI_SUCCESS
+
+    # concentration after the event: [S]_old * C_old / C_new
+    # (for S6, the assigned concentration is converted with C_old,
+    # as in SBML test suite case 01779)
+    expected = {
+        "S1": (1, 1 * 2 / 6),
+        "S2": (1, 1 * 2 / 6),
+        "S3": (1, 1 * 3 / 7),
+        "S4": (1, 1 * 1 / 3),
+        "S5": (1, 1 * 2 / 6),
+        "S6": (1, 2 * 2 / 6),
+    }
+    for sid, values in expected.items():
+        assert_allclose(rdata.by_id(sid), values, rtol=1e-12, err_msg=sid)
+
+    # after the event, S1 = 1 * 2 / (2 * p), S6 = 2 * 2 / (2 * p)
+    ip = model.get_free_parameter_ids().index("p")
+    assert_allclose(rdata.by_id("S1", "sx")[:, ip], [0, -1 / 3**2])
+    assert_allclose(rdata.by_id("S6", "sx")[:, ip], [0, -2 / 3**2])
+
+
+@pytest.mark.parametrize(
+    "rule, event, match",
+    [
+        # depends on a concentration rescaled by the same event
+        ("C2 := 1 + S1", "E: at time >= 1: C1 = 2", "concentrations of S1"),
+        ("C2 := 2 + rateOf(A)", "E: at time >= 1: A = 5", "rateOf"),
+        # event without ID
+        (
+            "C2 := 2 + rateOf(A)",
+            "at time >= 1: k = 5",
+            r"#0 \(0-based, without ID\)",
+        ),
+    ],
+)
+def test_event_resizes_compartment_with_unsupported_rule(rule, event, match):
+    """Compartment rules for which the new compartment size can't be
+    determined at event time are rejected."""
+    sbml_model = libsbml.readSBMLFromString(
+        antimony2sbml(
+            f"""
+            compartment C1 = 1, C2
+            {rule}
+            species S1 in C1, S2 in C2
+            S1 = 1; S2 = 1
+            A = 1; k = 1; A' = -k * A
+            {event}
+            """
+        )
+    ).getModel()
+    if not event.startswith("E:"):
+        sbml_model.getEvent(0).unsetId()
+    with pytest.raises(SBMLException, match=match):
+        SbmlImporter(sbml_model, from_file=False)._build_ode_model()
 
 
 @skip_on_valgrind
