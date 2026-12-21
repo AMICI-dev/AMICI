@@ -3,6 +3,7 @@
 #include <amici/amici.h>
 #include <amici/forwardproblem.h>
 #include <amici/generic_model.h>
+#include <amici/logging.h>
 #include <amici/misc.h>
 #include <amici/model_ode.h>
 #include <amici/solver_cvodes.h>
@@ -1301,6 +1302,111 @@ TEST(CpuTimer, IgnoresOtherThreads) {
     busy.join();
 
     EXPECT_GT(0.1, timer.elapsed_seconds());
+}
+
+TEST(Logger, LimitsRepeatedMessages) {
+    constexpr int n_max = Logger::max_repeated_messages;
+    Logger logger;
+    for (int i = 0; i < n_max + 5; ++i) {
+        logger.log_with_subject(
+            LogSeverity::warning, "AMICI:NaN", "xdot[0]", "msg %d", i
+        );
+        // different subject, same identifier
+        logger.log_with_subject(
+            LogSeverity::warning, "AMICI:NaN", "xdot[1]", "other %d", i
+        );
+        // no subject
+        logger.log(LogSeverity::debug, "SOME_ID", "debug %d", i);
+    }
+    // errors are never suppressed
+    for (int i = 0; i < n_max + 5; ++i) {
+        logger.log(LogSeverity::error, "SOME_ERROR", "error %d", i);
+    }
+
+    // per key: n_max messages + 1 summary
+    ASSERT_EQ(logger.items.size(), std::size_t{3 * (n_max + 1) + n_max + 5});
+    auto count = [&logger](std::string const& prefix) {
+        return std::ranges::count_if(logger.items, [&](LogItem const& item) {
+            return item.message.starts_with(prefix);
+        });
+    };
+    EXPECT_EQ(count("msg "), n_max);
+    EXPECT_EQ(count("other "), n_max);
+    EXPECT_EQ(count("debug "), n_max);
+    EXPECT_EQ(count("error "), n_max + 5);
+
+    // order is kept; the summary item is updated in place
+    EXPECT_EQ(logger.items[0].message, "msg 0");
+    EXPECT_EQ(logger.items[1].message, "other 0");
+    EXPECT_EQ(logger.items[2].message, "debug 0");
+    auto const& summary = logger.items[3 * n_max];
+    EXPECT_EQ(summary.identifier, "AMICI:NaN");
+    EXPECT_EQ(summary.severity, LogSeverity::warning);
+    EXPECT_EQ(
+        summary.message, "5 similar message(s) suppressed. Last one: msg "
+                             + std::to_string(n_max + 4)
+    );
+    auto const& debug_summary = logger.items[3 * n_max + 2];
+    EXPECT_EQ(debug_summary.identifier, "SOME_ID");
+    EXPECT_EQ(debug_summary.severity, LogSeverity::debug);
+    EXPECT_EQ(
+        debug_summary.message,
+        "5 similar message(s) suppressed. Last one: debug "
+            + std::to_string(n_max + 4)
+    );
+    EXPECT_EQ(
+        logger.items.back().message, "error " + std::to_string(n_max + 4)
+    );
+}
+
+TEST(Logger, LimitsTotalNumberOfMessages) {
+    constexpr int n_max = Logger::max_repeated_messages;
+    constexpr int n_total = Logger::max_limited_messages;
+    Logger logger;
+    // a key with a summary item, and one below the per-key limit
+    for (int i = 0; i < n_max + 1; ++i) {
+        logger.log(LogSeverity::warning, "SUMMARIZED", "summarized %d", i);
+    }
+    logger.log(LogSeverity::warning, "BELOW_LIMIT", "below limit 0");
+    // distinct subjects, each below the per-key limit
+    int const n_distinct = n_total - (n_max + 2);
+    for (int i = 0; i < n_distinct + 3; ++i) {
+        logger.log_with_subject(
+            LogSeverity::warning, "AMICI:NaN", std::to_string(i), "msg %d", i
+        );
+    }
+    ASSERT_EQ(logger.items.size(), std::size_t{n_total + 1});
+    EXPECT_EQ(
+        logger.items[n_total - 1].message,
+        "msg " + std::to_string(n_distinct - 1)
+    );
+    auto const& summary = logger.items[n_total];
+    EXPECT_EQ(summary.identifier, Logger::limit_reached_identifier);
+    EXPECT_EQ(summary.severity, LogSeverity::warning);
+
+    // the existing summary is still updated
+    logger.log(LogSeverity::warning, "SUMMARIZED", "summarized last");
+    EXPECT_EQ(
+        logger.items[n_max].message,
+        "2 similar message(s) suppressed. Last one: summarized last"
+    );
+    // a key below its limit is subject to the total limit once reached
+    logger.log(LogSeverity::warning, "BELOW_LIMIT", "below limit 1");
+    // errors and messages of other severities are still stored
+    logger.log(LogSeverity::error, "SOME_ERROR", "error");
+    logger.log(LogSeverity::debug, "BELOW_LIMIT", "debug");
+
+    ASSERT_EQ(logger.items.size(), std::size_t{n_total + 3});
+    EXPECT_EQ(
+        logger.items[n_total].message,
+        "4 further message(s) suppressed after reaching the limit of "
+            + std::to_string(n_total)
+            + " messages of this severity. Last one: [BELOW_LIMIT] below "
+              "limit 1"
+    );
+    EXPECT_EQ(logger.items[n_total + 1].message, "error");
+    EXPECT_EQ(logger.items[n_total + 2].message, "debug");
+    EXPECT_EQ(logger.items[n_total + 2].severity, LogSeverity::debug);
 }
 
 } // namespace
