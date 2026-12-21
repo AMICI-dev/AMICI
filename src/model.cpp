@@ -594,7 +594,7 @@ void Model::initialize_events(
     // construct "old" Heaviside vector from initial values
     std::vector<realtype> h_old(ne, 1.0);
     for (int ie = 0; ie < ne; ie++) {
-        if (events_.at(ie).get_initial_value() == false)
+        if (events_.at(ie).initial_value == false)
             h_old.at(ie) = 0.0;
     }
 
@@ -673,7 +673,7 @@ void Model::reinit_explicit_roots(AmiVector const& x) {
                         LogSeverity::warning, "AMICI:NaN",
                         "The trigger time of event %s is NaN. The event will "
                         "not trigger.",
-                        events_.at(ie).get_id().c_str()
+                        events_.at(ie).id.c_str()
                     );
                 }
                 continue;
@@ -1979,7 +1979,7 @@ void Model::add_adjoint_event_update(
         stauB.at(iJ) += stauB_ie.at(iJ);
 
     // only non-zero for events using values from the trigger time
-    if (get_event(ie).uses_values_from_trigger_time()) {
+    if (get_event(ie).use_values_from_trigger_time) {
         derived_state_.deltaxB_.assign(nxtrue_solver * nJ, 0.0);
         fdeltaxB_at_trigger(
             derived_state_.deltaxB_.data(), t, x_pos,

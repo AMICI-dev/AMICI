@@ -182,7 +182,7 @@ class Model_model_dirac_py : public amici::Model_ODE {
               std::vector<realtype>{1.0, 1.0},   // idlist
               std::vector<int>{},               // z2events
               std::vector<Event>{
-                  Event("_E0", true, true, NAN)
+                  Event{.id = "_E0", .use_values_from_trigger_time = true, .initial_value = true, .priority = NAN}
               } // events
           ) {
           }

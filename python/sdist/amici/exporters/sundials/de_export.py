@@ -967,7 +967,11 @@ class DEExporter:
             trig_val = AmiciCxxCodePrinter.print_bool(
                 event.uses_values_from_trigger_time
             )
-            return f'Event("{event.get_id()}", {trig_val}, {init}, {priority})'
+            return (
+                f'Event{{.id = "{event.get_id()}", '
+                f".use_values_from_trigger_time = {trig_val}, "
+                f".initial_value = {init}, .priority = {priority}}}"
+            )
 
         def event_initializer_list() -> str:
             if events := self.model.events():

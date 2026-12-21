@@ -182,7 +182,7 @@ class Model_model_neuron_py : public amici::Model_ODE {
               std::vector<realtype>{1.0, 1.0},   // idlist
               std::vector<int>{0},               // z2events
               std::vector<Event>{
-                  Event("event_1", false, true, NAN)
+                  Event{.id = "event_1", .use_values_from_trigger_time = false, .initial_value = true, .priority = NAN}
               } // events
           ) {
           }

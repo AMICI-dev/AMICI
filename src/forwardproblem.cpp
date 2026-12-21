@@ -722,7 +722,7 @@ void EventHandlingSimulator::handle_events(
             throw AmiException(
                 "AMICI is stuck in a discontinuity at time %.17g, as event "
                 "%s triggered more often than there are events.",
-                ws_->sol.t, pending_event.event.get_id().c_str()
+                ws_->sol.t, pending_event.event.id.c_str()
             );
         }
         auto const& state_at_trigger = pending_event.state_at_trigger;
@@ -732,7 +732,7 @@ void EventHandlingSimulator::handle_events(
             // (e.g., if there is only 1 single event and there are no delays)
             // but for now, that's the assumption
             state_at_trigger.has_value()
-            || !pending_event.event.uses_values_from_trigger_time()
+            || !pending_event.event.use_values_from_trigger_time
         );
 
         // TODO: if this is not the first event, check the "persistent"
@@ -1104,8 +1104,7 @@ void EventHandlingSimulator::queue_triggered_events() {
         // only consider transitions false -> true
         if (ws_->roots_found.at(ie) == 1) {
             auto const& event = model_->get_event(ie);
-            auto const uses_trigger_values
-                = event.uses_values_from_trigger_time();
+            auto const uses_trigger_values = event.use_values_from_trigger_time;
             ws_->pending_events.push(
                 {.event = event,
                  .idx = ie,
@@ -1231,7 +1230,7 @@ int EventHandlingSimulator::detect_secondary_events() {
                 "trigger is considered to remain true, so an event that is "
                 "expected to trigger again faster than the tolerances can "
                 "resolve does not trigger again.",
-                ws_->sol.t, model_->get_event(ie).get_id().c_str()
+                ws_->sol.t, model_->get_event(ie).id.c_str()
             );
         }
         // Compare to the Heaviside variable, not to the previous root value,
@@ -1476,7 +1475,7 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
             "AMICI is stuck at time %.17g, as the solver repeatedly reports "
             "the trigger of event %s at zero, which does not change its "
             "value.",
-            ws_->sol.t, model_->get_event(first_dropped).get_id().c_str()
+            ws_->sol.t, model_->get_event(first_dropped).id.c_str()
         );
     }
     return false;
