@@ -30,6 +30,7 @@ from sbmlmath import (
     SBMLMathMLParser,
     TimeSymbol,
     avogadro,
+    rate_of,
     sbml_math_to_sympy,
 )
 from sympy.logic.boolalg import Boolean, BooleanFalse, BooleanTrue
@@ -2136,6 +2137,16 @@ class SbmlImporter:
                     species_def["compartment"]
                 ].append(species)
 
+        # Assignment rules of compartments that contain concentration
+        # species, flattened, to find the event targets they depend on.
+        flat_compartment_rules = {
+            comp: smart_subs_dict(
+                rule, self._symbols[SymbolId.EXPRESSION], "value"
+            )
+            for comp, rule in self._compartment_assignment_rules.items()
+            if events and concentration_species_by_compartment.get(comp)
+        }
+
         # Currently, all event assignment targets must exist in
         # self.symbols[SymbolId.SPECIES]
         state_vector = list(self._symbols[SymbolId.SPECIES].keys())
@@ -2178,9 +2189,6 @@ class SbmlImporter:
             # parse the boluses / event assignments
             assignment_exprs = {}
             event_assignments = event.getListOfEventAssignments()
-            compartment_event_assignments: set[tuple[sp.Symbol, sp.Expr]] = (
-                set()
-            )
             for event_assignment in event_assignments:
                 variable_sym = symbol_with_assumptions(
                     event_assignment.getVariable()
@@ -2210,34 +2218,65 @@ class SbmlImporter:
                         f"{str(variable_sym)}. AMICI only allows _symbolic "
                         "expressions as event assignments."
                     )
-                if variable_sym in concentration_species_by_compartment:
-                    compartment_event_assignments.add((variable_sym, formula))
 
-                for (
-                    comp,
-                    assignment,
-                ) in self._compartment_assignment_rules.items():
-                    if variable_sym not in assignment.free_symbols:
-                        continue
-                    compartment_event_assignments.add((comp, formula))
+            # New sizes of the compartments with concentration species that
+            # are resized by this event, either directly or through their
+            # assignment rule.
+            new_compartment_sizes = {
+                target: formula
+                for target, formula in assignment_exprs.items()
+                if concentration_species_by_compartment.get(target)
+            }
+            for comp, rule in flat_compartment_rules.items():
+                if rule.free_symbols.isdisjoint(assignment_exprs):
+                    continue
+                new_compartment_sizes[comp] = rule.xreplace(assignment_exprs)
+
+            # The new value of a concentration species in a resized
+            # compartment is not its assigned value, so compartment rules
+            # depending on such species would have to be resolved
+            # recursively.
+            rescaled_species = {
+                species_sym
+                for comp in new_compartment_sizes
+                for species_sym in concentration_species_by_compartment[comp]
+            }
+            event_name = (
+                f"Event `{event_id}`"
+                if event.isSetId()
+                else f"Event #{ievent} (0-based, without ID)"
+            )
+            for comp, rule in flat_compartment_rules.items():
+                if dependencies := rule.free_symbols & rescaled_species:
+                    raise SBMLException(
+                        f"{event_name} changes the concentrations of "
+                        f"{', '.join(sorted(map(str, dependencies)))} by "
+                        "resizing their compartments, and the size of "
+                        f"compartment `{comp}` depends on them through its "
+                        "assignment rule. This is not supported."
+                    )
+                # Likewise, the new value of rateOf(...) is not known here.
+                if assignment_exprs and rule.find(rate_of):
+                    raise SBMLException(
+                        f"{event_name} may change the size of compartment "
+                        f"`{comp}`, whose assignment rule depends on "
+                        "rateOf(...). This is not supported."
+                    )
 
             # Update the concentration of species with concentration units
-            # in compartments that were affected by the event assignments.
-            for compartment_sym, formula in compartment_event_assignments:
+            # in compartments that were resized by the event, preserving
+            # their amounts.
+            for compartment_sym, new_size in new_compartment_sizes.items():
                 for species_sym in concentration_species_by_compartment[
                     compartment_sym
                 ]:
-                    # If the species was not affected by an event assignment,
-                    # then the old value should be updated.
-                    if species_sym not in assignment_exprs:
-                        species_value = species_sym
-                    # else the species was affected by an event assignment,
-                    # hence the updated value should be updated further.
-                    else:
-                        species_value = assignment_exprs[species_sym]
-                    # New species value is old amount / new volume.
+                    # An assigned concentration is converted with the old
+                    # compartment size (SBML test suite case 01779).
+                    species_value = assignment_exprs.get(
+                        species_sym, species_sym
+                    )
                     assignment_exprs[species_sym] = (
-                        species_value * compartment_sym / formula
+                        species_value * compartment_sym / new_size
                     )
 
             initial_value = (
