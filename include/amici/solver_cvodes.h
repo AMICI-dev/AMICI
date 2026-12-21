@@ -146,6 +146,8 @@ class CVodeSolver : public Solver {
 
     void set_quad_err_con(bool flag) const override;
 
+    void check_model_type(Model const& model) const override;
+
     void set_user_data() const override;
 
     void set_user_data_b(int which) const override;

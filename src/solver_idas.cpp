@@ -502,6 +502,11 @@ realtype IDASolver::get_root_time_tolerance() const {
            * (std::abs(ida_mem->ida_tn) + std::abs(ida_mem->ida_hh));
 }
 
+void IDASolver::check_model_type(Model const& model) const {
+    if (!dynamic_cast<Model_DAE const*>(&model))
+        throw AmiException("IDASolver requires a Model_DAE.");
+}
+
 void IDASolver::set_user_data() const {
     int status = IDASetUserData(solver_memory_.get(), &user_data_);
     if (status != IDA_SUCCESS)
@@ -1380,7 +1385,7 @@ int fJ(
 ) {
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
     model->fJ(t, cj, x, dx, xdot, J);
     return model->check_finite(J, ModelQuantity::J, t);
@@ -1409,7 +1414,7 @@ int fJB(
 ) {
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJB(t, cj, x, dx, xB, dxB, JB);
@@ -1437,7 +1442,7 @@ int fJSparse(
 ) {
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparse(t, cj, x, dx, J);
@@ -1467,7 +1472,7 @@ int fJSparseB(
 ) {
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparseB(t, cj, x, dx, xB, dxB, JB);
@@ -1543,7 +1548,7 @@ int fJv(
 
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJv(t, x, dx, v, Jv, cj);
@@ -1574,7 +1579,7 @@ int fJvB(
 
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJvB(t, x, dx, xB, dxB, vB, JvB, cj);
@@ -1595,7 +1600,7 @@ int froot(
 ) {
     auto typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     if (model->ne != model->ne_solver) {
@@ -1627,10 +1632,10 @@ int froot(
 int fxdot(realtype t, N_Vector x, N_Vector dx, N_Vector xdot, void* user_data) {
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
-    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
-    Expects(model);
+    auto const solver = static_cast<IDASolver const*>(typed_udata->second);
+    Expects(solver);
 
     if (solver->time_exceeded(500)) {
         return AMICI_MAX_TIME_EXCEEDED;
@@ -1666,10 +1671,10 @@ int fxBdot(
 ) {
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
-    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
-    Expects(model);
+    auto const solver = static_cast<IDASolver const*>(typed_udata->second);
+    Expects(solver);
 
     if (solver->time_exceeded(500)) {
         return AMICI_MAX_TIME_EXCEEDED;
@@ -1697,7 +1702,7 @@ int fqBdot(
 
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fqBdot(t, x, dx, xB, dxB, qBdot);
@@ -1719,9 +1724,9 @@ static int fxBdot_ss(
 ) {
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
-    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
+    auto const solver = static_cast<IDASolver const*>(typed_udata->second);
     Expects(solver);
 
     if (solver->time_exceeded(500)) {
@@ -1749,7 +1754,7 @@ static int fqBdot_ss(
 ) {
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fqBdot_ss(t, xB, dxB, qBdot);
@@ -1779,7 +1784,7 @@ static int fJSparseB_ss(
 ) {
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparseB_ss(JB);
@@ -1812,9 +1817,9 @@ int fsxdot(
 
     auto const typed_udata = static_cast<IDASolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto const model = dynamic_cast<Model_DAE*>(typed_udata->first);
+    auto const model = static_cast<Model_DAE*>(typed_udata->first);
     Expects(model);
-    auto const solver = dynamic_cast<IDASolver const*>(typed_udata->second);
+    auto const solver = static_cast<IDASolver const*>(typed_udata->second);
     Expects(solver);
     auto const& integrated_sens_idxs
         = solver->get_integrated_sensitivity_indices();

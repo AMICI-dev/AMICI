@@ -707,6 +707,11 @@ void CVodeSolver::set_non_linear_solver_b(int const which) const {
         throw CvodeException(status, "CVodeSetNonlinearSolverB");
 }
 
+void CVodeSolver::check_model_type(Model const& model) const {
+    if (!dynamic_cast<Model_ODE const*>(&model))
+        throw AmiException("CVodeSolver requires a Model_ODE.");
+}
+
 void CVodeSolver::set_user_data() const {
     int status = CVodeSetUserData(solver_memory_.get(), &user_data_);
     if (status != CV_SUCCESS)
@@ -1443,7 +1448,7 @@ fJ(realtype t, N_Vector x, N_Vector xdot, SUNMatrix J, void* user_data,
    N_Vector /*tmp1*/, N_Vector /*tmp2*/, N_Vector /*tmp3*/) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJ(t, x, xdot, J);
@@ -1469,7 +1474,7 @@ fJB(realtype t, N_Vector x, N_Vector xB, N_Vector xBdot, SUNMatrix JB,
     N_Vector /*tmp3B*/) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJB(t, x, xB, xBdot, JB);
@@ -1494,7 +1499,7 @@ static int fJSparse(
 ) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparse(t, x, J);
@@ -1520,7 +1525,7 @@ static int fJSparseB(
 ) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparseB(t, x, xB, xBdot, JB);
@@ -1583,7 +1588,7 @@ fJv(N_Vector v, N_Vector Jv, realtype t, N_Vector x, N_Vector /*xdot*/,
     void* user_data, N_Vector /*tmp*/) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJv(v, Jv, t, x);
@@ -1609,7 +1614,7 @@ static int fJvB(
 ) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJvB(vB, JvB, t, x, xB);
@@ -1627,7 +1632,7 @@ static int fJvB(
 static int froot(realtype t, N_Vector x, realtype* root, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     if (model->ne != model->ne_solver) {
@@ -1656,10 +1661,10 @@ static int froot(realtype t, N_Vector x, realtype* root, void* user_data) {
 static int fxdot(realtype t, N_Vector x, N_Vector xdot, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
-    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
-    Expects(model);
+    auto solver = static_cast<CVodeSolver const*>(typed_udata->second);
+    Expects(solver);
 
     if (solver->time_exceeded(500)) {
         return AMICI_MAX_TIME_EXCEEDED;
@@ -1682,10 +1687,10 @@ static int
 fxBdot(realtype t, N_Vector x, N_Vector xB, N_Vector xBdot, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
-    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
-    Expects(model);
+    auto solver = static_cast<CVodeSolver const*>(typed_udata->second);
+    Expects(solver);
 
     if (solver->time_exceeded(500)) {
         return AMICI_MAX_TIME_EXCEEDED;
@@ -1708,7 +1713,7 @@ static int
 fqBdot(realtype t, N_Vector x, N_Vector xB, N_Vector qBdot, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fqBdot(t, x, xB, qBdot);
@@ -1727,9 +1732,9 @@ fqBdot(realtype t, N_Vector x, N_Vector xB, N_Vector qBdot, void* user_data) {
 static int fxBdot_ss(realtype t, N_Vector xB, N_Vector xBdot, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
-    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
+    auto solver = static_cast<CVodeSolver const*>(typed_udata->second);
     Expects(solver);
 
     if (solver->time_exceeded(500)) {
@@ -1754,7 +1759,7 @@ static int fxBdot_ss(realtype t, N_Vector xB, N_Vector xBdot, void* user_data) {
 static int fqBdot_ss(realtype t, N_Vector xB, N_Vector qBdot, void* user_data) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fqBdot_ss(t, xB, qBdot);
@@ -1781,7 +1786,7 @@ static int fJSparseB_ss(
 ) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
 
     model->fJSparseB_ss(JB);
@@ -1811,9 +1816,9 @@ static int fsxdot(
 ) {
     auto typed_udata = static_cast<CVodeSolver::user_data_type*>(user_data);
     Expects(typed_udata);
-    auto model = dynamic_cast<Model_ODE*>(typed_udata->first);
+    auto model = static_cast<Model_ODE*>(typed_udata->first);
     Expects(model);
-    auto solver = dynamic_cast<CVodeSolver const*>(typed_udata->second);
+    auto solver = static_cast<CVodeSolver const*>(typed_udata->second);
     Expects(solver);
 
     // the integrated sensitivities are processed in ascending order

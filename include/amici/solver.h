@@ -1685,6 +1685,17 @@ class Solver {
     virtual void set_err_handler_fn() const;
 
     /**
+     * @brief Checks that the model has the type the solver callbacks
+     * require.
+     *
+     * The callbacks `static_cast` the model in the user data.
+     *
+     * @param model model to check
+     * @throws AmiException if the model has the wrong type
+     */
+    virtual void check_model_type(Model const& model) const = 0;
+
+    /**
      * @brief Attaches the user data to the forward problem
      */
     virtual void set_user_data() const = 0;
