@@ -3727,3 +3727,28 @@ def test_abs_derivative(tempdir):
     assert rdata.status == AMICI_SUCCESS
     assert np.all(rdata.sx[1:, 0, 0] != 0)
     check_derivatives(model, solver=solver)
+
+
+def test_l2_layout_annotation_is_ignored():
+    """Layout annotations in SBML L2 don't prevent model import."""
+    sbml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="m">
+    <annotation>
+      <listOfLayouts xmlns="http://projects.eml.org/bcb/sbml/level2">
+        <layout id="l"><dimensions width="1" height="1"/></layout>
+      </listOfLayouts>
+    </annotation>
+    <listOfParameters>
+      <parameter id="x" value="1" constant="false"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <cn> 1 </cn>
+      </math></rateRule>
+    </listOfRules>
+  </model>
+</sbml>"""
+    importer = SbmlImporter(sbml, from_file=False)
+    assert importer.sbml_model.all_elements_from_plugins.getSize()
+    importer._build_ode_model()
