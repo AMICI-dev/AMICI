@@ -1993,7 +1993,9 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Set indices of states to be reinitialized based on provided
      * fixed parameters
      *
-     * @param idxs Array of state indices
+     * @param idxs Array of state indices. Must be empty if state
+     * reinitialization was disabled at model import (see
+     * is_fixed_parameter_state_reinitialization_allowed()).
      */
     void set_reinitialization_state_idxs(std::vector<int> const& idxs);
 

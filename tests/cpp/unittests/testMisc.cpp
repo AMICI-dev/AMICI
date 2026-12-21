@@ -187,9 +187,27 @@ TEST_F(ModelTest, ReinitializeFixedParameterInitialStates) {
     );
     model.set_reinitialize_fixed_parameter_initial_states(false);
     ASSERT_TRUE(!model.get_reinitialize_fixed_parameter_initial_states());
+    // reinitialization is disabled for this model
+    ASSERT_THROW(model.set_reinitialization_state_idxs({0}), AmiException);
+    model.set_reinitialization_state_idxs({});
     sundials::Context sunctx;
     AmiVector x(nx, sunctx);
     AmiVectorArray sx(model.np(), nx, sunctx);
+}
+
+TEST_F(ModelTest, ConditionContextRestoresModelOnFailure) {
+    ExpData edata(model);
+    edata.free_parameters = {3.0};
+    edata.fixed_parameters = {1.0, 2.0, 3.0};
+    // reinitialization is disabled for this model
+    edata.reinitialization_state_idxs_sim = {0};
+
+    ASSERT_THROW(
+        ConditionContext(&model, &edata, FixedParameterContext::simulation),
+        AmiException
+    );
+    ASSERT_EQ(model.get_free_parameters(), p);
+    ASSERT_EQ(model.get_fixed_parameters(), k);
 }
 
 TEST_F(ModelTest, CheckFiniteSparseMatrix) {
