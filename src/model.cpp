@@ -315,7 +315,7 @@ bool Model::has_algebraic_states() const {
 void Model::initialize(
     realtype t, AmiVector& x, AmiVector& dx, AmiVectorArray& sx,
     AmiVectorArray& sdx, bool const computeSensitivities,
-    std::vector<int>& roots_found
+    std::vector<int>& trigger_changes
 ) {
     // Only needed for sensitivities. Don't keep it allocated otherwise, since
     // the model state is copied for every stored time point.
@@ -335,7 +335,7 @@ void Model::initialize(
     }
 
     if (ne)
-        initialize_events(t, x, dx, roots_found);
+        initialize_events(t, x, dx, trigger_changes);
 
     // evaluate static expressions once
     auto x_pos = compute_x_pos(x);
@@ -589,7 +589,7 @@ void Model::initialize_state_sensitivities(
 
 void Model::initialize_events(
     realtype t, AmiVector const& x, AmiVector const& dx,
-    std::vector<int>& roots_found
+    std::vector<int>& trigger_changes
 ) {
     // construct "old" Heaviside vector from initial values
     std::vector<realtype> h_old(ne, 1.0);
@@ -598,12 +598,12 @@ void Model::initialize_events(
             h_old.at(ie) = 0.0;
     }
 
-    reinit_events(t, x, dx, h_old, roots_found);
+    reinit_events(t, x, dx, h_old, trigger_changes);
 }
 
 void Model::reinit_events(
     realtype t, AmiVector const& x, AmiVector const& dx,
-    std::vector<realtype> const& h_old, std::vector<int>& roots_found
+    std::vector<realtype> const& h_old, std::vector<int>& trigger_changes
 ) {
     // Root functions may themselves depend on Heaviside variables, e.g., for
     // a piecewise expression occurring inside the condition of another
@@ -631,11 +631,11 @@ void Model::reinit_events(
     }
 
     h_old_ = h_old;
-    std::ranges::fill(roots_found, 0);
+    std::ranges::fill(trigger_changes, 0);
     for (int ie = 0; ie < ne; ie++) {
         if (state_.h.at(ie) > 0.0 && h_old.at(ie) <= 0.0) {
             // only false->true triggers event
-            roots_found.at(ie) = 1;
+            trigger_changes.at(ie) = 1;
         }
     }
 
@@ -2117,9 +2117,9 @@ void Model::restore_trajectory_state(SimulationState const& sim_state) {
         fdwdp(t, x_pos, true);
 }
 
-void Model::update_heaviside(std::vector<int> const& rootsfound) {
+void Model::update_heaviside(std::vector<int> const& h_changes) {
     for (int ie = 0; ie < ne; ie++) {
-        state_.h.at(ie) += rootsfound.at(ie);
+        state_.h.at(ie) += h_changes.at(ie);
     }
 }
 

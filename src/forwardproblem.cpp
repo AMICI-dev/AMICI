@@ -429,7 +429,7 @@ void ForwardProblem::handle_preequilibration() {
     model->initialize(
         t0, ws_.sol.x, ws_.sol.dx, ws_.sol.sx, ws_.sdx,
         solver->get_sensitivity_order() >= SensitivityOrder::first,
-        ws_.roots_found
+        ws_.trigger_changes
     );
     if (solver->get_sensitivity_order() >= SensitivityOrder::first
         and solver->get_sensitivity_method() != SensitivityMethod::none) {
@@ -475,7 +475,7 @@ void ForwardProblem::handle_presimulation() {
         model->initialize(
             ws_.sol.t, ws_.sol.x, ws_.sol.dx, ws_.sol.sx, ws_.sdx,
             solver->get_sensitivity_order() >= SensitivityOrder::first,
-            ws_.roots_found
+            ws_.trigger_changes
         );
     }
     solver->setup(ws_.sol.t, model, ws_.sol.x, ws_.sol.dx, ws_.sol.sx, ws_.sdx);
@@ -492,7 +492,7 @@ void ForwardProblem::handle_presimulation() {
         // variables, so update those first.
         ws_.sol.x = solver->get_state(ws_.sol.t);
         model->reinit_events(
-            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.roots_found
+            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.trigger_changes
         );
     }
     // For DAEs, the algebraic states (and their sensitivities) have to be
@@ -506,7 +506,7 @@ void ForwardProblem::handle_presimulation() {
         // the re-initialization of the presimulation condition and making
         // the algebraic states consistent.
         model->reinit_events(
-            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.roots_found
+            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.trigger_changes
         );
     }
 
@@ -529,7 +529,7 @@ void ForwardProblem::handle_main_simulation() {
         model->initialize(
             model->t0(), ws_.sol.x, ws_.sol.dx, ws_.sol.sx, ws_.sdx,
             solver->get_sensitivity_order() >= SensitivityOrder::first,
-            ws_.roots_found
+            ws_.trigger_changes
         );
     }
 
@@ -554,7 +554,7 @@ void ForwardProblem::handle_main_simulation() {
             // variables, so update those first.
             ws_.sol.x = solver->get_state(model->t0());
             model->reinit_events(
-                ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.roots_found
+                ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.trigger_changes
             );
         }
         // For DAEs, the algebraic states (and their sensitivities) have to be
@@ -573,7 +573,7 @@ void ForwardProblem::handle_main_simulation() {
         // the re-initialization of the main simulation condition and making
         // the algebraic states consistent.
         model->reinit_events(
-            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.roots_found
+            ws_.sol.t, ws_.sol.x, ws_.sol.dx, h_old, ws_.trigger_changes
         );
     }
     // When computing forward sensitivities, we generally want to update sx
@@ -610,8 +610,9 @@ void EventHandlingSimulator::handle_events(
     bool const initial_event, ExpData const* edata
 ) {
     // Handles the discontinuity at the current time: records it, applies the
-    // changes of the Heaviside variables in `roots_found`, and executes the
-    // triggered events, including those triggered by event assignments.
+    // changes of the Heaviside variables in `h_changes`, and executes the
+    // events whose triggers became true (`trigger_changes`), including those
+    // triggered by event assignments.
 
     if (!initial_event && ws_->sol.t == ws_->t_last_discontinuity) {
         // We may legitimately get here repeatedly for genuinely distinct,
@@ -634,8 +635,17 @@ void EventHandlingSimulator::handle_events(
     }
     ws_->t_last_discontinuity = ws_->sol.t;
 
+    if (initial_event) {
+        // The Heaviside variables were already set at the initial time.
+        Expects(std::ranges::all_of(ws_->h_changes, [](int const dh) {
+            return dh == 0;
+        }));
+    } else {
+        // The triggers are the Heaviside variables.
+        ws_->trigger_changes = ws_->h_changes;
+    }
     for (int ie = 0; ie < model_->ne; ++ie) {
-        if (ws_->roots_found.at(ie) != 0)
+        if (ws_->h_changes.at(ie) != 0 || ws_->trigger_changes.at(ie) != 0)
             ws_->t_root_crossed.at(ie) = ws_->sol.t;
     }
     std::ranges::fill(ws_->n_slope_flips, 0);
@@ -648,7 +658,7 @@ void EventHandlingSimulator::handle_events(
         model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->root_values);
 
         result.discontinuities.push_back(
-            {.time = ws_->sol.t, .root_info = ws_->roots_found}
+            {.time = ws_->sol.t, .trigger_changes = ws_->trigger_changes}
         );
         ws_->root_values_at_last_check = ws_->root_values;
         if (solver_->computing_asa()) {
@@ -666,9 +676,7 @@ void EventHandlingSimulator::handle_events(
 
     record_new_discontinuity(false);
 
-    if (!initial_event) {
-        model_->update_heaviside(ws_->roots_found);
-    }
+    model_->update_heaviside(ws_->h_changes);
 
     // Collect all triggered events waiting for execution
     queue_triggered_events();
@@ -682,7 +690,7 @@ void EventHandlingSimulator::handle_events(
 
     auto const handle_secondary_events = [&]() {
         record_new_discontinuity(true);
-        model_->update_heaviside(ws_->roots_found);
+        model_->update_heaviside(ws_->h_changes);
         first_since_discontinuity = true;
         queue_triggered_events();
 
@@ -902,6 +910,9 @@ void EventHandlingSimulator::handle_initial_events(ExpData const* edata) {
     std::ranges::fill(
         ws_->t_root_crossed, -std::numeric_limits<realtype>::infinity()
     );
+    // The Heaviside variables are set directly at the initial time, only
+    // the triggers change.
+    std::ranges::fill(ws_->h_changes, 0);
 
     // The Heaviside variables were set by the sign of the root functions.
     // A root function at zero that decreases does not cross zero for the
@@ -918,7 +929,7 @@ void EventHandlingSimulator::handle_initial_events(ExpData const* edata) {
     std::vector<int> h_update(model_->ne, 0);
     std::vector<bool> by_slope(model_->ne, false);
     for (int ie = 0; ie < model_->ne_solver; ie++) {
-        if (ws_->roots_found.at(ie) == 0 && h.at(ie) > 0.0
+        if (ws_->trigger_changes.at(ie) == 0 && h.at(ie) > 0.0
             && std::abs(ws_->root_values.at(ie)) <= root_noise[ie]
             && root_slope[ie] < 0.0) {
             h_update.at(ie) = -1;
@@ -954,7 +965,7 @@ void EventHandlingSimulator::handle_initial_events(ExpData const* edata) {
                 h_update.at(ie) = 1;
                 by_slope.at(ie) = true;
                 if (model_->get_h_old().at(ie) <= 0.0)
-                    ws_->roots_found.at(ie) = 1;
+                    ws_->trigger_changes.at(ie) = 1;
             }
         }
     }
@@ -963,7 +974,7 @@ void EventHandlingSimulator::handle_initial_events(ExpData const* edata) {
         update_heaviside_after_initial_flips(by_slope);
     }
 
-    if (std::ranges::any_of(ws_->roots_found, [](int const rf) {
+    if (std::ranges::any_of(ws_->trigger_changes, [](int const rf) {
             return rf == 1;
         })) {
         handle_events(true, edata);
@@ -990,9 +1001,9 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
             h_changed = true;
             h_update.at(ie) = h_new > 0.0 ? 1 : -1;
             if (h_new == 0.0)
-                ws_->roots_found.at(ie) = 0;
+                ws_->trigger_changes.at(ie) = 0;
             else if (model_->get_h_old().at(ie) <= 0.0)
-                ws_->roots_found.at(ie) = 1;
+                ws_->trigger_changes.at(ie) = 1;
         }
         if (!h_changed)
             break;
@@ -1022,7 +1033,7 @@ void EventHandlingSimulator::store_event(ExpData const* edata) {
             continue;
 
         // only consider transitions false -> true
-        if (ws_->roots_found.at(ie) != 1) {
+        if (ws_->trigger_changes.at(ie) != 1) {
             continue;
         }
 
@@ -1075,7 +1086,7 @@ void EventHandlingSimulator::store_state_at_trigger(
         if (!secondary && !initial_event) {
             // Transitions false -> true, or, if there are none, any
             // transition, as secondary events may still be triggered.
-            int const ie_tau = event_time_root(ws_->roots_found);
+            int const ie_tau = event_time_root(ws_->h_changes);
             if (ie_tau >= 0) {
                 model_->get_event_time_sensitivity(
                     ws_->stau, ws_->sol.t, ie_tau, ws_->sol.x, ws_->sol.sx,
@@ -1100,7 +1111,7 @@ void EventHandlingSimulator::store_state_at_trigger(
 void EventHandlingSimulator::queue_triggered_events() {
     for (int ie = 0; ie < model_->ne; ie++) {
         // only consider transitions false -> true
-        if (ws_->roots_found.at(ie) == 1) {
+        if (ws_->trigger_changes.at(ie) == 1) {
             auto const& event = model_->get_event(ie);
             auto const uses_trigger_values
                 = event.uses_values_from_trigger_time();
@@ -1156,7 +1167,7 @@ bool EventHandlingSimulator::detect_secondary_events() {
     std::vector<realtype> root_slope;
 
     for (int ie = 0; ie < model_->ne; ie++) {
-        ws_->roots_found.at(ie) = 0;
+        ws_->h_changes.at(ie) = 0;
         auto const rootval = ws_->root_values.at(ie);
         bool const crossed = ws_->t_root_crossed.at(ie) == ws_->sol.t;
         bool const changed = rootval != ws_->root_values_at_last_check.at(ie);
@@ -1244,13 +1255,15 @@ bool EventHandlingSimulator::detect_secondary_events() {
                     ws_->sol.t
                 );
             }
-            ws_->roots_found.at(ie) = h_new > h.at(ie) ? 1 : -1;
+            ws_->h_changes.at(ie) = h_new > h.at(ie) ? 1 : -1;
             ws_->t_root_crossed.at(ie) = ws_->sol.t;
             any_h_changed = true;
         }
     }
     // the next event assignment is compared to the current values
     ws_->root_values_at_last_check = ws_->root_values;
+    // The triggers are the Heaviside variables.
+    ws_->trigger_changes = ws_->h_changes;
 
     if (any_h_changed) {
         // Known limitations of sensitivities at secondary events.
@@ -1399,7 +1412,7 @@ void EventHandlingSimulator::estimate_root_noise_and_slope(
 
 bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
     // roots of the root functions tracked by the solver
-    solver_->get_root_info(ws_->roots_found.data());
+    solver_->get_root_info(ws_->h_changes.data());
 
     // The root directions set in the solver only allow crossings that change
     // the Heaviside variables. If a root function was exactly zero at the
@@ -1418,7 +1431,7 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
     std::vector<realtype> root_values;
     int first_dropped = -1;
     for (int ie = 0; ie < model_->ne_solver; ++ie) {
-        auto& root_found = ws_->roots_found.at(ie);
+        auto& root_found = ws_->h_changes.at(ie);
         if (root_found == 0)
             continue;
         if ((root_found > 0) == (h.at(ie) == 0.0)) {
@@ -1449,14 +1462,14 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
     // Roots of the events with explicit trigger times. Reset first, as
     // these entries may still hold values from the previous discontinuity.
     std::fill(
-        ws_->roots_found.begin() + model_->ne_solver, ws_->roots_found.end(), 0
+        ws_->h_changes.begin() + model_->ne_solver, ws_->h_changes.end(), 0
     );
     if (ws_->sol.t == t_trigger) {
         set_explicit_roots_found(t_trigger);
     }
     if (first_dropped < 0
         || std::ranges::any_of(
-            ws_->roots_found, [](int const rf) { return rf != 0; }
+            ws_->h_changes, [](int const rf) { return rf != 0; }
         ))
         return true;
 
@@ -1491,7 +1504,7 @@ void EventHandlingSimulator::set_explicit_roots_found(
         // The direction of the root crossing follows from the Heaviside
         // variable. The root function value at the current time may already
         // be zero if the trigger timepoint is within roundoff of it.
-        ws_->roots_found[ie] = h.at(ie) > 0.0 ? -1 : 1;
+        ws_->h_changes[ie] = h.at(ie) > 0.0 ? -1 : 1;
         t_last_trigger_.at(ie) = t_trigger;
     }
 }
@@ -1504,7 +1517,7 @@ bool EventHandlingSimulator::handle_close_trigger_timepoints(
          t_trigger <= t_end && is_next_t_too_close(ws_->sol.t, t_trigger);
          t_trigger = get_next_trigger_timepoint()) {
         // no roots of the root functions tracked by the solver
-        std::ranges::fill(ws_->roots_found, 0);
+        std::ranges::fill(ws_->h_changes, 0);
         set_explicit_roots_found(t_trigger);
         handle_events(false, edata);
         handled = true;
@@ -1596,7 +1609,7 @@ compute_nroots(std::vector<Discontinuity> const& discontinuities, int ne) {
     std::vector<int> nroots(size, 0);
     for (auto const& disc : discontinuities) {
         for (std::vector<int>::size_type i = 0; i < size; ++i) {
-            if (disc.root_info[i] == 1) {
+            if (disc.trigger_changes[i] == 1) {
                 nroots[i]++;
             }
         }
@@ -1764,7 +1777,7 @@ SteadyStateStatus SteadyStateProblem::find_steady_state_by_simulation(
         auto const& init_sim_state = simulator_->result.initial_state_;
         model_->set_model_state(init_sim_state.mod);
         ws_->sol = init_sim_state.sol;
-        ws_->roots_found = initial_roots_found_;
+        ws_->trigger_changes = initial_trigger_changes_;
     }
 
     try {
@@ -2056,7 +2069,7 @@ void SteadyStateProblem::find_steady_state_by_newtons_method(
         // store initial state
         simulator_->result.initial_state_.mod = model_->get_model_state();
         simulator_->result.initial_state_.sol = ws_->sol;
-        initial_roots_found_ = ws_->roots_found;
+        initial_trigger_changes_ = ws_->trigger_changes;
 
         simulator_->handle_initial_events(nullptr);
         period_result_ = simulator_->result;

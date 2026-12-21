@@ -110,7 +110,7 @@ struct Discontinuity {
      * (dimension: `ne`). For discontinuities at the initial time, relative to
      * the initial values of the triggers (see `Event::get_initial_value`).
      */
-    std::vector<int> root_info{};
+    std::vector<int> trigger_changes{};
 
     /**
      * Heaviside variables at which the discontinuity was reached, i.e.,
@@ -125,8 +125,8 @@ struct Discontinuity {
     /**
      * @brief Per-event pre-/post-bolus state snapshots, one entry per
      * event in the exact order in which they were applied (as opposed to
-     * `root_info`, which only records *which* events fired, but neither order
-     * nor intermediate state.)
+     * `trigger_changes`, which only records *which* events fired, but
+     * neither order nor intermediate state.)
      * Only populated when adjoint sensitivities are being computed.
      */
     std::vector<EventApplication> event_applications{};
@@ -242,7 +242,8 @@ struct FwdSimWorkspace {
         , sdx(model->nx_solver, nplist_sensi(*model, *solver),
               solver->get_sun_context())
         , stau(nplist_sensi(*model, *solver))
-        , roots_found(model->ne, 0)
+        , h_changes(model->ne, 0)
+        , trigger_changes(model->ne, 0)
         , root_values_at_last_check(
               gsl::narrow<decltype(root_values_at_last_check)::size_type>(
                   model->ne
@@ -301,11 +302,19 @@ struct FwdSimWorkspace {
      *
      * 1 (0 -> 1), -1 (1 -> 0), or 0 per event (dimension: `ne`), from the
      * solver's root information, explicit trigger times, or
-     * `detect_secondary_events`. For discontinuities at the initial time, the
-     * Heaviside variables are already set, and this holds the changes of the
-     * triggers relative to their initial values instead.
+     * `detect_secondary_events`. Zero at the initial time, where the Heaviside
+     * variables are set directly.
      */
-    std::vector<int> roots_found;
+    std::vector<int> h_changes;
+
+    /**
+     * @brief Changes of the event triggers at the current discontinuity.
+     *
+     * 1 (false -> true), -1 (true -> false), or 0 per event (dimension: `ne`).
+     * At the initial time, relative to the initial values of the triggers.
+     * Events are queued when their triggers become true.
+     */
+    std::vector<int> trigger_changes;
 
     /** Time of the last discontinuity, or the start of the simulation */
     realtype t_last_discontinuity{0.0};
@@ -516,9 +525,9 @@ class EventHandlingSimulator {
     /**
      * @brief Check for secondary events.
      *
-     * Updates `roots_found` for the roots crossed due to the preceding event
-     * assignment, in either direction, including roots that were crossed
-     * earlier in the same discontinuity.
+     * Updates `h_changes` and `trigger_changes` for the roots crossed due to
+     * the preceding event assignment, in either direction, including roots that
+     * were crossed earlier in the same discontinuity.
      *
      * @return whether any Heaviside variable changes
      */
@@ -610,7 +619,7 @@ class EventHandlingSimulator {
 
     /**
      * @brief Collect the roots found at the current time in
-     * `ws_->roots_found`.
+     * `ws_->h_changes`.
      *
      * Sets the roots reported by the solver, and, if the current time is
      * the given trigger timepoint, the roots of the events with explicit
@@ -979,11 +988,12 @@ class SteadyStateProblem {
     std::optional<EventHandlingSimulator> simulator_;
 
     /**
-     * Initial events pending before the first attempt (`ws_->roots_found`),
+     * Initial events pending before the first attempt
+     * (`ws_->trigger_changes`),
      * to handle them again if the simulation is restarted from the initial
      * state.
      */
-    std::vector<int> initial_roots_found_;
+    std::vector<int> initial_trigger_changes_;
 };
 
 /**

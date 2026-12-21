@@ -23,19 +23,19 @@ namespace amici {
  * The last root that changed from negative to positive, or, if there is
  * none, the last root that crossed zero.
  *
- * @param roots_found Root crossing directions (1, -1, or 0)
+ * @param h_changes Changes of the Heaviside variables (1, -1, or 0)
  * @return Root index, or -1 if no root crossed zero
  */
-inline int event_time_root(std::vector<int> const& roots_found) {
+inline int event_time_root(std::vector<int> const& h_changes) {
     int ie_tau = -1;
-    for (std::size_t ie = 0; ie < roots_found.size(); ++ie) {
-        if (roots_found[ie] == 1)
+    for (std::size_t ie = 0; ie < h_changes.size(); ++ie) {
+        if (h_changes[ie] == 1)
             ie_tau = static_cast<int>(ie);
     }
     if (ie_tau >= 0)
         return ie_tau;
-    for (std::size_t ie = 0; ie < roots_found.size(); ++ie) {
-        if (roots_found[ie] != 0)
+    for (std::size_t ie = 0; ie < h_changes.size(); ++ie) {
+        if (h_changes[ie] != 0)
             ie_tau = static_cast<int>(ie);
     }
     return ie_tau;

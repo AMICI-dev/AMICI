@@ -260,7 +260,7 @@ void EventHandlingBwdSimulator::handle_event_b(
     for (int iJ = 0; iJ < gsl::narrow<int>(disc.dJzdt.size()); ++iJ)
         stauB.at(iJ) -= disc.dJzdt[iJ];
     for (int ie = 0; ie < model_->ne; ie++) {
-        if (disc.root_info[ie] != 1)
+        if (disc.trigger_changes[ie] != 1)
             continue;
 
         auto const iroot = --ws_->nroots_[ie];
@@ -293,7 +293,7 @@ void EventHandlingBwdSimulator::handle_event_b(
         stauB_secondary_ = std::move(stauB);
     } else if (!disc.initial_event
                && (!disc.event_applications.empty() || has_secondary_events)) {
-        int const ie_tau = event_time_root(disc.root_info);
+        int const ie_tau = event_time_root(disc.trigger_changes);
         if (ie_tau >= 0) {
             model_->add_adjoint_event_time_update(
                 ws_->xB_, ws_->xQB_, stauB, ie_tau, t_, disc.x_at_trigger,

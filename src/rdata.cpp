@@ -389,7 +389,8 @@ void ReturnData::process_forward_problem(
             model.set_model_state(simulation_state.mod);
             auto const& disc = discontinuities.at(iroot);
             get_event_output(
-                disc.root_info, model, simulation_state.sol, disc.stau, edata
+                disc.trigger_changes, model, simulation_state.sol, disc.stau,
+                edata
             );
         }
 
