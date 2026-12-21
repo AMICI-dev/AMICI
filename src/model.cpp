@@ -1347,14 +1347,24 @@ SteadyStateSensitivityMode Model::get_steady_state_sensitivity_mode() const {
     return steadystate_sensitivity_mode_;
 }
 
-void Model::set_reinitialize_fixed_parameter_initial_states(bool flag) {
-    if (flag && !is_fixed_parameter_state_reinitialization_allowed())
+namespace {
+/**
+ * Throw if state reinitialization was disabled at model import, in which case
+ * the model code does not implement it.
+ */
+void check_reinitialization_allowed(Model const& model) {
+    if (!model.is_fixed_parameter_state_reinitialization_allowed())
         throw AmiException(
             "State reinitialization cannot be enabled for this model "
-            "as this feature was disabled at compile time. Most likely,"
-            " this was because some initial states depending on "
-            "fixedParameters also depended on parameters."
+            "as this feature was disabled at model import "
+            "(`allow_reinit_fixpar_initcond=False`)."
         );
+}
+} // namespace
+
+void Model::set_reinitialize_fixed_parameter_initial_states(bool flag) {
+    if (flag)
+        check_reinitialization_allowed(*this);
     simulation_parameters_.reinitialize_fixed_parameter_initial_states = flag;
 
     if (flag) {
@@ -3922,6 +3932,8 @@ void Model::set_reinitialization_state_idxs(std::vector<int> const& idxs) {
         if (idx < 0 || idx >= nx_rdata)
             throw AmiException("Invalid state index given: %d", idx);
     }
+    if (!idxs.empty())
+        check_reinitialization_allowed(*this);
 
     simulation_parameters_.reinitialization_state_idxs_sim = idxs;
 }

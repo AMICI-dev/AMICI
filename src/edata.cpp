@@ -628,7 +628,13 @@ ConditionContext::ConditionContext(
     if (model->has_custom_initial_state_sensitivities())
         original_sx0_ = model->get_initial_state_sensitivities();
 
-    apply_condition(edata, fpc);
+    // The destructor doesn't run if the constructor throws.
+    try {
+        apply_condition(edata, fpc);
+    } catch (...) {
+        restore();
+        throw;
+    }
 }
 
 ConditionContext::~ConditionContext() { restore(); }

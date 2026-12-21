@@ -243,12 +243,16 @@ class SimulationParameters {
      * The states are reinitialized based on the presimulation fixed
      * parameters, or the main simulation fixed parameters if no
      * presimulation fixed parameters are provided.
+     * Must be empty for models imported with
+     * `allow_reinit_fixpar_initcond=False`.
      */
     std::vector<int> reinitialization_state_idxs_presim;
 
     /**
      * @brief Indices of states to be reinitialized at the start of the main
      * simulation (after pre-equilibration or presimulation).
+     * Must be empty for models imported with
+     * `allow_reinit_fixpar_initcond=False`.
      */
     std::vector<int> reinitialization_state_idxs_sim;
 };

@@ -1116,10 +1116,11 @@ def test_pickle_model(sbml_example_presimulation_module):
     pickle.loads(pickle.dumps(model_clone))
 
 
-def test_pickle_model_reinitialization(
+def test_model_reinitialization_settings(
     sbml_example_presimulation_module, tempdir
 ):
-    """Pickling preserves the reinitialization settings."""
+    """Pickling preserves the reinitialization settings, and they are
+    rejected if reinitialization was disabled at import."""
     from amici.importers.antimony import antimony2amici
 
     model = sbml_example_presimulation_module.get_model()
@@ -1152,10 +1153,22 @@ def test_pickle_model_reinitialization(
         allow_reinit_fixpar_initcond=False,
     )
     model = amici.import_model_module(model_name, tempdir).get_model()
-    model.set_reinitialization_state_idxs([0])
+    assert not model.is_fixed_parameter_state_reinitialization_allowed()
+    with pytest.raises(RuntimeError, match="allow_reinit_fixpar_initcond"):
+        model.set_reinitialization_state_idxs([0])
+    with pytest.raises(RuntimeError, match="allow_reinit_fixpar_initcond"):
+        model.set_reinitialize_fixed_parameter_initial_states(True)
     model_pickled = pickle.loads(pickle.dumps(model))
-    assert tuple(model_pickled.get_reinitialization_state_idxs()) == (0,)
-    assert model_pickled.get_reinitialize_fixed_parameter_initial_states()
+    assert tuple(model_pickled.get_reinitialization_state_idxs()) == ()
+
+    # ... also via ExpData, without changing the model
+    model.set_timepoints([1.0])
+    edata = ExpData(model)
+    edata.fixed_parameters = [2.0]
+    edata.reinitialization_state_idxs_sim = [0]
+    with pytest.raises(RuntimeError, match="allow_reinit_fixpar_initcond"):
+        run_simulation(model, model.create_solver(), edata)
+    assert tuple(model.get_fixed_parameters()) == (1.0,)
 
 
 def test_pickle_edata():
