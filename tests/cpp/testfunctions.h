@@ -3,6 +3,7 @@
 
 #include <amici/amici.h>
 #include <amici/hdf5.h>
+#include <amici/model_ode.h>
 
 #include <H5Cpp.h>
 
@@ -35,8 +36,10 @@ getVariableNames(std::string const& name, int length);
 /**
  * @brief The Model_Test class is a model-unspecific implementation
  of model designed for unit testing.
+ *
+ * It derives from Model_ODE, since CVodeSolver requires a Model_ODE.
  */
-class Model_Test : public Model {
+class Model_Test : public Model_ODE {
   public:
     /** constructor with model dimensions
      * @param model_dimensions ModelDimensions model_dimensions,
@@ -51,19 +54,29 @@ class Model_Test : public Model {
         SecondOrderMode const o2mode, std::vector<realtype> const idlist,
         std::vector<int> const z2event, std::vector<Event> const events
     )
-        : Model(
+        : Model_ODE(
               model_dimensions, simulation_parameters, o2mode, idlist, z2event,
               events
           ) {}
 
     /** default constructor */
     Model_Test()
-        : Model(
+        : Model_ODE(
               ModelDimensions(), SimulationParameters(), SecondOrderMode::none,
               std::vector<realtype>(), std::vector<int>()
           ) {}
 
     Model* clone() const override { return new Model_Test(*this); }
+
+    using Model_ODE::froot;
+    using Model_ODE::fxdot;
+    void fxdot(
+        realtype* /*xdot*/, realtype const /*t*/, realtype const* /*x*/,
+        realtype const* /*p*/, realtype const* /*k*/, realtype const* /*h*/,
+        realtype const* /*w*/
+    ) override {
+        throw AmiException("not implemented");
+    }
 
     std::unique_ptr<Solver> create_solver() override {
         throw AmiException("not implemented");

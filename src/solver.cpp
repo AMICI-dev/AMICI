@@ -242,6 +242,10 @@ void Solver::setup(
     realtype const t0, Model* model, AmiVector const& x0, AmiVector const& dx0,
     AmiVectorArray const& sx0, AmiVectorArray const& sdx0
 ) const {
+    // before modifying any state, so that a rejected model can't end up in
+    // the user data of existing solver memory
+    check_model_type(*model);
+
     if (nx() != model->nx_solver || nplist() != model->nplist()
         || nquad() != model->nJ * model->nplist()) {
         reset_mutable_memory(
