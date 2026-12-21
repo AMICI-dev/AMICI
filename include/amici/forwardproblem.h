@@ -200,13 +200,13 @@ struct FilledEventOutputs {
  * @brief Compute the number of roots for each root function from a vector of
  * discontinuities.
  *
- * @param discs Encountered discontinuities.
+ * @param discontinuities Encountered discontinuities.
  * @param ne Number of root functions (ne).
  * @return The number of roots for each root function, including those
  * exceeding the maximum number of events.
  */
 std::vector<int>
-compute_nroots(std::vector<Discontinuity> const& discs, int ne);
+compute_nroots(std::vector<Discontinuity> const& discontinuities, int ne);
 
 /**
  * @brief The filled-in event occurrences, in the order in which their
@@ -243,9 +243,18 @@ struct FwdSimWorkspace {
               solver->get_sun_context())
         , stau(nplist_sensi(*model, *solver))
         , roots_found(model->ne, 0)
-        , rval_tmp(gsl::narrow<decltype(rval_tmp)::size_type>(model->ne), 0.0)
-        , nroots(gsl::narrow<decltype(nroots)::size_type>(model->ne), 0)
-        , rootvals(gsl::narrow<decltype(rootvals)::size_type>(model->ne), 0.0)
+        , root_values_at_last_check(
+              gsl::narrow<decltype(root_values_at_last_check)::size_type>(
+                  model->ne
+              ),
+              0.0
+          )
+        , n_event_outputs(
+              gsl::narrow<decltype(n_event_outputs)::size_type>(model->ne), 0
+          )
+        , root_values(
+              gsl::narrow<decltype(root_values)::size_type>(model->ne), 0.0
+          )
         , t_root_crossed(
               model->ne, -std::numeric_limits<realtype>::infinity()
           )
@@ -299,30 +308,30 @@ struct FwdSimWorkspace {
     std::vector<int> roots_found;
 
     /** Time of the last discontinuity, or the start of the simulation */
-    realtype tlastroot{0.0};
+    realtype t_last_discontinuity{0.0};
 
     /**
      * Number of consecutive times handle_events() was called at exactly
-     * `tlastroot` (as opposed to after genuine forward progress in time).
-     * Used to distinguish genuinely distinct (near-)simultaneous events,
+     * `t_last_discontinuity` (as opposed to after genuine forward progress in
+     * time). Used to distinguish genuinely distinct (near-)simultaneous events,
      * discovered one at a time immediately after a reinitialization, from
      * a true infinite loop.
      */
-    int same_time_event_count{0};
+    int n_discontinuities_at_same_t{0};
 
     /** Events that are waiting to be handled at the current timepoint. */
     EventQueue pending_events;
 
     /** root function values before the latest event assignment, to check
      * which root functions it changed (dimension: ne) */
-    std::vector<realtype> rval_tmp;
+    std::vector<realtype> root_values_at_last_check;
 
-    /** array of number of found roots for a certain event type
+    /** Number of event outputs stored so far for each event
      * (dimension: ne) */
-    std::vector<int> nroots;
+    std::vector<int> n_event_outputs;
 
     /** array of values of the root function (dimension: ne) */
-    std::vector<realtype> rootvals;
+    std::vector<realtype> root_values;
 
     /** Time at which each root function last crossed zero, or was set to
      * zero by an event assignment (dimension: ne) */
@@ -340,7 +349,7 @@ struct FwdSimWorkspace {
 struct PeriodResult {
 
     /** Discontinuities encountered so far (dimension: dynamic) */
-    std::vector<Discontinuity> discs;
+    std::vector<Discontinuity> discontinuities;
 
     /** simulation states history at timepoints */
     std::map<realtype, SimulationState> timepoint_states_;
@@ -499,10 +508,10 @@ class EventHandlingSimulator {
      * For forward sensitivities, this also computes the event time
      * sensitivity.
      *
-     * @param seflag Secondary event flag
+     * @param secondary Secondary event flag
      * @param initial_event initial event flag
      */
-    void store_state_at_trigger(bool seflag, bool initial_event);
+    void store_state_at_trigger(bool secondary, bool initial_event);
 
     /**
      * @brief Check for secondary events.
@@ -511,9 +520,9 @@ class EventHandlingSimulator {
      * assignment, in either direction, including roots that were crossed
      * earlier in the same discontinuity.
      *
-     * @return the number of secondary events found
+     * @return whether any Heaviside variable changes
      */
-    int detect_secondary_events();
+    bool detect_secondary_events();
 
     /**
      * @brief Estimate the uncertainty and the time derivative of the root
@@ -1044,7 +1053,7 @@ class ForwardProblem {
      */
     [[nodiscard]] std::vector<Discontinuity> const&
     get_discontinuities() const {
-        return main_simulator_.result.discs;
+        return main_simulator_.result.discontinuities;
     }
 
     /**

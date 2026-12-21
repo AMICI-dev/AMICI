@@ -19,7 +19,7 @@ BackwardProblem::BackwardProblem(ForwardProblem& fwd)
     , solver_(fwd.solver)
     , edata_(fwd.edata)
     , t_(fwd.get_final_time())
-    , discs_main_(fwd.get_discontinuities())
+    , discontinuities_main_(fwd.get_discontinuities())
     , main_final_state_(fwd.get_final_simulation_state())
     , x_main_initial_(fwd.get_initial_simulation_state().sol.x)
     , dJydx_(fwd.get_adjoint_updates(*model_, *edata_))
@@ -53,8 +53,8 @@ void BackwardProblem::workBackwardProblem() {
     }
 
     model_->restore_trajectory_state(main_final_state_);
-    ws_.discs_ = discs_main_;
-    ws_.nroots_ = compute_nroots(discs_main_, model_->ne);
+    ws_.discontinuities_ = discontinuities_main_;
+    ws_.nroots_ = compute_nroots(discontinuities_main_, model_->ne);
     simulator_.run(
         t_, model_->t0(), it, model_->get_timepoints(), &dJydx_, &dJzdx_
     );
@@ -78,8 +78,8 @@ void BackwardProblem::workBackwardProblem() {
             model_, edata_, FixedParameterContext::presimulation
         );
         model_->restore_trajectory_state(presim_result.final_state_);
-        ws_.discs_ = presim_result.discs;
-        ws_.nroots_ = compute_nroots(ws_.discs_, model_->ne);
+        ws_.discontinuities_ = presim_result.discontinuities;
+        ws_.nroots_ = compute_nroots(ws_.discontinuities_, model_->ne);
         simulator_.run(
             model_->t0(), model_->t0() - edata_->t_presim, -1, {}, &dJydx_,
             nullptr
@@ -110,7 +110,7 @@ void BackwardProblem::workBackwardProblem() {
         // If not we need to do the regular backward integration.
         if (preeq_problem_->get_steady_state_status()[1]
                 == SteadyStateStatus::not_run
-            || preeq_result.discs.empty()) {
+            || preeq_result.discontinuities.empty()) {
             preeq_solver->update_and_reinit_states_and_sensitivities(model_);
 
             auto preeq_final_fwd_state = preeq_result.final_state_;
@@ -122,8 +122,8 @@ void BackwardProblem::workBackwardProblem() {
                    != SteadyStateStatus::not_run) {
             // backward integration of the pre-equilibration problem
             // (only if preequilibration was done via simulation)
-            ws_.discs_ = preeq_result.discs;
-            ws_.nroots_ = compute_nroots(ws_.discs_, model_->ne);
+            ws_.discontinuities_ = preeq_result.discontinuities;
+            ws_.nroots_ = compute_nroots(ws_.discontinuities_, model_->ne);
             EventHandlingBwdSimulator preeq_simulator(
                 model_, preeq_solver, &ws_
             );
@@ -166,7 +166,7 @@ void BackwardProblem::handle_postequilibration() {
     // If not we need to do the regular backward integration.
     if (posteq_problem_->get_steady_state_status()[1]
             == SteadyStateStatus::not_run
-        || posteq_result.discs.empty()) {
+        || posteq_result.discontinuities.empty()) {
 
         auto final_state = posteq_problem_->get_final_simulation_state();
         posteq_problem_bwd_.emplace(*solver_, *model_, final_state.sol, &ws_);
@@ -178,8 +178,8 @@ void BackwardProblem::handle_postequilibration() {
                != SteadyStateStatus::not_run) {
         // backward integration of the post-equilibration problem
         // (only if post-equilibration was done via simulation)
-        ws_.discs_ = posteq_result.discs;
-        ws_.nroots_ = compute_nroots(ws_.discs_, model_->ne);
+        ws_.discontinuities_ = posteq_result.discontinuities;
+        ws_.nroots_ = compute_nroots(ws_.discontinuities_, model_->ne);
         EventHandlingBwdSimulator posteq_simulator(model_, solver_, &ws_);
         posteq_simulator.run(
             posteq_result.final_state_.sol.t,
@@ -322,18 +322,19 @@ void EventHandlingBwdSimulator::handle_datapoint_b(
 }
 
 realtype EventHandlingBwdSimulator::get_next_t(int const it) {
-    if (it < 0 && ws_->discs_.empty()) {
+    if (it < 0 && ws_->discontinuities_.empty()) {
         throw AmiException(
             "No more timepoints (it=%d, ie=%d) available at %f. This should "
             "not happen, please report a bug including this stacktrace at "
             "https://github.com/AMICI-dev/AMICI/issues/new/choose",
-            it, ws_->discs_.size(), this->t_
+            it, ws_->discontinuities_.size(), this->t_
         );
     }
 
-    if (!ws_->discs_.empty()
-        && (it < 0 || ws_->discs_.back().time > model_->get_timepoint(it))) {
-        double const tdisc = ws_->discs_.back().time;
+    if (!ws_->discontinuities_.empty()
+        && (it < 0
+            || ws_->discontinuities_.back().time > model_->get_timepoint(it))) {
+        double const tdisc = ws_->discontinuities_.back().time;
         return tdisc;
     }
 
@@ -411,14 +412,15 @@ void EventHandlingBwdSimulator::run(
     // DAEs: make the algebraic adjoint states and the derivatives of the
     // differential adjoint states consistent
     auto const calc_ic_b = [&]() {
-        auto const tout1
-            = (it >= 0 || !ws_->discs_.empty()) ? get_next_t(it) : t_end;
+        auto const tout1 = (it >= 0 || !ws_->discontinuities_.empty())
+                               ? get_next_t(it)
+                               : t_end;
         if (!reached(tout1))
             solver_->calc_ic_b(ws_->which, tout1);
     };
     calc_ic_b();
 
-    while (it >= 0 || !ws_->discs_.empty()) {
+    while (it >= 0 || !ws_->discontinuities_.empty()) {
         // check if next timepoint is a discontinuity or a data-point
         double const tnext = get_next_t(it);
         advance_to(tnext);
@@ -430,9 +432,10 @@ void EventHandlingBwdSimulator::run(
         }
 
         // handle discontinuity
-        if (!ws_->discs_.empty() && tnext == ws_->discs_.back().time) {
-            handle_event_b(ws_->discs_.back(), dJzdx);
-            ws_->discs_.pop_back();
+        if (!ws_->discontinuities_.empty()
+            && tnext == ws_->discontinuities_.back().time) {
+            handle_event_b(ws_->discontinuities_.back(), dJzdx);
+            ws_->discontinuities_.pop_back();
         }
 
         // reinitialize state
