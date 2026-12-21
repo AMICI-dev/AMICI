@@ -188,7 +188,8 @@ functions = {
     "dwdw": _FunctionInfo(
         "realtype *dwdw, const realtype t, const realtype *x, "
         "const realtype *p, const realtype *k, const realtype *h, "
-        "const realtype *w, const realtype *tcl, bool include_static",
+        "const realtype *w, const realtype *tcl, const realtype *spl, "
+        "bool include_static",
         assume_pow_positivity=True,
         sparse=True,
     ),

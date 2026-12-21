@@ -141,3 +141,80 @@ def test_splines_plist():
         check_adjoint=True,  # plist cannot be checked, but complex parameter dependence can
         parameter_lists=[[0, 1, 4], [2, 3]],
     )
+
+
+@skip_on_valgrind
+def test_spline_times_eliminated_constant_species(tmp_path):
+    """Splines in reaction rates with eliminated constant species.
+
+    The derivative of the reaction rate w.r.t. the eliminated species
+    depends on the spline value.
+    """
+    import libsbml
+    from amici import import_model_module
+    from amici.importers.antimony import antimony2sbml
+    from amici.importers.sbml import SbmlImporter
+    from amici.importers.utils import MeasurementChannel, amici_time_symbol
+    from amici.sim.sundials import (
+        AMICI_SUCCESS,
+        ExpData,
+        SensitivityMethod,
+        SensitivityOrder,
+        run_simulation,
+    )
+    from numpy.testing import assert_allclose
+
+    ant_model = """
+    species A = 10; species $B = b0
+    b0 = 1.5; sp1 = 0.2; sp2 = 0.6
+    var s1 = 0
+    J1: A -> ; s1 * A * B
+    """
+    models = {}
+    for cls in (True, False):
+        sbml_model = libsbml.readSBMLFromString(
+            antimony2sbml(ant_model)
+        ).getModel()
+        CubicHermiteSpline(
+            sbml_id="s1",
+            evaluate_at=amici_time_symbol,
+            nodes=[0, 5],
+            values_at_nodes=[sp.Symbol("sp1"), sp.Symbol("sp2")],
+            extrapolate=("linear", "linear"),
+        ).add_to_sbml_model(sbml_model, auto_add=False)
+        model_name = f"spl_cl{int(cls)}"
+        SbmlImporter(sbml_model).sbml2amici(
+            model_name,
+            tmp_path / model_name,
+            observation_model=[MeasurementChannel("obs_A", formula="A")],
+            compute_conservation_laws=cls,
+        )
+        model = import_model_module(
+            model_name, tmp_path / model_name
+        ).get_model()
+        model.set_timepoints(np.linspace(0, 5, 6))
+        models[cls] = model
+    assert models[True].nx_solver == 1
+    assert models[False].nx_solver == 2
+
+    edata = ExpData(
+        run_simulation(models[False], models[False].create_solver()),
+        0.1,
+        0.0,
+        42,
+    )
+    for sensi_meth in (SensitivityMethod.forward, SensitivityMethod.adjoint):
+        rdatas = {}
+        for cls, model in models.items():
+            solver = model.create_solver()
+            solver.set_sensitivity_order(SensitivityOrder.first)
+            solver.set_sensitivity_method(sensi_meth)
+            solver.set_relative_tolerance(1e-12)
+            solver.set_absolute_tolerance(1e-12)
+            rdatas[cls] = run_simulation(model, solver, edata)
+            assert rdatas[cls].status == AMICI_SUCCESS
+        assert_allclose(rdatas[True].x, rdatas[False].x, rtol=1e-8)
+        assert_allclose(
+            rdatas[True].sllh, rdatas[False].sllh, rtol=1e-6, atol=1e-8
+        )
+        assert np.all(rdatas[True].sllh != 0)

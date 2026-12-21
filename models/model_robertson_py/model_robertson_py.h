@@ -312,7 +312,7 @@ class Model_model_robertson_py : public amici::Model_DAE {
     void fdwdx_rowvals(SUNMatrixWrapper &rowvals) override {}
 
 
-    void fdwdw(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, bool include_static) override {}
+    void fdwdw(realtype *dwdw, const realtype t, const realtype *x, const realtype *p, const realtype *k, const realtype *h, const realtype *w, const realtype *tcl, const realtype *spl, bool include_static) override {}
 
     void fdwdw_colptrs(SUNMatrixWrapper &colptrs) override {}
 
@@ -614,7 +614,7 @@ class Model_model_robertson_py : public amici::Model_DAE {
      * @return AMICI git commit hash
      */
     std::string get_amici_commit() const override {
-        return "84032155127e9155294d6710fa1195b4eb596166";
+        return "fa181878626296c77937b821ad8c01b9f2e9ae30";
     }
 
     NoiseDistribution get_noise_distribution(int iy) const override {
