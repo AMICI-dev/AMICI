@@ -1,8 +1,8 @@
 """Report the size and the bundled shared libraries of AMICI wheels.
 
 Fails if a wheel contains the same shared library more than once, e.g.
-``libscipy_openblas64_`` both in ``amici/_installation/lib`` and, vendored
-again by auditwheel or delvewheel, in ``amici.libs``.
+the scipy-openblas64 library both in ``amici/_installation/lib`` and,
+vendored again by auditwheel or delvewheel, in ``amici.libs``.
 
 Usage::
 
