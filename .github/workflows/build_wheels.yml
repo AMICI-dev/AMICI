@@ -40,7 +40,7 @@ env:
   # scipy-openblas64 is already copied to amici/_installation/lib and loaded
   #  from there via os.add_dll_directory; don't let delvewheel look for it
   CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: >-
-    delvewheel repair --no-dll libscipy_openblas64_.dll
+    delvewheel repair --no-dll scipy_openblas_64.dll
     -w {dest_dir} -v {wheel}
   # Compile a model against the installed wheel and simulate it.
   #  cibuildwheel runs this from a temporary directory outside the source tree.
