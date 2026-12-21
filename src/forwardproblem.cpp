@@ -609,8 +609,9 @@ void ForwardProblem::handle_postequilibration() {
 void EventHandlingSimulator::handle_events(
     bool const initial_event, ExpData const* edata
 ) {
-    // Some event triggered. This may be due to some discontinuity, a bolus to
-    // be applied, or an event observable to process.
+    // Handles the discontinuity at the current time: records it, applies the
+    // changes of the Heaviside variables in `roots_found`, and executes the
+    // triggered events, including those triggered by event assignments.
 
     if (!initial_event && ws_->sol.t == ws_->tlastroot) {
         // We may legitimately get here repeatedly for genuinely distinct,
@@ -642,13 +643,13 @@ void EventHandlingSimulator::handle_events(
     // start a new discontinuity record whenever a new event is triggered
     auto record_new_discontinuity
         = [this, initial_event, edata](bool const seflag) {
-              // store Heaviside information at event occurrence
+              // root function values before any event assignment, to detect
+              // the roots changed by them
               model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
 
-              // store timepoint at which the event occurred, the root function
-              // values, and the direction of any zero crossings of the root
-              // function
-              result.discs.emplace_back(ws_->sol.t, ws_->roots_found);
+              result.discs.push_back(
+                  {.time = ws_->sol.t, .root_info = ws_->roots_found}
+              );
               ws_->rval_tmp = ws_->rootvals;
               if (solver_->computing_asa()) {
                   result.discs.back().x_at_trigger = ws_->sol.x;
@@ -728,9 +729,6 @@ void EventHandlingSimulator::handle_events(
         auto const& state_at_trigger = pending_event.state_at_trigger;
 
         gsl_Assert(
-            // storing the state at the trigger is not always necessary,
-            // (e.g., if there is only 1 single event and there are no delays)
-            // but for now, that's the assumption
             state_at_trigger.has_value()
             || !pending_event.event.uses_values_from_trigger_time()
         );
@@ -1012,17 +1010,12 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
 }
 
 void EventHandlingSimulator::store_event(ExpData const* edata) {
-    if (get_root_counter() < get_event_counter()) {
-        // update stored state (sensi)
-        result.event_states_.at(get_root_counter()) = get_simulation_state();
-    } else {
-        // add stored state (sensi)
-        result.event_states_.push_back(get_simulation_state());
-    }
+    // one state per discontinuity, at which the event outputs are evaluated
+    result.event_states_.push_back(get_simulation_state());
+    Ensures(result.event_states_.size() == result.discs.size());
 
-    // EVENT OUTPUT
     for (int ie = 0; ie < model_->ne; ie++) {
-        // only look for roots of the root function, not discontinuities
+        // at most `n_max_event` outputs per event
         if (ws_->nroots.at(ie) >= model_->n_max_event())
             continue;
 
@@ -1071,10 +1064,9 @@ void EventHandlingSimulator::store_state_at_trigger(
         ws_->xdot_at_trigger.copy(ws_->xdot);
     }
     if (solver_->computing_fsa()) {
-        // compute event-time derivative only for primary events, we get
-        // into trouble with multiple simultaneously firing events here (but
-        // is this really well-defined then?), in that case, just use the
-        // last ie and hope for the best.
+        // The event time sensitivity is that of the root that triggered the
+        // discontinuity. Secondary discontinuities share the event time of the
+        // primary one.
         if (!seflag && !initial_event) {
             // Transitions false -> true, or, if there are none, any
             // transition, as secondary events may still be triggered.
@@ -1149,7 +1141,6 @@ void EventHandlingSimulator::apply_xdot_jump_sensitivity_update() {
 int EventHandlingSimulator::detect_secondary_events() {
     int secondevent = 0;
 
-    // check whether we need to fire a secondary event
     model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->rootvals);
     auto const& h = model_->get_model_state().h;
 
@@ -1254,7 +1245,6 @@ int EventHandlingSimulator::detect_secondary_events() {
     // the next event assignment is compared to the current values
     ws_->rval_tmp = ws_->rootvals;
 
-    // fire the secondary event?
     if (secondevent > 0) {
         // Known limitations of sensitivities at secondary events.
         if ((solver_->computing_fsa() || solver_->computing_asa())

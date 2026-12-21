@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace amici {
@@ -192,7 +193,9 @@ class EventQueue {
      *
      * @param event The event to push
      */
-    void push(PendingEvent event) { pending_events_.push_back(event); }
+    void push(PendingEvent event) {
+        pending_events_.push_back(std::move(event));
+    }
 
     /**
      * @brief Get the next event to handle and remove it from the queue
@@ -222,7 +225,7 @@ class EventQueue {
                     return std::isnan(e.event.get_priority());
                 }
             )) {
-            auto event = pending_events_.front();
+            auto event = std::move(pending_events_.front());
             pending_events_.pop_front();
             return event;
         }
@@ -246,7 +249,7 @@ class EventQueue {
             std::advance(it, rand() % num_equal_priority);
         }
 
-        auto event = *it;
+        auto event = std::move(*it);
         pending_events_.erase(it);
         return event;
     }
