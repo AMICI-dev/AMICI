@@ -39,6 +39,7 @@ from amici.logging import get_logger
 from .v1._sbml_import import _add_global_parameter
 
 if TYPE_CHECKING:
+    import libsbml
     import pysb
 
     from amici.sim._parameter_scales import ParameterScale
@@ -568,6 +569,7 @@ class PetabImporter:
 
         fixed_parameters |= _get_fixed_parameters_sbml(
             petab_problem=self.petab_problem,
+            sbml_model=sbml_importer.sbml_model,
             non_estimated_parameters_as_constants=self._non_estimated_parameters_as_constants,
         )
 
@@ -1447,6 +1449,7 @@ def unflatten_simulation_df(
 
 def _get_fixed_parameters_sbml(
     petab_problem: v2.Problem,
+    sbml_model: libsbml.Model,
     non_estimated_parameters_as_constants=True,
 ) -> set[str]:
     """
@@ -1454,6 +1457,9 @@ def _get_fixed_parameters_sbml(
 
     :param petab_problem:
         The PEtab problem instance
+    :param sbml_model:
+        The SBML model as processed by :class:`SbmlImporter`
+        (flattened, local parameters converted to global ones).
 
     :param non_estimated_parameters_as_constants:
         Whether parameters marked as non-estimated in PEtab should be
@@ -1483,8 +1489,6 @@ def _get_fixed_parameters_sbml(
     #    TODO: if we assume that condition table changes have been converted to
     #     events, we can skip this check. indicator variables are always
     #     literal numbers. right?
-
-    sbml_model = petab_problem.model.sbml_model
 
     # What will be implemented as a parameter in the amici model?
     amici_parameters = {

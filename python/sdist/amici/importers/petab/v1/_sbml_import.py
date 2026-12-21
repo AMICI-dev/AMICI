@@ -340,14 +340,11 @@ def import_model_sbml(
         f"Model name is '{model_name}'.\nWriting model code to '{output_dir}'."
     )
 
-    # Create a copy, because it will be modified by SbmlImporter
-    sbml_doc = petab_problem.model.sbml_model.getSBMLDocument().clone()
-    sbml_model = sbml_doc.getModel()
+    show_model_info(petab_problem.model.sbml_model)
 
-    show_model_info(sbml_model)
-
+    # SbmlImporter works on a copy of the document
     sbml_importer = SbmlImporter(
-        sbml_model,
+        petab_problem.model.sbml_model,
         discard_annotations=discard_sbml_annotations,
         jax=jax,
     )

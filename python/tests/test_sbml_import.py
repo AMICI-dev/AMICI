@@ -445,6 +445,35 @@ def test_boolean_piecewise_rule_and_trigger_to_roots():
             ), s_val
 
 
+def test_sbml_importer_does_not_modify_passed_model():
+    """`SbmlImporter(libsbml.Model)` works on an owned copy of the document."""
+    import antimony
+
+    antimony.loadAntimonyString("""
+        model sub()
+            S -> ; k * S; S = 1; k = 2
+        end
+        model main()
+            A: sub()
+        end
+    """)
+    sbml = antimony.getCompSBMLString("main")
+    doc = libsbml.readSBMLFromString(sbml)
+    importer = SbmlImporter(doc.getModel())
+
+    assert importer._sbml_doc.thisown
+    # the importer's copy is flattened, the caller's document is unchanged
+    assert importer.sbml_model.getParameter("A__k").getValue() == 2
+    assert doc.isPackageEnabled("comp")
+    assert doc.getModel().getNumParameters() == 0
+
+    # errors from reading the passed document are still reported
+    doc = libsbml.readSBMLFromString(sbml.replace('value="2"', 'value="a"'))
+    assert doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR)
+    with pytest.raises(SBMLException, match="failed to load"):
+        SbmlImporter(doc.getModel())
+
+
 def test_sbml2amici_no_observables(tempdir):
     """Test model generation works for model without observables"""
     sbml_doc, sbml_model = simple_sbml_model()
@@ -1761,6 +1790,7 @@ def test_hardcode_parameters():
     """Test hardcoding parameters."""
     sbml_doc, sbml_model = simple_sbml_model()
     sbml_importer = SbmlImporter(sbml_source=sbml_model, from_file=False)
+    sbml_model = sbml_importer.sbml_model
     r = sbml_model.createRateRule()
     r.setVariable("S1")
     r.setFormula("p1")
