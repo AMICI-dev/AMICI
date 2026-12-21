@@ -85,6 +85,25 @@ struct EventApplication {
 };
 
 /**
+ * @brief What caused a discontinuity.
+ */
+enum class DiscontinuityKind {
+    /** Roots found by the solver or explicit trigger timepoints */
+    primary,
+    /**
+     * Triggers that became true at the initial time, relative to their
+     * initial values
+     */
+    initial,
+    /**
+     * Roots changed by the event assignments of the preceding discontinuity
+     * at the same time, or decided by the direction in which they move after
+     * it. Shares the event time sensitivity of the preceding discontinuity.
+     */
+    secondary,
+};
+
+/**
  * @brief Data structure to store some state of a simulation at a discontinuity.
  *
  * Naming of the states around a discontinuity:
@@ -100,65 +119,46 @@ struct EventApplication {
  *   `*_pre`.
  */
 struct Discontinuity {
-    /**
-     * @brief Constructor.
-     *
-     * @param time
-     * @param root_info
-     * @param h_at_trigger
-     * @param total_cl_at_trigger
-     */
-    explicit Discontinuity(
-        realtype const time,
-        std::vector<int> const& root_info = std::vector<int>(),
-        std::vector<realtype> const& h_at_trigger = std::vector<realtype>(),
-        std::vector<realtype> const& total_cl_at_trigger
-        = std::vector<realtype>(0)
-    )
-        : time(time)
-        , root_info(root_info)
-        , h_at_trigger(h_at_trigger)
-        , total_cl_at_trigger(total_cl_at_trigger) {}
-
     /** Time of discontinuity. */
-    realtype time;
+    realtype time{NAN};
 
     /**
-     * @brief Array of flags indicating which root has been found.
+     * @brief Change of the trigger of each event at this discontinuity.
      *
-     * Array of length nr (ne) with the indices of the user functions gi found
-     * to have a root. For i = 0, ..., nr: 1 or -1 if gi has a root, and = 0
-     * if not. See CVodeGetRootInfo for details.
+     * 1 if the trigger became true, -1 if it became false, 0 otherwise
+     * (dimension: `ne`). For `DiscontinuityKind::initial`, relative to the
+     * initial values of the triggers (see `Event::get_initial_value`), and
+     * only 1 or 0.
      */
-    std::vector<int> root_info;
+    std::vector<int> trigger_changes{};
 
     /**
      * Heaviside variables at which the discontinuity was reached, i.e.,
      * before they were updated (dimension: `ne`)
      */
-    std::vector<realtype> h_at_trigger;
+    std::vector<realtype> h_at_trigger{};
 
     /** Total abundances for conservation laws at which the discontinuity was
      reached (dimension: `nx_rdata - nx_solver`) */
-    std::vector<realtype> total_cl_at_trigger;
+    std::vector<realtype> total_cl_at_trigger{};
 
     /**
      * @brief Per-event pre-/post-bolus state snapshots, one entry per
      * event in the exact order in which they were applied (as opposed to
-     * `root_info`, which only records *which* events fired, but neither order
-     * nor intermediate state.)
+     * `trigger_changes`, which only records *which* events fired, but
+     * neither order nor intermediate state.)
      * Only populated when adjoint sensitivities are being computed.
      */
-    std::vector<EventApplication> event_applications;
+    std::vector<EventApplication> event_applications{};
 
     /**
      * State at the time the discontinuity was recorded, before any of its
      * events were applied. Only populated for adjoint sensitivities.
      */
-    AmiVector x_at_trigger;
+    AmiVector x_at_trigger{};
 
     /** State derivative corresponding to `x_at_trigger` (DAE only). */
-    AmiVector dx_at_trigger;
+    AmiVector dx_at_trigger{};
 
     /**
      * Jump in `xdot` due to the Heaviside update of a secondary
@@ -166,7 +166,7 @@ struct Discontinuity {
      * if event assignments crossed root functions only in the negative
      * direction. Empty otherwise. Only populated for adjoint sensitivities.
      */
-    AmiVector xdot_jump;
+    AmiVector xdot_jump{};
 
     /**
      * Event-time sensitivity (shape `nplist`, see `Model::fstau`). For
@@ -174,23 +174,17 @@ struct Discontinuity {
      * them. Only populated for forward sensitivities (see
      * `Solver::computing_fsa`).
      */
-    std::vector<realtype> stau;
+    std::vector<realtype> stau{};
 
     /**
      * Total time derivative of the event likelihood along the trajectory at
      * this discontinuity, summed over the triggered events (shape `nJ`, see
      * `Model::fdJzdt`). Only populated for adjoint sensitivities.
      */
-    std::vector<realtype> dJzdt;
+    std::vector<realtype> dJzdt{};
 
-    /** Whether this discontinuity is due to events at the initial time. */
-    bool initial_event{false};
-
-    /**
-     * Whether this discontinuity is due to the event assignments of the
-     * preceding one (at the same time), whose event time it shares.
-     */
-    bool secondary_event{false};
+    /** What caused this discontinuity. */
+    DiscontinuityKind kind{DiscontinuityKind::primary};
 };
 
 /**
@@ -220,13 +214,13 @@ struct FilledEventOutputs {
  * @brief Compute the number of roots for each root function from a vector of
  * discontinuities.
  *
- * @param discs Encountered discontinuities.
+ * @param discontinuities Encountered discontinuities.
  * @param ne Number of root functions (ne).
  * @return The number of roots for each root function, including those
  * exceeding the maximum number of events.
  */
 std::vector<int>
-compute_nroots(std::vector<Discontinuity> const& discs, int ne);
+compute_nroots(std::vector<Discontinuity> const& discontinuities, int ne);
 
 /**
  * @brief The filled-in event occurrences, in the order in which their
@@ -240,6 +234,34 @@ compute_nroots(std::vector<Discontinuity> const& discs, int ne);
  */
 std::vector<std::pair<int, int>>
 filled_event_slots(std::vector<int> const& first_slot, int n_max_event);
+
+/**
+ * @brief State of the handling of the events at one time, from the primary
+ * or initial discontinuity until no events are pending.
+ */
+struct EventCascade {
+    /** Number of applications of each event (dimension: `ne`) */
+    std::vector<int> n_applied;
+
+    /**
+     * Number of times each Heaviside variable was changed according to the
+     * direction in which its root function moves, since the last change of
+     * the state (dimension: `ne`)
+     */
+    std::vector<int> n_slope_flips;
+
+    /**
+     * `xdot` right before the event that is currently applied. Only set if
+     * sensitivities are computed.
+     */
+    AmiVector xdot_pre;
+
+    /**
+     * Whether no event was applied since the last discontinuity was
+     * recorded.
+     */
+    bool first_since_discontinuity{true};
+};
 
 /**
  * @brief The FwdSimWorkspace class is used to store temporary simulation
@@ -262,14 +284,28 @@ struct FwdSimWorkspace {
         , sdx(model->nx_solver, nplist_sensi(*model, *solver),
               solver->get_sun_context())
         , stau(nplist_sensi(*model, *solver))
-        , roots_found(model->ne, 0)
-        , rval_tmp(gsl::narrow<decltype(rval_tmp)::size_type>(model->ne), 0.0)
-        , nroots(gsl::narrow<decltype(nroots)::size_type>(model->ne), 0)
-        , rootvals(gsl::narrow<decltype(rootvals)::size_type>(model->ne), 0.0)
+        , h_changes(model->ne, 0)
+        , trigger_changes(model->ne, 0)
+        , root_values_at_last_check(
+              gsl::narrow<decltype(root_values_at_last_check)::size_type>(
+                  model->ne
+              ),
+              0.0
+          )
+        , n_event_outputs(
+              gsl::narrow<decltype(n_event_outputs)::size_type>(model->ne), 0
+          )
+        , root_values(
+              gsl::narrow<decltype(root_values)::size_type>(model->ne), 0.0
+          )
         , t_root_crossed(
               model->ne, -std::numeric_limits<realtype>::infinity()
           )
-        , n_slope_flips(model->ne, 0)
+        , cascade{
+              .n_applied = std::vector<int>(model->ne, 0),
+              .n_slope_flips = std::vector<int>(model->ne, 0),
+              .xdot_pre = AmiVector(model->nx_solver, solver->get_sun_context()),
+          }
 
     {}
 
@@ -308,48 +344,59 @@ struct FwdSimWorkspace {
     std::vector<realtype> stau;
 
     /**
-     * @brief Array of flags indicating which root has been found.
+     * @brief Changes of the Heaviside variables at the current discontinuity.
      *
-     * Array of length nr (ne) with the indices of the user functions gi found
-     * to have a root. For i = 0, . . . ,nr 1 or -1 if gi has a root, and = 0
-     * if not. See CVodeGetRootInfo for details.
+     * 1 (0 -> 1), -1 (1 -> 0), or 0 per event (dimension: `ne`), from the
+     * solver's root information, explicit trigger times, or
+     * `detect_secondary_events`. Zero for `DiscontinuityKind::initial`, where
+     * the Heaviside variables are set directly.
      */
-    std::vector<int> roots_found;
+    std::vector<int> h_changes;
 
-    /** Timepoint, at which the last root was found */
-    realtype tlastroot{0.0};
+    /**
+     * @brief Changes of the event triggers at the current discontinuity.
+     *
+     * 1 (false -> true), -1 (true -> false), or 0 per event (dimension: `ne`).
+     * For `DiscontinuityKind::initial`, relative to the initial values of the
+     * triggers, and only 1 or 0. Otherwise, the triggers are the Heaviside
+     * variables, and this is copied from `h_changes` (see
+     * `start_event_cascade` and `detect_secondary_events`).
+     * Events are queued when their triggers become true.
+     */
+    std::vector<int> trigger_changes;
+
+    /** Time of the last discontinuity, or the start of the simulation */
+    realtype t_last_discontinuity{0.0};
 
     /**
      * Number of consecutive times handle_events() was called at exactly
-     * `tlastroot` (as opposed to after genuine forward progress in time).
-     * Used to distinguish genuinely distinct (near-)simultaneous events,
+     * `t_last_discontinuity` (as opposed to after genuine forward progress in
+     * time). Used to distinguish genuinely distinct (near-)simultaneous events,
      * discovered one at a time immediately after a reinitialization, from
      * a true infinite loop.
      */
-    int same_time_event_count{0};
+    int n_discontinuities_at_same_t{0};
 
     /** Events that are waiting to be handled at the current timepoint. */
     EventQueue pending_events;
 
     /** root function values before the latest event assignment, to check
      * which root functions it changed (dimension: ne) */
-    std::vector<realtype> rval_tmp;
+    std::vector<realtype> root_values_at_last_check;
 
-    /** array of number of found roots for a certain event type
+    /** Number of event outputs stored so far for each event
      * (dimension: ne) */
-    std::vector<int> nroots;
+    std::vector<int> n_event_outputs;
 
     /** array of values of the root function (dimension: ne) */
-    std::vector<realtype> rootvals;
+    std::vector<realtype> root_values;
 
     /** Time at which each root function last crossed zero, or was set to
      * zero by an event assignment (dimension: ne) */
     std::vector<realtype> t_root_crossed;
 
-    /** Number of times the Heaviside variables were changed according to the
-     * direction in which the root functions move, since the last primary
-     * discontinuity (dimension: ne) */
-    std::vector<int> n_slope_flips;
+    /** State of the current event cascade */
+    EventCascade cascade;
 };
 
 /**
@@ -358,7 +405,7 @@ struct FwdSimWorkspace {
 struct PeriodResult {
 
     /** Discontinuities encountered so far (dimension: dynamic) */
-    std::vector<Discontinuity> discs;
+    std::vector<Discontinuity> discontinuities;
 
     /** simulation states history at timepoints */
     std::map<realtype, SimulationState> timepoint_states_;
@@ -454,18 +501,10 @@ class EventHandlingSimulator {
     );
 
     /**
-     * @brief Returns maximal event index for which the timepoint is available
+     * @brief Returns the index of the last discontinuity for which the state
+     * for the event outputs was stored.
      *
-     * @return index
-     */
-    [[nodiscard]] int get_root_counter() const {
-        return gsl::narrow<int>(result.discs.size()) - 1;
-    }
-
-    /**
-     * @brief Returns maximal event index for which simulations are available
-     *
-     * @return index
+     * @return index, -1 if there is none
      */
     [[nodiscard]] int get_event_counter() const {
         return gsl::narrow<int>(result.event_states_.size()) - 1;
@@ -487,12 +526,15 @@ class EventHandlingSimulator {
     /**
      * @brief Execute everything necessary for the handling of events.
      *
-     * Assumes that at least one event triggered.
+     * Called if root functions crossed zero, at explicit trigger timepoints,
+     * or if triggers became true at the initial time, relative to their
+     * initial values.
      *
-     * @param initial_event initial event flag
+     * @param kind `DiscontinuityKind::primary` or
+     * `DiscontinuityKind::initial`
      * @param edata experimental data
      */
-    void handle_events(bool initial_event, ExpData const* edata);
+    void handle_events(DiscontinuityKind kind, ExpData const* edata);
 
     /**
      * @brief Handle initial events.
@@ -525,21 +567,87 @@ class EventHandlingSimulator {
      * For forward sensitivities, this also computes the event time
      * sensitivity.
      *
-     * @param seflag Secondary event flag
-     * @param initial_event initial event flag
+     * @param kind What caused the discontinuity
      */
-    void store_state_at_trigger(bool seflag, bool initial_event);
+    void store_state_at_trigger(DiscontinuityKind kind);
+
+    /**
+     * @brief Throw if `handle_events` is called too often at the same time.
+     *
+     * Sets `t_last_discontinuity` to the current time.
+     *
+     * @param kind What caused the discontinuity
+     */
+    void check_not_stuck_at_same_time(DiscontinuityKind kind);
+
+    /**
+     * @brief Reset the state of the event cascade for a new primary or
+     * initial discontinuity.
+     *
+     * For primary discontinuities, sets the trigger changes from the
+     * Heaviside changes. Marks the roots that changed at the current time
+     * in `t_root_crossed`.
+     *
+     * @param kind What caused the discontinuity
+     */
+    void start_event_cascade(DiscontinuityKind kind);
+
+    /**
+     * @brief Record a discontinuity at the current state, before the
+     * Heaviside variables are updated.
+     *
+     * Stores the event outputs and the state at which the discontinuity was
+     * reached, and marks that no event was applied since.
+     *
+     * @param kind What caused the discontinuity
+     * @param edata experimental data
+     */
+    void record_discontinuity(DiscontinuityKind kind, ExpData const* edata);
+
+    /**
+     * @brief Handle the Heaviside changes detected after an event assignment.
+     *
+     * Records a secondary discontinuity, updates the Heaviside variables and
+     * queues the events that triggered. If none triggered, makes the
+     * algebraic states consistent and applies the sensitivity update for the
+     * jump in the right-hand side.
+     *
+     * @param edata experimental data
+     */
+    void handle_secondary_discontinuity(ExpData const* edata);
+
+    /**
+     * @brief Check the roots once more after all events were applied.
+     *
+     * Roots moved to their threshold by the last event assignment are only
+     * decided by the direction in which they move in this second check.
+     *
+     * @param edata experimental data
+     * @return Whether events are pending.
+     */
+    bool detect_final_crossings(ExpData const* edata);
+
+    /**
+     * @brief Apply the next pending event.
+     */
+    void apply_next_event();
+
+    /**
+     * @brief Reinitialize the solver after all events at the current time
+     * were applied.
+     */
+    void reinit_solver_after_events();
 
     /**
      * @brief Check for secondary events.
      *
-     * Updates `roots_found` for the roots crossed due to the preceding event
-     * assignment, in either direction, including roots that were crossed
-     * earlier in the same discontinuity.
+     * Updates `h_changes` and `trigger_changes` for the roots crossed due to
+     * the preceding event assignment, in either direction, including roots that
+     * were crossed earlier in the same discontinuity.
      *
-     * @return the number of secondary events found
+     * @return whether any Heaviside variable changes
      */
-    int detect_secondary_events();
+    bool detect_secondary_events();
 
     /**
      * @brief Estimate the uncertainty and the time derivative of the root
@@ -604,13 +712,13 @@ class EventHandlingSimulator {
     [[nodiscard]] realtype get_next_trigger_timepoint() const;
 
     /**
-     * @brief Set the root-found flags of the events with explicit trigger
+     * @brief Set the Heaviside changes of the events with explicit trigger
      * times that trigger at the given trigger timepoint and have not been
      * handled there yet, and mark them as handled.
      *
      * @param t_trigger The trigger timepoint.
      */
-    void set_explicit_roots_found(realtype t_trigger);
+    void set_explicit_h_changes(realtype t_trigger);
 
     /**
      * @brief Handle the events of the trigger timepoints within roundoff
@@ -627,7 +735,7 @@ class EventHandlingSimulator {
 
     /**
      * @brief Collect the roots found at the current time in
-     * `ws_->roots_found`.
+     * `ws_->h_changes`.
      *
      * Sets the roots reported by the solver, and, if the current time is
      * the given trigger timepoint, the roots of the events with explicit
@@ -996,11 +1104,12 @@ class SteadyStateProblem {
     std::optional<EventHandlingSimulator> simulator_;
 
     /**
-     * Initial events pending before the first attempt (`ws_->roots_found`),
+     * Initial events pending before the first attempt
+     * (`ws_->trigger_changes`),
      * to handle them again if the simulation is restarted from the initial
      * state.
      */
-    std::vector<int> initial_roots_found_;
+    std::vector<int> initial_trigger_changes_;
 };
 
 /**
@@ -1070,7 +1179,7 @@ class ForwardProblem {
      */
     [[nodiscard]] std::vector<Discontinuity> const&
     get_discontinuities() const {
-        return main_simulator_.result.discs;
+        return main_simulator_.result.discontinuities;
     }
 
     /**
@@ -1099,9 +1208,10 @@ class ForwardProblem {
     }
 
     /**
-     * @brief Returns maximal event index for which simulations are available
+     * @brief Returns the index of the last discontinuity for which the state
+     * for the event outputs was stored.
      *
-     * @return index
+     * @return index, -1 if there is none
      */
     [[nodiscard]] int get_event_counter() const {
         return main_simulator_.get_event_counter();

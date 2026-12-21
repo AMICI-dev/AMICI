@@ -42,7 +42,7 @@ struct BwdSimWorkspace {
     /** array of number of found roots for a certain event type */
     std::vector<int> nroots_;
     /** array containing the time-points of discontinuities*/
-    std::vector<Discontinuity> discs_;
+    std::vector<Discontinuity> discontinuities_;
     /** index of the backward problem */
     int which = 0;
 };
@@ -371,7 +371,7 @@ class BackwardProblem {
     realtype t_;
 
     /** The discontinuities encountered during the main simulation. */
-    std::vector<Discontinuity> discs_main_;
+    std::vector<Discontinuity> discontinuities_main_;
 
     /** The simulation state at the end of the main simulation. */
     SimulationState main_final_state_;

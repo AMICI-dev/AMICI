@@ -252,13 +252,13 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param computeSensitivities Flag indicating whether sensitivities are to
      * be computed. Also determines whether `ModelState::stotal_cl` is
      * allocated.
-     * @param roots_found boolean indicators indicating whether roots were found
-     * at t0 by this fun
+     * @param trigger_changes Set to 1 for the events whose triggers became
+     * true at `t`, otherwise 0
      */
     void initialize(
         realtype t, AmiVector& x, AmiVector& dx, AmiVectorArray& sx,
         AmiVectorArray& sdx, bool computeSensitivities,
-        std::vector<int>& roots_found
+        std::vector<int>& trigger_changes
     );
 
     /**
@@ -350,12 +350,12 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param t Timepoint
      * @param x Reference to state variables
      * @param dx Reference to time derivative of states (DAE only)
-     * @param roots_found boolean indicators indicating whether roots were found
-     * at t0 by this fun
+     * @param trigger_changes Set to 1 for the events whose triggers became
+     * true at `t`, otherwise 0
      */
     void initialize_events(
         realtype t, AmiVector const& x, AmiVector const& dx,
-        std::vector<int>& roots_found
+        std::vector<int>& trigger_changes
     );
 
     /**
@@ -366,12 +366,12 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param x Reference to state variables
      * @param dx Reference to time derivative of states (DAE only)
      * @param h_old Previous values of Heaviside variables
-     * @param roots_found boolean indicators indicating whether roots were found
-     * at t0 by this fun
+     * @param trigger_changes Set to 1 for the events whose triggers became
+     * true at `t`, otherwise 0
      */
     void reinit_events(
         realtype t, AmiVector const& x, AmiVector const& dx,
-        std::vector<realtype> const& h_old, std::vector<int>& roots_found
+        std::vector<realtype> const& h_old, std::vector<int>& trigger_changes
     );
 
     /**
@@ -1841,11 +1841,10 @@ class Model : public AbstractModel, public ModelDimensions {
     /**
      * @brief Update the Heaviside variables `h` on event occurrences.
      *
-     * @param rootsfound Provides the direction of the zero-crossing, so adding
-     * it will give the right update to the Heaviside variables (zero if no root
-     * was found)
+     * @param h_changes Change of each Heaviside variable: 1 or -1 if its root
+     * function crossed zero in positive or negative direction, otherwise 0
      */
-    void update_heaviside(std::vector<int> const& rootsfound);
+    void update_heaviside(std::vector<int> const& h_changes);
 
     /**
      * @brief Restore the trajectory-dependent parts of a simulation state.
