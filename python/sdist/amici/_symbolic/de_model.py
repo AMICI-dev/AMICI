@@ -58,6 +58,7 @@ from .de_model_components import (
 from .sympy_utils import (
     _default_simplify,
     _parallel_applyfunc,
+    _solve_unrounded,
     free_symbols_recursive,
     smart_is_zero_matrix,
     smart_jacobian,
@@ -134,7 +135,7 @@ def _eliminate_from_sigma(
         ):
             continue
         try:
-            replacement = sp.solve(sp.Eq(sym_y, eq_y), sym_to_eliminate)
+            replacement = _solve_unrounded(sym_y - eq_y, sym_to_eliminate)
         except NotImplementedError:
             # can't solve
             continue

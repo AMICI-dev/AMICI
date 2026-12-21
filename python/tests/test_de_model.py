@@ -158,6 +158,54 @@ def test_event_trigger_time():
     assert e.triggers_at_fixed_timepoint() is False
 
 
+@pytest.mark.parametrize(
+    "trigger, expected",
+    [
+        # rounded by `sympy.solve`: left to root-finding
+        ("t - (1 + 1e-8)", None),
+        ("t - 0.33333334", None),
+        ("t - 1.00000001 * p", None),
+        ("2.00000002 - 2 * t", None),
+        ("Min(t - (1 + 1e-8), p)", None),
+        ("-Min(t - (1 + 1e-8), p)", None),
+        ("exp(t) - 1.00000001", None),
+        # changed by rounding errors only
+        ("t - 2.5", "2.5"),
+        ("t - 0.6931471805599453", "0.6931471805599453"),
+        ("exp(t) - 0.6931471805599453 * p", "log(0.6931471805599453 * p)"),
+        (
+            "Min(t - 0.6931471805599453, p)",
+            "Piecewise((0.6931471805599453, p >= 0), (oo, True))",
+        ),
+    ],
+)
+def test_event_trigger_time_float(trigger, expected):
+    """Explicit trigger times aren't computed with rounded floats
+    (AMICI#3514)."""
+    t = amici_time_symbol
+    p = sp.Symbol("p", real=True)
+    syms = {"t": t, "p": p}
+    e = Event(
+        symbol=sp.Symbol("event1"),
+        name="event name",
+        value=sp.sympify(trigger, locals=syms),
+        assignments=sp.Float(1),
+        use_values_from_trigger_time=False,
+    )
+    if expected is None:
+        assert not e.has_explicit_trigger_times({p})
+        assert e.get_trigger_times() == set()
+        return
+    assert e.has_explicit_trigger_times({p})
+    (t_root,) = e.get_trigger_times()
+    expected = sp.sympify(expected, locals=syms)
+    for p_val in (0.5, 2, 1e8):
+        actual = float(t_root.subs(p, p_val))
+        assert actual == pytest.approx(
+            float(expected.subs(p, p_val)), rel=1e-15
+        )
+
+
 @skip_on_valgrind
 def test_event_trigger_time_minmax():
     """``Min``/``Max``-based event triggers (as generated for ``And``/``Or``
@@ -703,6 +751,15 @@ def test_output_parameter_observables():
         ("C + D", "n1 * (C + D)", "n1 * obs"),
         # Heaviside function
         ("sw", "n1 * sw", "n1 * obs"),
+        # floats are not rounded (AMICI#3514): not supported
+        ("1.00000001 * A", "n1 * A", None),
+        # ... unless only by rounding errors
+        # (`Float(<int> / <int>)`: the double, unlike a 16-digit literal)
+        (
+            "k * A / (0.6931471805599453 + A)",
+            "n1 * A",
+            "n1 * obs * Float(6931471805599453 / 10**16) / (k - obs)",
+        ),
     ],
 )
 def test_sigma_expressed_by_observable(formula, sigma, expected, monkeypatch):
@@ -727,12 +784,22 @@ def test_sigma_expressed_by_observable(formula, sigma, expected, monkeypatch):
     #  environment
     monkeypatch.setenv("AMICI_EXPERIMENTAL_SBML_NONCONST_CLS", "1")
     importer = SbmlImporter(antimony2sbml(ant_model), from_file=False)
-    model = importer._build_ode_model(
-        observation_model=[
-            MeasurementChannel(id_="obs", formula=formula, sigma=sigma)
-        ],
-        compute_conservation_laws=True,
-    )
+
+    def build_model():
+        return importer._build_ode_model(
+            observation_model=[
+                MeasurementChannel(id_="obs", formula=formula, sigma=sigma)
+            ],
+            compute_conservation_laws=True,
+        )
+
+    if expected is None:
+        with pytest.raises(
+            NotImplementedError, match="the sigma of obs depends on A"
+        ):
+            build_model().eq("sigmay")
+        return
+    model = build_model()
     assert len(model.sym("tcl")) == (0 if piecewise else 1)
     (sigma_y,) = model.eq("sigmay")
     # (model symbols have assumptions)

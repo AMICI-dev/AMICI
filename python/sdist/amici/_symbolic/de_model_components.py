@@ -8,6 +8,7 @@ from typing import Any, SupportsFloat
 import sympy as sp
 
 from amici._symbolic.sympy_utils import (
+    _solve_unrounded,
     is_exact_condition_root,
     solve_minmax_trigger_for_t,
 )
@@ -821,7 +822,9 @@ class Event(ModelQuantity):
                 for arg in sp.preorder_traversal(self.get_val())
             ):
                 try:
-                    t_roots = sp.solve(self.get_val(), amici_time_symbol)
+                    t_roots = _solve_unrounded(
+                        self.get_val(), amici_time_symbol
+                    )
                 except NotImplementedError:
                     # the trigger can't be solved for `t`
                     t_roots = []
