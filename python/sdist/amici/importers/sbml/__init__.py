@@ -125,6 +125,9 @@ class SbmlImporter:
             Either a path to SBML file where the model is specified,
             or a model string as created by sbml.sbmlWriter(
             ).writeSBMLToString() or an instance of `libsbml.Model`.
+            For a `libsbml.Model`, the importer works on a copy of its
+            document and doesn't modify the given model. The processed
+            model is available as :attr:`sbml_model`.
 
         :param show_sbml_warnings:
             Indicates whether libSBML warnings should be displayed.
@@ -143,7 +146,17 @@ class SbmlImporter:
 
         self._sbml_doc: libsbml.Document = None
         if isinstance(sbml_source, libsbml.Model):
-            self._sbml_doc: libsbml.Document = sbml_source.getSBMLDocument()
+            if (sbml_doc := sbml_source.getSBMLDocument()) is None:
+                raise ValueError(
+                    "The given libsbml.Model is not part of an SBMLDocument."
+                )
+            # Work on an owned copy: the import modifies the document
+            # (and comp flattening replaces its Model object), and the
+            # caller's document may be destroyed before this importer.
+            self._sbml_doc: libsbml.Document = sbml_doc.clone()
+            # `clone()` doesn't copy errors from reading the document
+            for i_error in range(sbml_doc.getNumErrors()):
+                self._sbml_doc.getErrorLog().add(sbml_doc.getError(i_error))
         else:
             self._sbml_reader: libsbml.SBMLReader = libsbml.SBMLReader()
             if from_file:
