@@ -23,7 +23,8 @@ namespace amici {
  * The last root that changed from negative to positive, or, if there is
  * none, the last root that crossed zero.
  *
- * @param h_changes Changes of the Heaviside variables (1, -1, or 0)
+ * @param h_changes Changes of the Heaviside variables (1, -1, or 0), equal
+ * to the trigger changes for primary discontinuities
  * @return Root index, or -1 if no root crossed zero
  */
 inline int event_time_root(std::vector<int> const& h_changes) {

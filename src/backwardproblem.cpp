@@ -251,7 +251,10 @@ void EventHandlingBwdSimulator::handle_event_b(
     for (int i = 0; i < ws_->xB_.size(); ++i)
         ws_->xB_[i] += xB_at_trigger[i];
     // There is no earlier discontinuity at this time
-    Expects(disc.secondary_event || xB_at_trigger_earlier_.empty());
+    Expects(
+        disc.kind == DiscontinuityKind::secondary
+        || xB_at_trigger_earlier_.empty()
+    );
 
     // Event outputs were evaluated at the state at which the discontinuity
     // was reached, also for events without state updates.
@@ -289,9 +292,9 @@ void EventHandlingBwdSimulator::handle_event_b(
     // (if several were triggered simultaneously, the last one, as for
     // forward sensitivities). Secondary discontinuities share the event time
     // of the discontinuity that triggered them.
-    if (disc.secondary_event) {
+    if (disc.kind == DiscontinuityKind::secondary) {
         stauB_secondary_ = std::move(stauB);
-    } else if (!disc.initial_event
+    } else if (disc.kind == DiscontinuityKind::primary
                && (!disc.event_applications.empty() || has_secondary_events)) {
         int const ie_tau = event_time_root(disc.trigger_changes);
         if (ie_tau >= 0) {

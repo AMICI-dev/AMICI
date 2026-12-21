@@ -277,7 +277,7 @@ void EventHandlingSimulator::run(
             ) {
                 // solver-tracked or time-triggered event
                 if (collect_roots(next_t_event)) {
-                    handle_events(false, edata);
+                    handle_events(DiscontinuityKind::primary, edata);
                     update_recorded_outputs();
                 }
             }
@@ -354,7 +354,7 @@ void EventHandlingSimulator::run_steady_state(
 
             // solver-tracked or time-triggered event
             if (collect_roots(next_t_event))
-                handle_events(false, nullptr);
+                handle_events(DiscontinuityKind::primary, nullptr);
         }
     }
 
@@ -607,14 +607,35 @@ void ForwardProblem::handle_postequilibration() {
 }
 
 void EventHandlingSimulator::handle_events(
-    bool const initial_event, ExpData const* edata
+    DiscontinuityKind const kind, ExpData const* edata
 ) {
     // Handles the discontinuity at the current time: records it, applies the
     // changes of the Heaviside variables in `h_changes`, and executes the
     // events whose triggers became true (`trigger_changes`), including those
     // triggered by event assignments.
+    Expects(kind != DiscontinuityKind::secondary);
+    check_not_stuck_at_same_time(kind);
+    start_event_cascade(kind);
 
-    if (!initial_event && ws_->sol.t == ws_->t_last_discontinuity) {
+    record_discontinuity(kind, edata);
+    model_->update_heaviside(ws_->h_changes);
+    queue_triggered_events();
+
+    while (!ws_->pending_events.empty() || detect_final_crossings(edata)) {
+        apply_next_event();
+        // The event assignment may have triggered other events.
+        if (detect_secondary_events())
+            handle_secondary_discontinuity(edata);
+    }
+
+    reinit_solver_after_events();
+}
+
+void EventHandlingSimulator::check_not_stuck_at_same_time(
+    DiscontinuityKind const kind
+) {
+    if (kind != DiscontinuityKind::initial
+        && ws_->sol.t == ws_->t_last_discontinuity) {
         // We may legitimately get here repeatedly for genuinely distinct,
         // (near-)simultaneous events that are discovered one at a time
         // immediately after a reinitialization.
@@ -634,8 +655,10 @@ void EventHandlingSimulator::handle_events(
         ws_->n_discontinuities_at_same_t = 0;
     }
     ws_->t_last_discontinuity = ws_->sol.t;
+}
 
-    if (initial_event) {
+void EventHandlingSimulator::start_event_cascade(DiscontinuityKind const kind) {
+    if (kind == DiscontinuityKind::initial) {
         // The Heaviside variables were already set at the initial time.
         Expects(std::ranges::all_of(ws_->h_changes, [](int const dh) {
             return dh == 0;
@@ -644,244 +667,229 @@ void EventHandlingSimulator::handle_events(
         // The triggers are the Heaviside variables.
         ws_->trigger_changes = ws_->h_changes;
     }
+    // For primary discontinuities, the trigger changes equal the Heaviside
+    // changes, and for initial ones, there are no Heaviside changes.
     for (int ie = 0; ie < model_->ne; ++ie) {
-        if (ws_->h_changes.at(ie) != 0 || ws_->trigger_changes.at(ie) != 0)
+        if (ws_->trigger_changes.at(ie) != 0)
             ws_->t_root_crossed.at(ie) = ws_->sol.t;
     }
-    std::ranges::fill(ws_->n_slope_flips, 0);
+    std::ranges::fill(ws_->cascade.n_slope_flips, 0);
+    std::ranges::fill(ws_->cascade.n_applied, 0);
+}
 
-    // start a new discontinuity record whenever a new event is triggered
-    auto record_new_discontinuity = [this, initial_event,
-                                     edata](bool const secondary) {
-        // root function values before any event assignment, to detect
-        // the roots changed by them
-        model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->root_values);
+void EventHandlingSimulator::record_discontinuity(
+    DiscontinuityKind const kind, ExpData const* edata
+) {
+    // root function values before any event assignment, to detect the roots
+    // changed by them
+    model_->froot(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->root_values);
+    ws_->root_values_at_last_check = ws_->root_values;
 
-        result.discontinuities.push_back(
-            {.time = ws_->sol.t, .trigger_changes = ws_->trigger_changes}
-        );
-        ws_->root_values_at_last_check = ws_->root_values;
-        if (solver_->computing_asa()) {
-            result.discontinuities.back().x_at_trigger = ws_->sol.x;
-            result.discontinuities.back().dx_at_trigger = ws_->sol.dx;
-            result.discontinuities.back().initial_event = initial_event;
-            result.discontinuities.back().secondary_event = secondary;
-        }
+    result.discontinuities.push_back(
+        {.time = ws_->sol.t,
+         .trigger_changes = ws_->trigger_changes,
+         .kind = kind}
+    );
+    if (solver_->computing_asa()) {
+        result.discontinuities.back().x_at_trigger = ws_->sol.x;
+        result.discontinuities.back().dx_at_trigger = ws_->sol.dx;
+    }
 
-        if (model_->nz > 0)
-            store_event(edata);
+    if (model_->nz > 0)
+        store_event(edata);
 
-        store_state_at_trigger(secondary, initial_event);
-    };
+    store_state_at_trigger(kind);
+    ws_->cascade.first_since_discontinuity = true;
+}
 
-    record_new_discontinuity(false);
-
+void EventHandlingSimulator::handle_secondary_discontinuity(
+    ExpData const* edata
+) {
+    record_discontinuity(DiscontinuityKind::secondary, edata);
     model_->update_heaviside(ws_->h_changes);
-
-    // Collect all triggered events waiting for execution
     queue_triggered_events();
 
-    // Whether no event has been applied since the last discontinuity record,
-    // i.e., the Heaviside variables were just updated.
-    bool first_since_discontinuity = true;
-    // Time derivative of the state right before the current event, only
-    // computed for sensitivities
-    AmiVector xdot_pre(ws_->xdot_at_trigger);
-
-    auto const handle_secondary_events = [&]() {
-        record_new_discontinuity(true);
-        model_->update_heaviside(ws_->h_changes);
-        first_since_discontinuity = true;
-        queue_triggered_events();
-
-        if (ws_->pending_events.empty()) {
-            // If another event is pending, its sensitivity update includes
-            // the jump in the right-hand side, and the algebraic states are
-            // made consistent after its application. If there is none, e.g.,
-            // if roots were only crossed in the negative direction, do that
-            // here.
-            solver_->calc_consistent_state(
-                ws_->sol.t, ws_->sol.x, ws_->sol.dx,
-                next_output_timepoint(*model_, ws_->sol.t)
-            );
-            apply_xdot_jump_sensitivity_update();
-        }
-    };
-    // Once all events are applied, check the roots once more: Those moved to
-    // their threshold by the last event assignment are now checked for the
-    // direction in which they move.
-    auto const detect_final_crossings = [&]() {
-        while (detect_secondary_events()) {
-            handle_secondary_events();
-            if (!ws_->pending_events.empty())
-                return true;
-        }
-        return false;
-    };
-
-    // number of applications of each event in this discontinuity
-    std::vector<int> n_applied(model_->ne, 0);
-    while (!ws_->pending_events.empty() || detect_final_crossings()) {
-        // get the next event to be handled
-        auto const& pending_event = ws_->pending_events.pop();
-        auto const ie = pending_event.idx;
-        // e.g., `E1: at x >= 0: r = -1` and `E2: at x < 0: r = 1` at `x = 0`
-        // for `x' = r`
-        if (++n_applied.at(ie) > model_->ne) {
-            throw AmiException(
-                "AMICI is stuck in a discontinuity at time %.17g, as event "
-                "%s triggered more often than there are events.",
-                ws_->sol.t, pending_event.event.get_id().c_str()
-            );
-        }
-        auto const& state_at_trigger = pending_event.state_at_trigger;
-
-        gsl_Assert(
-            state_at_trigger.has_value()
-            || !pending_event.event.uses_values_from_trigger_time()
-        );
-
-        // TODO: if this is not the first event, check the "persistent"
-        // attribute of the event trigger, re-evaluate the trigger if necessary
-        // and process or just remove the event from the queue
-
-        // State at which this event's assignments are evaluated: for
-        // `useValuesFromTriggerTime="true"`, the state at which the
-        // discontinuity in which this event triggered was reached; otherwise,
-        // the current state, which includes the updates of the events applied
-        // before in this loop. Captured before `add_state_event_update`
-        // overwrites `ws_->sol.x`.
-        AmiVector const x_eval = state_at_trigger.has_value()
-                                     ? state_at_trigger->sol.x
-                                     : ws_->sol.x;
-
-        if (solver_->computing_fsa() || solver_->computing_asa()) {
-            if (first_since_discontinuity) {
-                // `update_heaviside` already flipped `h`, but the jump in
-                // the right-hand side due to the Heaviside update is part of
-                // this event's sensitivity update, so use the pre-flip
-                // right-hand side from `store_state_at_trigger`.
-                xdot_pre.copy(ws_->xdot_at_trigger);
-            } else {
-                // for simultaneous events, the right-hand side after the
-                // previous event, computed below
-                xdot_pre.copy(ws_->xdot);
-            }
-        }
-        bool const at_discontinuity = first_since_discontinuity;
-        first_since_discontinuity = false;
-        // `xdot_at_trigger` is only set if sensitivities are computed
-        gsl_AssertDebug(
-            pending_event.xdot_at_trigger.has_value()
-            || !state_at_trigger.has_value()
-            || !(solver_->computing_fsa() || solver_->computing_asa())
-        );
-        AmiVector const& xdot_eval = pending_event.xdot_at_trigger.has_value()
-                                         ? *pending_event.xdot_at_trigger
-                                         : xdot_pre;
-        // Heaviside variables with which the event assignments are evaluated
-        auto const h_assign = state_at_trigger.has_value()
-                                  ? state_at_trigger->mod.h
-                                  : model_->get_model_state().h;
-
-        // For adjoint sensitivities, `deltaxB`/`deltaqB` need the states
-        // around this event's application.
-        std::optional<EventApplication> event_application;
-        if (solver_->computing_asa()) {
-            event_application.emplace();
-            event_application->ie = ie;
-            event_application->x_eval = x_eval;
-            event_application->xdot_eval = xdot_eval;
-            event_application->h_assign = h_assign;
-            event_application->xdot_pre = xdot_pre;
-            if (state_at_trigger.has_value()) {
-                event_application->trigger_disc_offset = gsl::narrow<int>(
-                    result.discontinuities.size() - 1
-                    - pending_event.trigger_disc_idx
-                );
-            }
-            // The algebraic states at the state at which a discontinuity
-            // was reached were determined with the Heaviside variables
-            // before that discontinuity, otherwise with the current ones.
-            if (state_at_trigger.has_value()) {
-                event_application->h_eval
-                    = result.discontinuities.at(pending_event.trigger_disc_idx)
-                          .h_at_trigger;
-            } else if (at_discontinuity) {
-                event_application->h_eval
-                    = result.discontinuities.back().h_at_trigger;
-            } else {
-                event_application->h_eval = model_->get_model_state().h;
-            }
-        }
-
-        // Execute the event
-        // Apply bolus to the state and the sensitivities
-        AmiVector const x_pre_assignment(ws_->sol.x);
-        model_->add_state_event_update(
-            ws_->sol.x, ie, ws_->sol.t, ws_->xdot, ws_->xdot_at_trigger, x_eval,
-            state_at_trigger.has_value() ? state_at_trigger->mod
-                                         : model_->get_model_state()
-        );
-        bool const state_changed
-            = ws_->sol.x.get_vector() != x_pre_assignment.get_vector();
-        // For DAEs, the algebraic states and the state derivatives have to be
-        // made consistent with the post-event differential states before
-        // they are stored or used for sensitivity updates.
+    if (ws_->pending_events.empty()) {
+        // If another event is pending, its sensitivity update includes the
+        // jump in the right-hand side, and the algebraic states are made
+        // consistent after its application. If there is none, e.g., if roots
+        // were only crossed in the negative direction, do that here.
         solver_->calc_consistent_state(
             ws_->sol.t, ws_->sol.x, ws_->sol.dx,
             next_output_timepoint(*model_, ws_->sol.t)
         );
-        if (solver_->computing_fsa()) {
-            // compute the new xdot
-            model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
-            // The event assignments are evaluated at `x_eval`, which,
-            // for `useValuesFromTriggerTime=true`, may differ from the state
-            // right before this event if other events were applied before.
-            model_->add_state_sensitivity_event_update(
-                ws_->sol.sx, ie, ws_->sol.t, ws_->sol.x, x_eval, ws_->xdot,
-                xdot_eval, xdot_pre,
-                state_at_trigger.has_value() ? state_at_trigger->sol.sx
-                                             : ws_->sol.sx,
-                ws_->stau, h_assign
-            );
-        }
-        if (model_->has_algebraic_states()
-            && (solver_->computing_fsa() || solver_->computing_asa())) {
-            // `IDACalcIC` doesn't update the derivatives and sensitivities of
-            // the algebraic states, which subsequent events may depend on.
-            // Their stale values in `xdot` above only enter the algebraic
-            // components of `sx`, which are recomputed here.
-            model_->make_algebraic_derivatives_consistent(
-                ws_->sol.t, ws_->sol.x, ws_->sol.dx,
-                solver_->computing_fsa() ? &ws_->sol.sx : nullptr
-            );
-            model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
-        } else if (solver_->computing_asa() && !solver_->computing_fsa()) {
-            // for the next event and `xdot_post`; already computed for FSA
-            model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
-        }
-        // store post-event state
-        if (event_application) {
-            event_application->x_post = ws_->sol.x;
-            event_application->dx_post = ws_->sol.dx;
-            event_application->xdot_post = ws_->xdot;
-            result.discontinuities.back().event_applications.push_back(
-                *std::move(event_application)
-            );
-        }
+        apply_xdot_jump_sensitivity_update();
+    }
+}
 
-        // Only Heaviside updates without state changes in between count as
-        // switching back and forth.
-        if (state_changed)
-            std::ranges::fill(ws_->n_slope_flips, 0);
+bool EventHandlingSimulator::detect_final_crossings(ExpData const* edata) {
+    // Once all events are applied, check the roots once more: Those moved to
+    // their threshold by the last event assignment are now checked for the
+    // direction in which they move.
+    while (detect_secondary_events()) {
+        handle_secondary_discontinuity(edata);
+        if (!ws_->pending_events.empty())
+            return true;
+    }
+    return false;
+}
 
-        // check if the event assignment triggered another event
-        // and add it to the list of pending events if necessary
-        if (detect_secondary_events())
-            handle_secondary_events();
+void EventHandlingSimulator::apply_next_event() {
+    auto const& pending_event = ws_->pending_events.pop();
+    auto const ie = pending_event.idx;
+    // e.g., `E1: at x >= 0: r = -1` and `E2: at x < 0: r = 1` at `x = 0`
+    // for `x' = r`
+    if (++ws_->cascade.n_applied.at(ie) > model_->ne) {
+        throw AmiException(
+            "AMICI is stuck in a discontinuity at time %.17g, as event "
+            "%s triggered more often than there are events.",
+            ws_->sol.t, pending_event.event.get_id().c_str()
+        );
+    }
+    auto const& state_at_trigger = pending_event.state_at_trigger;
+
+    gsl_Assert(
+        state_at_trigger.has_value()
+        || !pending_event.event.uses_values_from_trigger_time()
+    );
+
+    // TODO: if this is not the first event, check the "persistent"
+    // attribute of the event trigger, re-evaluate the trigger if necessary
+    // and process or just remove the event from the queue
+
+    // State at which this event's assignments are evaluated: for
+    // `useValuesFromTriggerTime="true"`, the state at which the
+    // discontinuity in which this event triggered was reached; otherwise,
+    // the current state, which includes the updates of the events applied
+    // before in this loop. Captured before `add_state_event_update`
+    // overwrites `ws_->sol.x`.
+    AmiVector const x_eval
+        = state_at_trigger.has_value() ? state_at_trigger->sol.x : ws_->sol.x;
+
+    auto& xdot_pre = ws_->cascade.xdot_pre;
+    if (solver_->computing_fsa() || solver_->computing_asa()) {
+        if (ws_->cascade.first_since_discontinuity) {
+            // `update_heaviside` already flipped `h`, but the jump in
+            // the right-hand side due to the Heaviside update is part of
+            // this event's sensitivity update, so use the pre-flip
+            // right-hand side from `store_state_at_trigger`.
+            xdot_pre.copy(ws_->xdot_at_trigger);
+        } else {
+            // for simultaneous events, the right-hand side after the
+            // previous event, computed below
+            xdot_pre.copy(ws_->xdot);
+        }
+    }
+    bool const at_discontinuity = ws_->cascade.first_since_discontinuity;
+    ws_->cascade.first_since_discontinuity = false;
+    // `xdot_at_trigger` is only set if sensitivities are computed
+    gsl_AssertDebug(
+        pending_event.xdot_at_trigger.has_value()
+        || !state_at_trigger.has_value()
+        || !(solver_->computing_fsa() || solver_->computing_asa())
+    );
+    AmiVector const& xdot_eval = pending_event.xdot_at_trigger.has_value()
+                                     ? *pending_event.xdot_at_trigger
+                                     : xdot_pre;
+    // Heaviside variables with which the event assignments are evaluated
+    auto const h_assign = state_at_trigger.has_value()
+                              ? state_at_trigger->mod.h
+                              : model_->get_model_state().h;
+
+    // For adjoint sensitivities, `deltaxB`/`deltaqB` need the states
+    // around this event's application.
+    std::optional<EventApplication> event_application;
+    if (solver_->computing_asa()) {
+        event_application.emplace();
+        event_application->ie = ie;
+        event_application->x_eval = x_eval;
+        event_application->xdot_eval = xdot_eval;
+        event_application->h_assign = h_assign;
+        event_application->xdot_pre = xdot_pre;
+        if (state_at_trigger.has_value()) {
+            event_application->trigger_disc_offset = gsl::narrow<int>(
+                result.discontinuities.size() - 1
+                - pending_event.trigger_disc_idx
+            );
+        }
+        // The algebraic states at the state at which a discontinuity
+        // was reached were determined with the Heaviside variables
+        // before that discontinuity, otherwise with the current ones.
+        if (state_at_trigger.has_value()) {
+            event_application->h_eval
+                = result.discontinuities.at(pending_event.trigger_disc_idx)
+                      .h_at_trigger;
+        } else if (at_discontinuity) {
+            event_application->h_eval
+                = result.discontinuities.back().h_at_trigger;
+        } else {
+            event_application->h_eval = model_->get_model_state().h;
+        }
     }
 
+    // Execute the event
+    // Apply bolus to the state and the sensitivities
+    AmiVector const x_pre_assignment(ws_->sol.x);
+    model_->add_state_event_update(
+        ws_->sol.x, ie, ws_->sol.t, ws_->xdot, ws_->xdot_at_trigger, x_eval,
+        state_at_trigger.has_value() ? state_at_trigger->mod
+                                     : model_->get_model_state()
+    );
+    bool const state_changed
+        = ws_->sol.x.get_vector() != x_pre_assignment.get_vector();
+    // For DAEs, the algebraic states and the state derivatives have to be
+    // made consistent with the post-event differential states before
+    // they are stored or used for sensitivity updates.
+    solver_->calc_consistent_state(
+        ws_->sol.t, ws_->sol.x, ws_->sol.dx,
+        next_output_timepoint(*model_, ws_->sol.t)
+    );
+    if (solver_->computing_fsa()) {
+        // compute the new xdot
+        model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
+        // The event assignments are evaluated at `x_eval`, which,
+        // for `useValuesFromTriggerTime=true`, may differ from the state
+        // right before this event if other events were applied before.
+        model_->add_state_sensitivity_event_update(
+            ws_->sol.sx, ie, ws_->sol.t, ws_->sol.x, x_eval, ws_->xdot,
+            xdot_eval, xdot_pre,
+            state_at_trigger.has_value() ? state_at_trigger->sol.sx
+                                         : ws_->sol.sx,
+            ws_->stau, h_assign
+        );
+    }
+    if (model_->has_algebraic_states()
+        && (solver_->computing_fsa() || solver_->computing_asa())) {
+        // `IDACalcIC` doesn't update the derivatives and sensitivities of
+        // the algebraic states, which subsequent events may depend on.
+        // Their stale values in `xdot` above only enter the algebraic
+        // components of `sx`, which are recomputed here.
+        model_->make_algebraic_derivatives_consistent(
+            ws_->sol.t, ws_->sol.x, ws_->sol.dx,
+            solver_->computing_fsa() ? &ws_->sol.sx : nullptr
+        );
+        model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
+    } else if (solver_->computing_asa() && !solver_->computing_fsa()) {
+        // for the next event and `xdot_post`; already computed for FSA
+        model_->fdxdt(ws_->sol.t, ws_->sol.x, ws_->sol.dx, ws_->xdot);
+    }
+    // store post-event state
+    if (event_application) {
+        event_application->x_post = ws_->sol.x;
+        event_application->dx_post = ws_->sol.dx;
+        event_application->xdot_post = ws_->xdot;
+        result.discontinuities.back().event_applications.push_back(
+            *std::move(event_application)
+        );
+    }
+
+    // Only Heaviside updates without state changes in between count as
+    // switching back and forth.
+    if (state_changed)
+        std::ranges::fill(ws_->cascade.n_slope_flips, 0);
+}
+
+void EventHandlingSimulator::reinit_solver_after_events() {
     // The explicit trigger timepoints may depend on states that were changed
     // by the event assignments
     if (model_->ne > model_->ne_solver) {
@@ -974,10 +982,10 @@ void EventHandlingSimulator::handle_initial_events(ExpData const* edata) {
         update_heaviside_after_initial_flips(by_slope);
     }
 
-    if (std::ranges::any_of(ws_->trigger_changes, [](int const rf) {
-            return rf == 1;
+    if (std::ranges::any_of(ws_->trigger_changes, [](int const dtrigger) {
+            return dtrigger == 1;
         })) {
-        handle_events(true, edata);
+        handle_events(DiscontinuityKind::initial, edata);
     }
 }
 
@@ -1072,7 +1080,7 @@ void EventHandlingSimulator::record_filled_event_outputs(int const it) {
 }
 
 void EventHandlingSimulator::store_state_at_trigger(
-    bool secondary, bool const initial_event
+    DiscontinuityKind const kind
 ) {
     // `xdot` is needed to compute the jumps in the sensitivities
     if (solver_->get_sensitivity_order() >= SensitivityOrder::first) {
@@ -1082,8 +1090,9 @@ void EventHandlingSimulator::store_state_at_trigger(
     if (solver_->computing_fsa()) {
         // The event time sensitivity is that of the root that triggered the
         // discontinuity. Secondary discontinuities share the event time of the
-        // primary one.
-        if (!secondary && !initial_event) {
+        // preceding primary or initial one.
+        switch (kind) {
+        case DiscontinuityKind::primary: {
             // Transitions false -> true, or, if there are none, any
             // transition, as secondary events may still be triggered.
             int const ie_tau = event_time_root(ws_->h_changes);
@@ -1093,10 +1102,14 @@ void EventHandlingSimulator::store_state_at_trigger(
                     ws_->sol.dx
                 );
             }
+            break;
         }
-        if (initial_event) {
+        case DiscontinuityKind::initial:
             // t0 has no parameter dependency
             std::ranges::fill(ws_->stau, 0.0);
+            break;
+        case DiscontinuityKind::secondary:
+            break;
         }
         // for the event outputs
         result.discontinuities.back().stau = ws_->stau;
@@ -1248,7 +1261,7 @@ bool EventHandlingSimulator::detect_secondary_events() {
         realtype const h_new = above ? 1.0 : 0.0;
         if (h_new != h.at(ie)) {
             // e.g., `x' = piecewise(-1, x > 0, 1)` at `x = 0`
-            if (by_slope && ++ws_->n_slope_flips.at(ie) > 2) {
+            if (by_slope && ++ws_->cascade.n_slope_flips.at(ie) > 2) {
                 throw AmiException(
                     "AMICI is stuck in a discontinuity at time %g, as a "
                     "Heaviside function switches back and forth.",
@@ -1431,10 +1444,10 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
     std::vector<realtype> root_values;
     int first_dropped = -1;
     for (int ie = 0; ie < model_->ne_solver; ++ie) {
-        auto& root_found = ws_->h_changes.at(ie);
-        if (root_found == 0)
+        auto& h_change = ws_->h_changes.at(ie);
+        if (h_change == 0)
             continue;
-        if ((root_found > 0) == (h.at(ie) == 0.0)) {
+        if ((h_change > 0) == (h.at(ie) == 0.0)) {
             // changes the Heaviside variable, unless re-reported
             if (!at_last_discontinuity
                 || ws_->t_root_crossed.at(ie) != ws_->t_last_discontinuity)
@@ -1456,7 +1469,7 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
                 ie, ws_->sol.t
             );
         }
-        root_found = 0;
+        h_change = 0;
     }
 
     // Roots of the events with explicit trigger times. Reset first, as
@@ -1465,11 +1478,11 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
         ws_->h_changes.begin() + model_->ne_solver, ws_->h_changes.end(), 0
     );
     if (ws_->sol.t == t_trigger) {
-        set_explicit_roots_found(t_trigger);
+        set_explicit_h_changes(t_trigger);
     }
     if (first_dropped < 0
         || std::ranges::any_of(
-            ws_->h_changes, [](int const rf) { return rf != 0; }
+            ws_->h_changes, [](int const dh) { return dh != 0; }
         ))
         return true;
 
@@ -1492,9 +1505,7 @@ bool EventHandlingSimulator::collect_roots(realtype const t_trigger) {
     return false;
 }
 
-void EventHandlingSimulator::set_explicit_roots_found(
-    realtype const t_trigger
-) {
+void EventHandlingSimulator::set_explicit_h_changes(realtype const t_trigger) {
     auto const& h = model_->get_model_state().h;
     for (auto const ie : model_->get_explicit_roots().at(t_trigger)) {
         if (t_last_trigger_.at(ie) >= t_trigger) {
@@ -1518,8 +1529,8 @@ bool EventHandlingSimulator::handle_close_trigger_timepoints(
          t_trigger = get_next_trigger_timepoint()) {
         // no roots of the root functions tracked by the solver
         std::ranges::fill(ws_->h_changes, 0);
-        set_explicit_roots_found(t_trigger);
-        handle_events(false, edata);
+        set_explicit_h_changes(t_trigger);
+        handle_events(DiscontinuityKind::primary, edata);
         handled = true;
     }
     return handled;
