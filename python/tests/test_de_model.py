@@ -19,7 +19,7 @@ from amici.testing import skip_on_valgrind
 
 
 def _build_spline_model(*, with_spline_dependent_event: bool):
-    """Build a minimal `DEModel` with a single state and a single spline,
+    """Build a minimal `DEModel` with two states and a single spline,
     optionally with an event whose trigger depends on the spline's value.
 
     Kept intentionally tiny and built via `_build_ode_model` directly (no
@@ -35,6 +35,8 @@ def _build_spline_model(*, with_spline_dependent_event: bool):
         sp2 = 2;
         species x = 1;
         x' = -p1*x + u;
+        species y = 0;
+        J1: -> y; p1*u;
         var u = 0;
         {event_line}
     end
@@ -85,6 +87,17 @@ def test_spline_static_indices_and_substitution():
     assert set(model.sym("sspl")) & w[spline_row].free_symbols == set()
     dwdp_spline_row = model.eq("dwdp")[spline_row, :]
     assert set(model.sym("sspl")) & dwdp_spline_row.free_symbols
+
+    # `d(p1 * u)/d p1 = u` is time-varying
+    spl = set(model.sym("spl"))
+    static_dwdp = set(model.static_indices("dwdp"))
+    spl_entries = [
+        i
+        for i, expr in enumerate(model.sparseeq("dwdp"))
+        if expr.free_symbols & spl
+    ]
+    assert spl_entries
+    assert not static_dwdp & set(spl_entries)
 
 
 @skip_on_valgrind
