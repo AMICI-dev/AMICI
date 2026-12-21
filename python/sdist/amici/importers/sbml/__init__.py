@@ -872,12 +872,24 @@ class SbmlImporter:
         """
 
         # Check for required but unsupported SBML extensions
-        if (
-            self._sbml_doc.getLevel() != 3
-            and hasattr(self.sbml_model, "all_elements_from_plugins")
-            and self.sbml_model.all_elements_from_plugins.getSize()
+        if self._sbml_doc.getLevel() != 3 and hasattr(
+            self.sbml_model, "all_elements_from_plugins"
         ):
-            raise SBMLException("SBML extensions are currently not supported!")
+            # Before Level 3, there is no "required" attribute. libsbml reads
+            #  layout/render annotations into package elements, but those
+            #  don't affect simulation.
+            elements = self.sbml_model.all_elements_from_plugins
+            unsupported = {
+                pkg
+                for i in range(elements.getSize())
+                if (pkg := elements.get(i).getPackageName())
+                not in ("layout", "render")
+            }
+            if unsupported:
+                raise SBMLException(
+                    "SBML extensions are currently not supported: "
+                    + ", ".join(sorted(unsupported))
+                )
 
         if self._sbml_doc.getLevel() == 3:
             # the "required" attribute is only available in SBML Level 3
