@@ -360,10 +360,16 @@ struct PeriodResult {
     /** Discontinuities encountered so far (dimension: dynamic) */
     std::vector<Discontinuity> discs;
 
-    /** simulation states history at timepoints */
+    /**
+     * simulation states history at timepoints (without state sensitivities
+     * with adjoint sensitivity analysis)
+     */
     std::map<realtype, SimulationState> timepoint_states_;
 
-    /** simulation state history at events */
+    /**
+     * simulation state history at events (without state sensitivities with
+     * adjoint sensitivity analysis)
+     */
     std::vector<SimulationState> event_states_;
 
     /** simulation state after initialization*/
@@ -404,7 +410,8 @@ class EventHandlingSimulator {
         : model_(model)
         , solver_(solver)
         , ws_(ws)
-        , dJzdx_(dJzdx) {}
+        , dJzdx_(dJzdx)
+        , store_sx_at_outputs_(!solver->computing_asa()) {}
 
     /**
      * @brief run Run the simulation.
@@ -474,9 +481,10 @@ class EventHandlingSimulator {
     /**
      * @brief Creates a carbon copy of the current simulation state variables
      *
+     * @param include_sx Whether to include the state sensitivities.
      * @return state
      */
-    SimulationState get_simulation_state();
+    SimulationState get_simulation_state(bool include_sx = true);
 
     /** Results for the current simulation period. */
     PeriodResult result;
@@ -718,6 +726,10 @@ class EventHandlingSimulator {
     /** state derivative of event likelihood
      * (dimension nJ x nx_solver x n_max_event x ne, column-major) */
     std::vector<realtype>* dJzdx_ = nullptr;
+
+    /** Whether to store the state sensitivities at output timepoints and
+     * events */
+    bool store_sx_at_outputs_;
 };
 
 /**

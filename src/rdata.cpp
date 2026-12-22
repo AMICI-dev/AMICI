@@ -447,6 +447,7 @@ void ReturnData::get_data_output(
 void ReturnData::get_data_sensis_fsa(
     int it, Model& model, SolutionState const& sol, ExpData const* edata
 ) {
+    Expects(sol.sx.size() == nplist);
     if (!sx.empty()) {
         model.fsx_rdata(
             gsl::span<realtype>(
@@ -541,6 +542,7 @@ void ReturnData::get_filled_event_output(
 
     if (sensi >= SensitivityOrder::first) {
         if (sensi_meth == SensitivityMethod::forward) {
+            Expects(sol.sx.size() == nplist);
             if (!srz.empty())
                 model.get_event_regularization_sensitivity(
                     slice(srz, iroot, nz * nplist), ie, sol.t, sol.x, sol.sx
@@ -566,6 +568,7 @@ void ReturnData::get_event_sensis_fsa(
     int const ie, Model& model, SolutionState const& sol,
     std::vector<realtype> const& stau, ExpData const* edata
 ) {
+    Expects(sol.sx.size() == nplist);
     // Not computed for models without state variables (see
     // `Solver::computing_fsa`).
     std::vector<realtype> const no_stau(stau.empty() ? nplist : 0, 0.0);
