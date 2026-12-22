@@ -216,8 +216,8 @@ environment variables:
      - Purpose
      - Example
    * - ``SWIG``
-     - Path to the :term:`SWIG` executable
-     - ``SWIG=$HOME/bin/swig4.0``
+     - Path to the :term:`SWIG` executable (SWIG>=4.4)
+     - ``SWIG=$HOME/bin/swig``
    * - ``CC``
      - Setting the C(++) compiler
      - ``CC=/usr/bin/g++``

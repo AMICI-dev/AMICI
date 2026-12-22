@@ -1,7 +1,6 @@
 """AMICI-generated module for model model_steadystate_py"""
 
 import sys
-import warnings
 from pathlib import Path
 
 import amici
@@ -17,21 +16,10 @@ if "1.3.0" != amici.__version__:
         "version currently installed."
     )
 
-# prevent segfaults under pytest
-#  see also:
-#  https://github.com/swig/swig/issues/2881
-#  https://github.com/AMICI-dev/AMICI/issues/2565
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        category=DeprecationWarning,
-        message="builtin type .* has no __module__ attribute",
-    )
-
-    model_steadystate_py = amici._module_from_path(
-        "model_steadystate_py.model_steadystate_py",
-        Path(__file__).parent / "model_steadystate_py.py",
-    )
+model_steadystate_py = amici._module_from_path(
+    "model_steadystate_py.model_steadystate_py",
+    Path(__file__).parent / "model_steadystate_py.py",
+)
 
 for var in dir(model_steadystate_py):
     if not var.startswith("_"):
