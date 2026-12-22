@@ -145,6 +145,12 @@ the same timepoint:
   trigger time (SBML ``useValuesFromTriggerTime="true"``), and the ``*_pre``
   state otherwise.
 
+For ODEs, the sensitivities account for the jumps in the right-hand side due
+to the Heaviside updates of the roots that crossed zero before the events are
+applied, each with the event-time sensitivity of its own root. Thus, events
+are evaluated at the right-hand side and the sensitivities after these
+updates.
+
 Right-Hand-Side Removable Discontinuities
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
