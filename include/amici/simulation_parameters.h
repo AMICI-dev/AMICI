@@ -200,7 +200,8 @@ class SimulationParameters {
      * @brief The initial time for pre-equilibration.
      *
      * NAN indicates that it is not set. Then, pre-equilibration starts at
-     * `t_start` (or at the deprecated Model::t0_preeq() if that is set).
+     * the deprecated Model::t0_preeq() if that is set, otherwise at
+     * `t_start`.
      */
     realtype t_start_preeq{NAN};
 
@@ -218,8 +219,9 @@ class SimulationParameters {
      * @brief Duration of pre-simulation.
      *
      * If this is > 0, presimulation will be performed from
-     * (model->t0 - t_presim) to model->t0 using the fixed_parameters in
-     * fixed_parameters_presimulation
+     * `t_start - t_presim` to `t_start` using the fixed parameters in
+     * `fixed_parameters_presimulation`, or, if that is empty, those of the
+     * main simulation.
      */
     realtype t_presim{0.0};
 

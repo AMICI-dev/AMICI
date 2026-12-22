@@ -21,6 +21,18 @@ class ReturnData;
  *
  * Measurements and their noise scales are stored sparsely: for each time
  * point, only those of the observables with a measurement or a noise scale.
+ *
+ * When simulating with an ExpData, its settings take precedence over the
+ * corresponding Model settings as follows:
+ *
+ * - Free parameters, parameter scales, parameter list, fixed parameters,
+ *   initial states, initial state sensitivities, and timepoints: if
+ *   non-empty; otherwise, the Model's settings are used.
+ * - `t_start` and the reinitialization settings: always.
+ * - Pre-equilibration and presimulation are defined only by the ExpData:
+ *   pre-equilibration is performed if `fixed_parameters_pre_equilibration`
+ *   is non-empty, see `t_start_preeq` for its start time. Presimulation is
+ *   performed if `t_presim > 0`, see `t_presim`.
  */
 class ExpData : public SimulationParameters {
 
@@ -93,9 +105,14 @@ class ExpData : public SimulationParameters {
     );
 
     /**
-     * @brief constructor that initializes with Model
+     * @brief Constructor that initializes from the current Model settings.
      *
-     * @param model pointer to model specification object
+     * Copies the dimensions, timepoints, fixed parameters, start time
+     * (Model::t0()) and reinitialization settings of `model`.
+     * Measurements and noise scales are unset; all other settings are left
+     * empty, so that the Model's settings apply at simulation time.
+     *
+     * @param model Model to take the settings from
      */
     explicit ExpData(Model const& model);
 

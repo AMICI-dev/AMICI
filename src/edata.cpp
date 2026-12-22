@@ -65,6 +65,7 @@ ExpData::ExpData(Model const& model)
           model.nytrue, model.nztrue, model.n_max_event(),
           model.get_timepoints(), model.get_fixed_parameters()
       ) {
+    t_start = model.t0();
     reinitialize_fixed_parameter_initial_states
         = model.get_reinitialize_fixed_parameter_initial_states()
           && model.get_reinitialization_state_idxs().empty();

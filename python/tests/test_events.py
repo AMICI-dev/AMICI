@@ -5199,7 +5199,6 @@ def test_time_condition_at_threshold_at_t0(tempdir):
     assert_allclose(rdata.by_id("n_t"), 0, rtol=0, atol=0)
     # The same after a presimulation that already triggered the events at t0
     edata = ExpData(model)
-    edata.t_start = t0
     edata.t_presim = 1.0
     rdata = run_simulation(model, solver, edata)
     assert rdata.status == AMICI_SUCCESS

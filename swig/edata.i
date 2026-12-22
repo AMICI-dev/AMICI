@@ -67,10 +67,14 @@ def _edata_repr(self: "ExpData"):
         if self.fixed_parameters_presimulation:
             tmp += " with custom fixed parameters"
         custom_simulation_settings.append(tmp)
-    if self.reinitialize_fixed_parameter_initial_states and self.reinitialization_state_idxs_sim:
-        custom_simulation_settings.append(f"{len(self.reinitialization_state_idxs_sim)} reinitialized states (simulation)")
-    if self.reinitialize_fixed_parameter_initial_states and self.reinitialization_state_idxs_presim:
-        custom_simulation_settings.append(f"{len(self.reinitialization_state_idxs_presim)} reinitialized states (presimulation)")
+    # If the flag is set, the index lists are ignored.
+    if self.reinitialize_fixed_parameter_initial_states:
+        custom_simulation_settings.append("reinitialization of all fixed parameter-dependent states")
+    else:
+        if self.reinitialization_state_idxs_sim:
+            custom_simulation_settings.append(f"{len(self.reinitialization_state_idxs_sim)} reinitialized states (simulation)")
+        if self.t_presim and self.reinitialization_state_idxs_presim:
+            custom_simulation_settings.append(f"{len(self.reinitialization_state_idxs_presim)} reinitialized states (presimulation)")
     if self.free_parameters:
         custom_simulation_settings.append(f"free parameters")
     if self.x0:
