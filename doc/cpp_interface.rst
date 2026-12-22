@@ -33,10 +33,15 @@ The content of a model source directory looks something like this (given
    generic_model.cpp
    model_steadystate.h
    model_steadystate.cpp
+   model_steadystate_tu0.cpp
 
 These files provide the implementation of a model-specific subclass of
 :cpp:class:`amici::Model`. The ``CMakeLists.txt`` file can be used to build the
 model library using `CMake <https://cmake.org/>`_.
+To reduce compilation time, most source files are not compiled individually,
+but included in ``<model name>_tu<i>.cpp`` files. Therefore, when using a
+different build system, compile only the sources listed in ``SRC_LIST_LIB`` in
+``CMakeLists.txt``, not all ``*.cpp`` files.
 ``main.cpp`` contains a simple scaffold for running a model simulation from C++.
 See next section for more details on these files.
 

@@ -90,36 +90,9 @@ endif()
 
 set(MODEL_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-set(SRC_LIST_LIB Jy.cpp 
-create_splines.cpp 
-dJydsigmay.cpp 
-dJydy.cpp 
-deltaqB.cpp 
-deltasx.cpp 
-deltax.cpp 
-deltaxB.cpp 
-deltaxB_at_trigger.cpp 
-drootdt_total_or_nan.cpp 
-drootdx.cpp 
-dtaudp.cpp 
-dtaudx.cpp 
-dxdotdp_explicit.cpp 
-dxdotdx_explicit.cpp 
-dydx.cpp 
-explicit_roots.cpp 
-generic_model.cpp 
-model_nested_events_py.cpp 
-model_nested_events_py.h 
-root.cpp 
-sigmay.cpp 
-stau.cpp 
-stauB.cpp 
-sx0.cpp 
-x0.cpp 
-x_rdata.cpp 
-x_solver.cpp 
-xdot.cpp 
-y.cpp )
+set(SRC_LIST_LIB generic_model.cpp 
+model_nested_events_py_tu0.cpp 
+model_nested_events_py.h )
 
 add_library(${PROJECT_NAME} ${SRC_LIST_LIB})
 
