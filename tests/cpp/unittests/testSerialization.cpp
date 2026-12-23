@@ -177,10 +177,7 @@ TEST(ModelSerializationTest, ToFile) {
             .lbw = 19
         },
 
-        amici::SimulationParameters(
-            std::vector<realtype>(nk, 0.0), std::vector<realtype>(np, 0.0),
-            std::vector<int>(np, 0)
-        ),
+        std::vector<realtype>(nk, 0.0), std::vector<realtype>(np, 0.0),
         amici::SecondOrderMode::none, std::vector<realtype>(nx, 0.0),
         std::vector<int>(nz, 0),
         {
@@ -192,6 +189,16 @@ TEST(ModelSerializationTest, ToFile) {
             amici::Event("e1", true, true, 1),
         }
     );
+    // non-default settings; t0_preeq stays NaN to cover the NaN path
+    m.set_parameter_scale(amici::ParameterScaling::log10);
+    m.set_free_parameters({0.5});
+    m.set_fixed_parameters({1.5, 2.5});
+    m.set_parameter_list({0});
+    m.set_initial_state({1.0, 2.0, 3.0});
+    m.set_unscaled_initial_state_sensitivities({4.0, 5.0, 6.0});
+    m.set_timepoints({1.0, 2.0});
+    m.set_t0(-1.0);
+    m.set_reinitialization_state_idxs({1});
 
     {
         std::ofstream ofs("sstore.dat");
@@ -208,6 +215,23 @@ TEST(ModelSerializationTest, ToFile) {
         iar& static_cast<amici::Model&>(n);
         // CHECK_TRUE(solver == v);
         ASSERT_EQ(m, n);
+        // operator== would miss fields omitted in both it and the serializer
+        EXPECT_EQ(
+            n.get_parameter_scale(),
+            std::vector<amici::ParameterScaling>{amici::ParameterScaling::log10}
+        );
+        EXPECT_EQ(n.get_free_parameters(), std::vector<realtype>{0.5});
+        EXPECT_NEAR(n.get_unscaled_parameters()[0], std::pow(10.0, 0.5), 1e-15);
+        EXPECT_EQ(n.get_fixed_parameters(), (std::vector<realtype>{1.5, 2.5}));
+        EXPECT_EQ(n.get_parameter_list(), std::vector<int>{0});
+        EXPECT_EQ(
+            n.get_initial_state(), (std::vector<realtype>{1.0, 2.0, 3.0})
+        );
+        EXPECT_TRUE(n.has_custom_initial_state_sensitivities());
+        EXPECT_EQ(n.get_timepoints(), (std::vector<realtype>{1.0, 2.0}));
+        EXPECT_EQ(n.t0(), -1.0);
+        EXPECT_TRUE(std::isnan(n.t0_preeq()));
+        EXPECT_EQ(n.get_reinitialization_state_idxs(), std::vector<int>{1});
     }
 }
 
@@ -252,10 +276,7 @@ TEST(ReturnDataSerializationTest, ToString) {
             .lbw = 19
         },
 
-        amici::SimulationParameters(
-            std::vector<realtype>(nk, 0.0), std::vector<realtype>(np, 0.0),
-            std::vector<int>(np, 0)
-        ),
+        std::vector<realtype>(nk, 0.0), std::vector<realtype>(np, 0.0),
         amici::SecondOrderMode::none, std::vector<realtype>(nx, 0.0),
         std::vector<int>(nz, 0),
         {

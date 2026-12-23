@@ -7,6 +7,7 @@
 #include <numeric>
 #include <sundials/sundials_matrix.h>
 #include <sundials/sundials_nvector.h>
+#include <utility>
 #include <vector>
 
 namespace amici {
@@ -31,7 +32,8 @@ class Model_DAE : public Model {
      * @brief Constructor with model dimensions
      *
      * @param model_dimensions Model dimensions
-     * @param simulation_parameters Simulation parameters
+     * @param fixed_parameters Nominal values of the fixed parameters
+     * @param free_parameters Nominal values of the free parameters
      * @param o2mode second order sensitivity mode
      * @param idlist indexes indicating algebraic components (DAE only)
      * @param z2event mapping of event outputs to events
@@ -39,13 +41,15 @@ class Model_DAE : public Model {
      */
     Model_DAE(
         ModelDimensions const& model_dimensions,
-        SimulationParameters simulation_parameters,
-        SecondOrderMode const o2mode, std::vector<realtype> const& idlist,
-        std::vector<int> const& z2event, std::vector<Event> events = {}
+        std::vector<realtype> fixed_parameters,
+        std::vector<realtype> free_parameters, SecondOrderMode const o2mode,
+        std::vector<realtype> const& idlist, std::vector<int> const& z2event,
+        std::vector<Event> events = {}
     )
         : Model(
-              model_dimensions, simulation_parameters, o2mode, idlist, z2event,
-              events
+              model_dimensions, std::move(fixed_parameters),
+              std::move(free_parameters), o2mode, idlist, z2event,
+              std::move(events)
           ) {
         SUNContext sunctx = derived_state_.sunctx_;
         auto const M_nnz = static_cast<sunindextype>(

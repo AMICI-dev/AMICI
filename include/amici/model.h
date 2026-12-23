@@ -6,7 +6,6 @@
 #include "amici/event.h"
 #include "amici/model_dimensions.h"
 #include "amici/model_state.h"
-#include "amici/simulation_parameters.h"
 #include "amici/splinefunctions.h"
 #include "amici/sundials_matrix_wrapper.h"
 
@@ -115,7 +114,10 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Constructor with model dimensions.
      *
      * @param model_dimensions Model dimensions
-     * @param simulation_parameters Simulation parameters
+     * @param fixed_parameters Nominal values of the fixed parameters
+     * (dimension: `nk`)
+     * @param free_parameters Nominal values of the free parameters
+     * (dimension: `np`)
      * @param o2mode Second order sensitivity mode
      * @param idlist Indexes indicating algebraic components (DAE only)
      * @param z2event Mapping of event outputs to events
@@ -123,7 +125,8 @@ class Model : public AbstractModel, public ModelDimensions {
      */
     Model(
         ModelDimensions const& model_dimensions,
-        SimulationParameters simulation_parameters, SecondOrderMode o2mode,
+        std::vector<realtype> fixed_parameters,
+        std::vector<realtype> free_parameters, SecondOrderMode o2mode,
         std::vector<realtype> idlist, std::vector<int> z2event,
         std::vector<Event> events = {}
     );
@@ -988,8 +991,6 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param state Model state
      */
     void set_model_state(ModelState const& state) {
-        if (gsl::narrow<int>(state.unscaled_parameters.size()) != np())
-            throw AmiException("Mismatch in parameter size");
         if (gsl::narrow<int>(state.fixed_parameters.size()) != nk())
             throw AmiException("Mismatch in fixed parameter size");
         if (gsl::narrow<int>(state.h.size()) != ne)
@@ -1003,8 +1004,7 @@ class Model : public AbstractModel, public ModelDimensions {
                           * static_cast<std::size_t>(np()))
             throw AmiException("Mismatch in conservation law sensitivity size");
         bool const parameters_changed
-            = state.fixed_parameters != state_.fixed_parameters
-              || state.unscaled_parameters != state_.unscaled_parameters;
+            = state.fixed_parameters != state_.fixed_parameters;
         state_ = state;
         if (parameters_changed)
             update_splines();
@@ -1156,7 +1156,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * @brief Set the initial state sensitivities.
      *
      * @param sx0 Vector of initial state sensitivities without chain rule
-     * applied. This could be the read-in from a `model.sx0data` saved to HDF5.
+     * applied.
      */
     void
     set_unscaled_initial_state_sensitivities(std::vector<realtype> const& sx0);
@@ -1737,7 +1737,7 @@ class Model : public AbstractModel, public ModelDimensions {
      * @param xdot_eval Time derivative of the state at `x_eval`
      * @param x_eval State at which the event assignments are evaluated
      * @param state The model state at which the event assignments are
-     * evaluated
+     * evaluated. The free parameters are taken from the model itself.
      */
     void add_state_event_update(
         AmiVector& x, int ie, realtype t, AmiVector const& xdot,
@@ -2925,7 +2925,7 @@ class Model : public AbstractModel, public ModelDimensions {
      */
     [[nodiscard]] realtype* stotal_cl_slice(int ip);
 
-    /** All variables necessary for function evaluation */
+    /** Model state at the current timepoint */
     ModelState state_;
 
     /**
@@ -2942,11 +2942,14 @@ class Model : public AbstractModel, public ModelDimensions {
     /** index indicating to which event an event output belongs (size nz) */
     std::vector<int> z2event_;
 
-    /** state initialization (size nx_solver) */
-    std::vector<realtype> x0data_;
-
-    /** sensitivity initialization (size nx_rdata x nplist, row-major) */
-    std::vector<realtype> sx0data_;
+    /**
+     * Unscaled parameters (dimension: `np`).
+     *
+     * Kept consistent with `ConditionSettings::free_parameters` and
+     * `ConditionSettings::pscale`: setting the parameters updates the unscaled
+     * parameters, setting the parameter scale updates the scaled parameters.
+     */
+    std::vector<realtype> unscaled_parameters_;
 
     /** vector of bools indicating whether state variables are to be assumed to
      * be positive */
@@ -2996,8 +2999,8 @@ class Model : public AbstractModel, public ModelDimensions {
     /** Flag array for DAE equations */
     std::vector<realtype> id_list_;
 
-    /** Simulation parameters, initial state, etc. */
-    SimulationParameters simulation_parameters_;
+    /** Parameters, initial state, timepoints, etc. */
+    ConditionSettings condition_settings_;
 
     /**
      * Mask for state variables that should be checked for steady state

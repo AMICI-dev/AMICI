@@ -60,10 +60,7 @@ class ExpDataTest : public ::testing::Test {
             .ubw = 0,
             .lbw = 0
         },
-        SimulationParameters(
-            std::vector<realtype>(3, 0.0), std::vector<realtype>(1, 0.0),
-            std::vector<int>(2, 1)
-        ),
+        std::vector<realtype>(3, 0.0), std::vector<realtype>(1, 0.0),
         SecondOrderMode::none, std::vector<realtype>(), std::vector<int>(),
         {
             Event("e1", true, true, 1),

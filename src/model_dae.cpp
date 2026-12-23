@@ -49,7 +49,7 @@ void Model_DAE::fJSparse(
         fdxdotdx_explicit_rowvals(derived_state_.dxdotdx_explicit);
         fdxdotdx_explicit(
             derived_state_.dxdotdx_explicit.data(), t,
-            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
+            N_VGetArrayPointerConst(x_pos), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             N_VGetArrayPointerConst(dx), derived_state_.w_.data()
         );
@@ -108,7 +108,7 @@ void Model_DAE::froot(
     fw(t, N_VGetArrayPointerConst(x_pos));
     froot(
         root.data(), t, N_VGetArrayPointerConst(x_pos),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), derived_state_.w_.data(), state_.total_cl.data()
     );
 }
@@ -127,7 +127,7 @@ void Model_DAE::fxdot(
     N_VConst(0.0, xdot);
     fxdot(
         N_VGetArrayPointer(xdot), t, N_VGetArrayPointerConst(x_pos),
-        state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+        unscaled_parameters_.data(), state_.fixed_parameters.data(),
         state_.h.data(), N_VGetArrayPointerConst(dx), derived_state_.w_.data()
     );
 }
@@ -168,7 +168,7 @@ void Model_DAE::fdxdotdw(
         fdxdotdw_rowvals(derived_state_.dxdotdw_);
         fdxdotdw(
             derived_state_.dxdotdw_.data(), t, N_VGetArrayPointerConst(x_pos),
-            state_.unscaled_parameters.data(), state_.fixed_parameters.data(),
+            unscaled_parameters_.data(), state_.fixed_parameters.data(),
             state_.h.data(), N_VGetArrayPointerConst(dx),
             derived_state_.w_.data()
         );
@@ -184,7 +184,7 @@ void Model_DAE::fdxdotdp_explicit(
         fdxdotdp_explicit_rowvals(derived_state_.dxdotdp_explicit);
         fdxdotdp_explicit(
             derived_state_.dxdotdp_explicit.data(), t,
-            N_VGetArrayPointerConst(x_pos), state_.unscaled_parameters.data(),
+            N_VGetArrayPointerConst(x_pos), unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             N_VGetArrayPointerConst(dx), derived_state_.w_.data()
         );
@@ -357,7 +357,7 @@ void Model_DAE::project_algebraic_objective_derivatives(
     fdxdotdp(t, x.get_nvector(), zero.get_nvector());
     correction.assign(nplist(), 0.0);
     derived_state_.dxdotdp_full.multiply(
-        correction, mu_full, state_.plist, true
+        correction, mu_full, get_parameter_list(), true
     );
     for (int ip = 0; ip < nplist(); ++ip)
         dJydp[ip * nJ] -= correction[ip];
@@ -431,7 +431,7 @@ void Model_DAE::fdxdotdt(
 
     dxdotdt.zero();
     fdxdotdt_explicit(
-        dxdotdt.data(), t, x_data, state_.unscaled_parameters.data(),
+        dxdotdt.data(), t, x_data, unscaled_parameters_.data(),
         state_.fixed_parameters.data(), state_.h.data(), zero.data(),
         derived_state_.w_.data()
     );
@@ -441,7 +441,7 @@ void Model_DAE::fdxdotdt(
         std::vector<realtype> dwdt_k(nw, 0.0);
         auto const dspl = spline_time_derivatives(t);
         fdwdt(
-            dwdt_k.data(), t, x_data, state_.unscaled_parameters.data(),
+            dwdt_k.data(), t, x_data, unscaled_parameters_.data(),
             state_.fixed_parameters.data(), state_.h.data(),
             derived_state_.w_.data(), state_.total_cl.data(),
             derived_state_.spl_.data(), dspl.data()
@@ -701,7 +701,9 @@ void Model_DAE::fqBdot(
     fdwdp_partial(t, N_VGetArrayPointerConst(x_pos), true);
 
     fdxdotdp_explicit(t, x_pos, dx);
-    derived_state_.dxdotdp_explicit.multiply(qBdot, xB, state_.plist, true);
+    derived_state_.dxdotdp_explicit.multiply(
+        qBdot, xB, get_parameter_list(), true
+    );
 
     if (nw > 0 && ndwdp > 0) {
         fdxdotdw(t, x_pos, dx);

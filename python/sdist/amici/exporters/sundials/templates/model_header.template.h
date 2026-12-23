@@ -174,10 +174,8 @@ class Model_TPL_MODELNAME : public amici::Model_TPL_MODEL_TYPE_UPPER {
                   .w_recursion_depth = TPL_W_RECURSION_DEPTH,
                   .w_recursion_depth_dynamic = TPL_W_RECURSION_DEPTH_DYNAMIC,
               },
-              amici::SimulationParameters(
-                  std::vector<realtype>{TPL_FIXED_PARAMETERS}, // fixedParameters
-                  std::vector<realtype>{TPL_FREE_PARAMETERS}        // free parameters
-              ),
+              std::vector<realtype>{TPL_FIXED_PARAMETERS}, // fixed parameters
+              std::vector<realtype>{TPL_FREE_PARAMETERS},  // free parameters
               TPL_O2MODE,                                  // o2mode
               std::vector<realtype>{TPL_ID},   // idlist
               std::vector<int>{TPL_Z2EVENT},               // z2events
