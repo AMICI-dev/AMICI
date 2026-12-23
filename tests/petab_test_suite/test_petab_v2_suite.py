@@ -36,6 +36,12 @@ jax.config.update("jax_enable_x64", True)
 )
 def test_case(case, model_type, version, jax):
     """Wrapper for _test_case for handling test outcomes"""
+    if jax and model_type == "sbml" and petabtests.test_id_str(case) == "0045":
+        # ValueError: Experiment 'e_override' has no preequilibration period.
+        pytest.skip(
+            "The JAX backend does not support problems that combine "
+            "experiments with and without preequilibration."
+        )
     try:
         _test_case(case, model_type, version, jax)
     except Exception as e:

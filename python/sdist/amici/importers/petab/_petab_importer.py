@@ -36,7 +36,10 @@ from amici.importers.utils import (
 )
 from amici.logging import get_logger
 
-from .v1._sbml_import import _add_global_parameter
+from .v1._sbml_import import (
+    _add_global_parameter,
+    _remove_parameter_initial_assignments,
+)
 
 if TYPE_CHECKING:
     import pysb
@@ -396,6 +399,23 @@ class PetabImporter:
                     "parameters appear in the conditions table. "
                 )
         self.petab_problem = exp_event_conv.convert()
+
+        # Parameter table values replace initial assignments.
+        #  Condition targets were already handled by the converter.
+        # TODO: with libpetab>=0.12.0, use
+        #  `petab.v2.sbml.get_replaced_initial_assignment_targets`
+        model_ids = {
+            m.petab_id: m.model_id
+            for m in self.petab_problem.mappings
+            if m.model_id is not None
+        }
+        _remove_parameter_initial_assignments(
+            self.petab_problem.model.sbml_model,
+            {
+                model_ids.get(p.id, p.id): p.nominal_value
+                for p in self.petab_problem.parameters
+            },
+        )
         for experiment in self.petab_problem.experiments:
             if len(experiment.periods) > 2:
                 # This should never happen due to the conversion above
