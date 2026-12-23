@@ -29,6 +29,7 @@ from amici.sim.sundials import (
     ExpDataView,
     IDASolver,
     IntVector,
+    LinearSolver,
     ModelPtr,
     ParameterScaling,
     RDataReporting,
@@ -1080,6 +1081,33 @@ def test_reporting_mode_obs_llh(sbml_example_presimulation_module):
                 assert rdata.ssigmay is None
                 assert rdata.sllh.size > 0
                 assert not np.isnan(rdata.sllh).any()
+
+
+def test_set_state_ordering_after_simulation(
+    sbml_example_presimulation_module,
+):
+    """The KLU state ordering can be changed on a solver that was used."""
+    model = sbml_example_presimulation_module.get_model()
+    model.set_timepoints([0.0, 1.0])
+    edata = ExpData(model)
+    solver = model.create_solver()
+    solver.set_linear_solver(LinearSolver.KLU)
+    ordering = solver.get_state_ordering()
+
+    # no backward linear solver
+    assert run_simulation(model, solver).status == AMICI_SUCCESS
+    solver.set_state_ordering(ordering + 1)
+
+    # a non-KLU backward linear solver left over from an adjoint simulation
+    solver.set_linear_solver(LinearSolver.dense)
+    solver.set_sensitivity_order(SensitivityOrder.first)
+    solver.set_sensitivity_method(SensitivityMethod.adjoint)
+    assert run_simulation(model, solver, edata).status == AMICI_SUCCESS
+    solver.set_sensitivity_method(SensitivityMethod.none)
+    solver.set_linear_solver(LinearSolver.KLU)
+    assert run_simulation(model, solver).status == AMICI_SUCCESS
+    solver.set_state_ordering(ordering)
+    assert solver.get_state_ordering() == ordering
 
 
 @skip_on_valgrind

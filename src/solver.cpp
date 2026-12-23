@@ -1203,10 +1203,14 @@ int Solver::get_state_ordering() const { return ordering_; }
 void Solver::set_state_ordering(int ordering) {
     ordering_ = ordering;
     if (solver_memory_ && linsol_ == LinearSolver::KLU) {
-        auto klu = dynamic_cast<SUNLinSolKLU*>(linear_solver_.get());
-        klu->set_ordering(static_cast<SUNLinSolKLU::StateOrdering>(ordering));
-        klu = dynamic_cast<SUNLinSolKLU*>(linear_solver_B_.get());
-        klu->set_ordering(static_cast<SUNLinSolKLU::StateOrdering>(ordering));
+        auto const klu_ordering
+            = static_cast<SUNLinSolKLU::StateOrdering>(ordering);
+        if (auto* klu = dynamic_cast<SUNLinSolKLU*>(linear_solver_.get()))
+            klu->set_ordering(klu_ordering);
+        // The backward linear solver only exists after an adjoint simulation,
+        // which may have used a different linear solver.
+        if (auto* klu = dynamic_cast<SUNLinSolKLU*>(linear_solver_B_.get()))
+            klu->set_ordering(klu_ordering);
     }
 #ifdef SUNDIALS_SUPERLUMT
     if (solverMemory && linsol == LinearSolver::SuperLUMT) {
