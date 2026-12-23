@@ -228,7 +228,7 @@ void EventHandlingSimulator::run(
         for (auto j = it_ - 1; j >= 0 && timepoints[j] >= ws_->sol.t; --j) {
             if (auto const tp = result.timepoint_states_.find(timepoints[j]);
                 tp != result.timepoint_states_.end()) {
-                tp->second = get_simulation_state();
+                tp->second = get_simulation_state(store_sx_at_outputs_);
             }
         }
     };
@@ -1014,10 +1014,13 @@ void EventHandlingSimulator::update_heaviside_after_initial_flips(
 void EventHandlingSimulator::store_event(ExpData const* edata) {
     if (get_root_counter() < get_event_counter()) {
         // update stored state (sensi)
-        result.event_states_.at(get_root_counter()) = get_simulation_state();
+        result.event_states_.at(get_root_counter())
+            = get_simulation_state(store_sx_at_outputs_);
     } else {
         // add stored state (sensi)
-        result.event_states_.push_back(get_simulation_state());
+        result.event_states_.push_back(
+            get_simulation_state(store_sx_at_outputs_)
+        );
     }
 
     // EVENT OUTPUT
@@ -1536,7 +1539,9 @@ void EventHandlingSimulator::handle_datapoint(realtype t) {
     // We only store the simulation state if it's not the initial state, as the
     // initial state is stored anyway, and we want to avoid storing it twice
     if (t != t0_ && !result.timepoint_states_.contains(t))
-        result.timepoint_states_.emplace(t, get_simulation_state());
+        result.timepoint_states_.emplace(
+            t, get_simulation_state(store_sx_at_outputs_)
+        );
 }
 
 std::vector<realtype>
@@ -1589,8 +1594,16 @@ ForwardProblem::get_adjoint_updates(Model& model, ExpData const& edata) {
     return dJydx;
 }
 
-SimulationState EventHandlingSimulator::get_simulation_state() {
-    return {.sol = ws_->sol, .mod = model_->get_model_state()};
+SimulationState
+EventHandlingSimulator::get_simulation_state(bool const include_sx) {
+    if (include_sx)
+        return {.sol = ws_->sol, .mod = model_->get_model_state()};
+
+    SimulationState state{.sol = {}, .mod = model_->get_model_state()};
+    state.sol.t = ws_->sol.t;
+    state.sol.x = ws_->sol.x;
+    state.sol.dx = ws_->sol.dx;
+    return state;
 }
 
 std::vector<int>
