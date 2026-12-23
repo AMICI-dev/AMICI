@@ -4,6 +4,7 @@
 #include <amici/defines.h>
 #include <amici/model_state.h>
 #include <amici/newton_solver.h>
+#include <amici/steady_state_options.h>
 #include <amici/vector.h>
 
 namespace amici {
@@ -86,22 +87,18 @@ class WRMSComputer {
  */
 class NewtonsMethod {
   public:
-    /**b
+    /**
      * @brief Constructor.
-     * @param model Number of solver states (nx_solver).
+     * @param model Model instance.
+     * @param sunctx A SUNDIALS context for the NVector.
      * @param solver NewtonSolver instance to compute the Newton step.
      * Expected to be correctly initialized.
-     * @param sunctx A SUNDIALS context for the NVector.
-     * @param max_steps
-     * @param damping_factor_mode
-     * @param damping_factor_lower_bound
-     * @param check_delta
+     * @param options Steady-state options (only the Newton settings and
+     * `newton_step_check` are used).
      */
     NewtonsMethod(
         gsl::not_null<Model*> model, SUNContext sunctx,
-        gsl::not_null<NewtonSolver*> solver,
-        NewtonDampingFactorMode damping_factor_mode,
-        realtype damping_factor_lower_bound, int max_steps, bool check_delta
+        gsl::not_null<NewtonSolver*> solver, SteadyStateOptions const& options
     );
 
     /**

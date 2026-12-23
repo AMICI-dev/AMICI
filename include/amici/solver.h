@@ -5,6 +5,7 @@
 #include "amici/logging.h"
 #include "amici/misc.h"
 #include "amici/model_state.h"
+#include "amici/steady_state_options.h"
 #include "amici/sundials_linsol_wrapper.h"
 #include "amici/vector.h"
 
@@ -506,34 +507,35 @@ class Solver {
     void set_absolute_tolerance_quadratures(double atol);
 
     /**
-     * @brief returns the steady state simulation tolerance factor.
+     * @brief Returns the steady-state tolerance factor.
      *
-     * Steady state simulation tolerances are the product of the simulation
-     * tolerances and this factor, unless manually set with
-     * `set_relative_tolerance_steady_state()` /
-     * `set_absolute_tolerance_steady_state()`.
+     * Unless set explicitly, the tolerances for the steady-state convergence
+     * check (see set_absolute_tolerance_steady_state()) are the integration
+     * tolerances times this factor.
      *
-     * @return steady state simulation tolerance factor
+     * @return steady-state tolerance factor
      */
     double get_steady_state_tolerance_factor() const;
 
     /**
-     * @brief set the steady state simulation tolerance factor.
+     * @brief Sets the steady-state tolerance factor.
      *
-     * Steady state simulation tolerances are the product of the simulation
-     * tolerances and this factor, unless manually set with
-     * `set_relative_tolerance_steady_state()` /
-     * `set_absolute_tolerance_steady_state()`.
+     * Unless set explicitly, the tolerances for the steady-state convergence
+     * check (see set_absolute_tolerance_steady_state()) are the integration
+     * tolerances times this factor.
      *
      * @param factor tolerance factor (finite non-negative number)
      */
     void set_steady_state_tolerance_factor(double factor);
 
     /**
-     * @brief returns the relative tolerance for the steady state problem
+     * @brief Returns the relative tolerance for the steady-state convergence
+     * check.
      *
-     * @return relative tolerance. If not set, the forward relative tolerance
-     * times the steady-state tolerance factor.
+     * See set_absolute_tolerance_steady_state().
+     *
+     * @return relative tolerance. If not set, the relative integration
+     * tolerance times the steady-state tolerance factor.
      */
     double get_relative_tolerance_steady_state() const;
 
@@ -546,19 +548,25 @@ class Solver {
     double get_relative_tolerance_steady_state_raw() const;
 
     /**
-     * @brief sets the relative tolerance for the steady state problem
+     * @brief Sets the relative tolerance for the steady-state convergence
+     * check.
+     *
+     * See set_absolute_tolerance_steady_state().
      *
      * @param rtol relative tolerance (finite non-negative number), or NaN to
-     * use the forward relative tolerance times the steady-state tolerance
+     * use the relative integration tolerance times the steady-state tolerance
      * factor
      */
     void set_relative_tolerance_steady_state(double rtol);
 
     /**
-     * @brief returns the absolute tolerance for the steady state problem
+     * @brief Returns the absolute tolerance for the steady-state convergence
+     * check.
      *
-     * @return absolute tolerance. If not set, the forward absolute tolerance
-     * times the steady-state tolerance factor.
+     * See set_absolute_tolerance_steady_state().
+     *
+     * @return absolute tolerance. If not set, the absolute integration
+     * tolerance times the steady-state tolerance factor.
      */
     double get_absolute_tolerance_steady_state() const;
 
@@ -571,42 +579,57 @@ class Solver {
     double get_absolute_tolerance_steady_state_raw() const;
 
     /**
-     * @brief sets the absolute tolerance for the steady state problem
+     * @brief Sets the absolute tolerance for the steady-state convergence
+     * check.
+     *
+     * Steady state is considered reached when the weighted root-mean-square
+     * norm of the time derivative of the state (or of the Newton step, see
+     * set_newton_step_steady_state_check()) is below 1, with weights
+     * 1 / (atol + rtol * abs(x_i)) for state x_i; states can be excluded via
+     * Model::set_steadystate_mask(). This applies to both
+     * simulation and Newton's method. These tolerances do not affect the
+     * integration itself, and are not used for the backward steady-state
+     * computation in adjoint sensitivity analysis.
      *
      * @param atol absolute tolerance (finite non-negative number), or NaN to
-     * use the forward absolute tolerance times the steady-state tolerance
+     * use the absolute integration tolerance times the steady-state tolerance
      * factor
      */
     void set_absolute_tolerance_steady_state(double atol);
 
     /**
-     * @brief returns the steady state sensitivity simulation tolerance factor.
+     * @brief Returns the steady-state sensitivity tolerance factor.
      *
-     * Steady state sensitivity simulation tolerances are the product of the
-     * simulation tolerances and this factor, unless manually set
-     * with `set_{absolute,relative}_tolerance_steady_state_sensi()`.
+     * Unless set explicitly, the tolerances for the steady-state convergence
+     * check of the state sensitivities (see
+     * set_absolute_tolerance_steady_state_sensi()) are the integration
+     * tolerances for the states times this factor.
      *
-     * @return steady state simulation tolerance factor
+     * @return steady-state sensitivity tolerance factor
      */
     double get_steady_state_sensi_tolerance_factor() const;
 
     /**
-     * @brief set the steady state sensitivity simulation tolerance factor.
+     * @brief Sets the steady-state sensitivity tolerance factor.
      *
-     * Steady state sensitivity simulation tolerances are the product of the
-     * simulation tolerances and this factor, unless manually set
-     * with `set_{absolute,relative}_tolerance_steady_state_sensi()`.
+     * Unless set explicitly, the tolerances for the steady-state convergence
+     * check of the state sensitivities (see
+     * set_absolute_tolerance_steady_state_sensi()) are the integration
+     * tolerances for the states times this factor.
      *
      * @param factor tolerance factor (finite non-negative number)
      */
     void set_steady_state_sensi_tolerance_factor(double factor);
 
     /**
-     * @brief returns the relative tolerance for the sensitivities of the
-     * steady state problem
+     * @brief Returns the relative tolerance for the steady-state convergence
+     * check of the state sensitivities.
      *
-     * @return relative tolerance. If not set, the forward relative tolerance
-     * times the steady-state sensitivity tolerance factor.
+     * See set_absolute_tolerance_steady_state_sensi().
+     *
+     * @return relative tolerance. If not set, the relative integration
+     * tolerance for the states times the steady-state sensitivity tolerance
+     * factor.
      */
     double get_relative_tolerance_steady_state_sensi() const;
 
@@ -619,21 +642,26 @@ class Solver {
     double get_relative_tolerance_steady_state_sensi_raw() const;
 
     /**
-     * @brief sets the relative tolerance for the sensitivities of the
-     * steady state problem
+     * @brief Sets the relative tolerance for the steady-state convergence
+     * check of the state sensitivities.
+     *
+     * See set_absolute_tolerance_steady_state_sensi().
      *
      * @param rtol relative tolerance (finite non-negative number), or NaN to
-     * use the forward relative tolerance times the steady-state sensitivity
-     * tolerance factor
+     * use the relative integration tolerance for the states times the
+     * steady-state sensitivity tolerance factor
      */
     void set_relative_tolerance_steady_state_sensi(double rtol);
 
     /**
-     * @brief returns the absolute tolerance for the sensitivities of the
-     * steady state problem
+     * @brief Returns the absolute tolerance for the steady-state convergence
+     * check of the state sensitivities.
      *
-     * @return absolute tolerance. If not set, the forward absolute tolerance
-     * times the steady-state sensitivity tolerance factor.
+     * See set_absolute_tolerance_steady_state_sensi().
+     *
+     * @return absolute tolerance. If not set, the absolute integration
+     * tolerance for the states times the steady-state sensitivity tolerance
+     * factor.
      */
     double get_absolute_tolerance_steady_state_sensi() const;
 
@@ -646,12 +674,19 @@ class Solver {
     double get_absolute_tolerance_steady_state_sensi_raw() const;
 
     /**
-     * @brief sets the absolute tolerance for the sensitivities of the
-     * steady state problem
+     * @brief Sets the absolute tolerance for the steady-state convergence
+     * check of the state sensitivities.
+     *
+     * If forward sensitivities are integrated during a steady-state
+     * simulation and set_sensi_steady_state_check() is enabled, steady state
+     * additionally requires the criterion described in
+     * set_absolute_tolerance_steady_state() to hold for each state
+     * sensitivity, with weights based on these tolerances and the
+     * sensitivities.
      *
      * @param atol absolute tolerance (finite non-negative number), or NaN to
-     * use the forward absolute tolerance times the steady-state sensitivity
-     * tolerance factor
+     * use the absolute integration tolerance for the states times the
+     * steady-state sensitivity tolerance factor
      */
     void set_absolute_tolerance_steady_state_sensi(double atol);
 
@@ -1201,50 +1236,75 @@ class Solver {
     std::vector<int> const& get_last_order() const { return order_; }
 
     /**
-     * @brief Returns how convergence checks for steadystate computation are
-     * performed.
+     * @brief Returns whether the steady-state convergence check uses the
+     * Newton step.
      *
-     * If activated, convergence checks are limited to every 25 steps
-     * in the simulation solver to limit performance impact.
+     * See set_newton_step_steady_state_check().
      *
-     * @return boolean flag indicating newton step (true) or the right hand side
-     * (false)
+     * @return `true` for the Newton step, `false` for the time derivative
      */
     bool get_newton_step_steady_state_check() const {
-        return newton_step_steadystate_conv_;
+        return ss_options_.newton_step_check;
     }
 
     /**
-     * @brief Returns how convergence checks for steadystate computation are
-     * performed.
+     * @brief Returns whether the steady-state convergence check includes the
+     * state sensitivities.
      *
-     * @return boolean flag indicating state and sensitivity equations (true) or
-     * only state variables (false).
+     * See set_sensi_steady_state_check().
+     *
+     * @return `true` for states and sensitivities, `false` for states only
      */
     bool get_sensi_steady_state_check() const {
-        return check_sensi_steadystate_conv_;
+        return ss_options_.sensi_check;
     }
 
     /**
-     * @brief Sets how convergence checks for steadystate computation are
-     * performed.
+     * @brief Sets whether the steady-state convergence check uses the Newton
+     * step.
      *
-     * @param flag boolean flag to pick newton step (true) or the right hand
-     * side (false, default)
+     * By default, steady state is considered reached when the weighted norm
+     * of the time derivative of the state (and of the sensitivities, see
+     * set_sensi_steady_state_check()) falls below 1. Alternatively, the
+     * Newton step, i.e., the estimated distance to the steady state, can be
+     * used instead of the time derivative. Computing the Newton step requires
+     * solving a linear system, so during simulation, convergence is then
+     * checked less often than after every integration step. Not supported
+     * for the backward steady-state computation in adjoint sensitivity
+     * analysis.
+     *
+     * @param flag `true` for the Newton step, `false` (default) for the time
+     * derivative
      */
     void set_newton_step_steady_state_check(bool const flag) {
-        newton_step_steadystate_conv_ = flag;
+        ss_options_.newton_step_check = flag;
     }
 
     /**
-     * @brief Sets for which variables convergence checks for steadystate
-     * computation are performed.
+     * @brief Sets whether the steady-state convergence check includes the
+     * state sensitivities.
      *
-     * @param flag boolean flag to pick state and sensitivity equations (true,
-     * default) or only state variables (false).
+     * Only relevant if forward sensitivities are integrated during a
+     * steady-state simulation. See
+     * set_absolute_tolerance_steady_state_sensi().
+     *
+     * @param flag `true` (default) for states and sensitivities, `false` for
+     * states only
      */
     void set_sensi_steady_state_check(bool const flag) {
-        check_sensi_steadystate_conv_ = flag;
+        ss_options_.sensi_check = flag;
+    }
+
+    /**
+     * @brief Get the options for the steady-state computation.
+     *
+     * Unset steady-state tolerances are derived from this solver's
+     * integration tolerances, see SteadyStateOptions::get_atol.
+     *
+     * @return Steady-state options
+     */
+    [[nodiscard]] SteadyStateOptions const& get_steady_state_options() const {
+        return ss_options_;
     }
 
     /**
@@ -2368,16 +2428,8 @@ class Solver {
     /** state ordering */
     int ordering_{static_cast<int>(SUNLinSolKLU::StateOrdering::AMD)};
 
-    /** maximum number of allowed Newton steps for steady state computation */
-    long int newton_maxsteps_{0L};
-
-    /** Damping factor state used int the Newton method */
-    NewtonDampingFactorMode newton_damping_factor_mode_{
-        NewtonDampingFactorMode::on
-    };
-
-    /** Lower bound of the damping factor. */
-    realtype newton_damping_factor_lower_bound_{1e-8};
+    /** options for the steady-state computation */
+    SteadyStateOptions ss_options_;
 
     /** linear solver specification */
     LinearSolver linsol_{LinearSolver::KLU};
@@ -2406,32 +2458,7 @@ class Solver {
     /** relative tolerances for backward quadratures */
     realtype quad_rtol_{1e-8};
 
-    /** steady state simulation tolerance factor */
-    realtype ss_tol_factor_{1e2};
-
-    /** absolute tolerances for steadystate computation */
-    realtype ss_atol_{NAN};
-
-    /** relative tolerances for steadystate computation */
-    realtype ss_rtol_{NAN};
-
-    /** steady state sensitivity simulation tolerance factor */
-    realtype ss_tol_sensi_factor_{1e2};
-
-    /** absolute tolerances for steadystate sensitivity computation */
-    realtype ss_atol_sensi_{NAN};
-
-    /** relative tolerances for steadystate sensitivity computation */
-    realtype ss_rtol_sensi_{NAN};
-
     RDataReporting rdata_mode_{RDataReporting::full};
-
-    /** whether newton step should be used for convergence steps */
-    bool newton_step_steadystate_conv_{false};
-
-    /** whether sensitivities should be checked for convergence to steadystate
-     */
-    bool check_sensi_steadystate_conv_{true};
 
     /** Maximum number of nonlinear solver iterations permitted per step */
     int max_nonlin_iters_{3};

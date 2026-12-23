@@ -43,6 +43,16 @@ void check_tolerance(
     );
 }
 
+/** Set an optional tolerance, with NaN meaning "not set". */
+void set_optional_tolerance(
+    std::optional<realtype>& target, double const value
+) {
+    if (isnan(value))
+        target.reset();
+    else
+        target = static_cast<realtype>(value);
+}
+
 /** Equality comparison treating NaN ("not set") as equal to NaN. */
 bool equal_or_both_nan(realtype const a, realtype const b) {
     return a == b || (isnan(a) && isnan(b));
@@ -106,11 +116,7 @@ Solver::Solver(Solver const& other)
     , sensi_meth_preeq_(other.sensi_meth_preeq_)
     , stldet_(other.stldet_)
     , ordering_(other.ordering_)
-    , newton_maxsteps_(other.newton_maxsteps_)
-    , newton_damping_factor_mode_(other.newton_damping_factor_mode_)
-    , newton_damping_factor_lower_bound_(
-          other.newton_damping_factor_lower_bound_
-      )
+    , ss_options_(other.ss_options_)
     , linsol_(other.linsol_)
     , atol_(other.atol_)
     , rtol_(other.rtol_)
@@ -120,15 +126,7 @@ Solver::Solver(Solver const& other)
     , rtolB_(other.rtolB_)
     , quad_atol_(other.quad_atol_)
     , quad_rtol_(other.quad_rtol_)
-    , ss_tol_factor_(other.ss_tol_factor_)
-    , ss_atol_(other.ss_atol_)
-    , ss_rtol_(other.ss_rtol_)
-    , ss_tol_sensi_factor_(other.ss_tol_sensi_factor_)
-    , ss_atol_sensi_(other.ss_atol_sensi_)
-    , ss_rtol_sensi_(other.ss_rtol_sensi_)
     , rdata_mode_(other.rdata_mode_)
-    , newton_step_steadystate_conv_(other.newton_step_steadystate_conv_)
-    , check_sensi_steadystate_conv_(other.check_sensi_steadystate_conv_)
     , max_nonlin_iters_(other.max_nonlin_iters_)
     , max_conv_fails_(other.max_conv_fails_)
     , max_step_size_(other.max_step_size_)
@@ -662,31 +660,17 @@ bool operator==(Solver const& a, Solver const& b) {
 
     return (a.interp_type_ == b.interp_type_) && (a.lmm_ == b.lmm_)
            && (a.iter_ == b.iter_) && (a.stldet_ == b.stldet_)
-           && (a.ordering_ == b.ordering_)
-           && (a.newton_maxsteps_ == b.newton_maxsteps_)
-           && (a.newton_damping_factor_mode_ == b.newton_damping_factor_mode_)
-           && (a.newton_damping_factor_lower_bound_
-               == b.newton_damping_factor_lower_bound_)
+           && (a.ordering_ == b.ordering_) && (a.ss_options_ == b.ss_options_)
            && (a.ism_ == b.ism_) && (a.linsol_ == b.linsol_)
            && (a.atol_ == b.atol_) && (a.rtol_ == b.rtol_)
            && (a.maxsteps_ == b.maxsteps_) && (a.maxstepsB_ == b.maxstepsB_)
            && (a.quad_atol_ == b.quad_atol_) && (a.quad_rtol_ == b.quad_rtol_)
            && (a.maxtime_ == b.maxtime_)
-           && (a.ss_tol_factor_ == b.ss_tol_factor_)
-           && equal_or_both_nan(a.ss_atol_, b.ss_atol_)
-           && equal_or_both_nan(a.ss_rtol_, b.ss_rtol_)
-           && (a.ss_tol_sensi_factor_ == b.ss_tol_sensi_factor_)
-           && equal_or_both_nan(a.ss_atol_sensi_, b.ss_atol_sensi_)
-           && equal_or_both_nan(a.ss_rtol_sensi_, b.ss_rtol_sensi_)
            && equal_or_both_nan(a.rtol_fsa_, b.rtol_fsa_)
            && equal_or_both_nan(a.atol_fsa_, b.atol_fsa_)
            && equal_or_both_nan(a.rtolB_, b.rtolB_)
            && equal_or_both_nan(a.atolB_, b.atolB_) && (a.sensi_ == b.sensi_)
            && (a.sensi_meth_ == b.sensi_meth_)
-           && (a.newton_step_steadystate_conv_
-               == b.newton_step_steadystate_conv_)
-           && (a.check_sensi_steadystate_conv_
-               == b.check_sensi_steadystate_conv_)
            && (a.rdata_mode_ == b.rdata_mode_)
            && (a.max_conv_fails_ == b.max_conv_fails_)
            && (a.max_nonlin_iters_ == b.max_nonlin_iters_)
@@ -862,32 +846,34 @@ void Solver::set_max_step_size(realtype max_step_size) {
 
 realtype Solver::get_max_step_size() const { return max_step_size_; }
 
-int Solver::get_newton_max_steps() const { return newton_maxsteps_; }
+int Solver::get_newton_max_steps() const {
+    return ss_options_.newton_max_steps;
+}
 
 void Solver::set_newton_max_steps(int const newton_maxsteps) {
     if (newton_maxsteps < 0)
         throw AmiException("newton_maxsteps must be a non-negative number");
-    newton_maxsteps_ = newton_maxsteps;
+    ss_options_.newton_max_steps = newton_maxsteps;
 }
 
 NewtonDampingFactorMode Solver::get_newton_damping_factor_mode() const {
-    return newton_damping_factor_mode_;
+    return ss_options_.newton_damping_factor_mode;
 }
 
 void Solver::set_newton_damping_factor_mode(
     NewtonDampingFactorMode dampingFactorMode
 ) {
-    newton_damping_factor_mode_ = dampingFactorMode;
+    ss_options_.newton_damping_factor_mode = dampingFactorMode;
 }
 
 double Solver::get_newton_damping_factor_lower_bound() const {
-    return newton_damping_factor_lower_bound_;
+    return ss_options_.newton_damping_factor_lower_bound;
 }
 
 void Solver::set_newton_damping_factor_lower_bound(
     double const dampingFactorLowerBound
 ) {
-    newton_damping_factor_lower_bound_ = dampingFactorLowerBound;
+    ss_options_.newton_damping_factor_lower_bound = dampingFactorLowerBound;
 }
 
 SensitivityOrder Solver::get_sensitivity_order() const { return sensi_; }
@@ -1038,49 +1024,45 @@ void Solver::set_absolute_tolerance_quadratures(double const atol) {
 }
 
 double Solver::get_steady_state_tolerance_factor() const {
-    return static_cast<double>(ss_tol_factor_);
+    return static_cast<double>(ss_options_.tol_factor);
 }
 
 void Solver::set_steady_state_tolerance_factor(double const factor) {
     check_tolerance(factor, "ss_tol_factor", false);
 
-    ss_tol_factor_ = static_cast<realtype>(factor);
+    ss_options_.tol_factor = static_cast<realtype>(factor);
 }
 
 double Solver::get_relative_tolerance_steady_state() const {
-    return static_cast<double>(
-        isnan(ss_rtol_) ? rtol_ * ss_tol_factor_ : ss_rtol_
-    );
+    return static_cast<double>(ss_options_.get_rtol(rtol_));
 }
 
 double Solver::get_relative_tolerance_steady_state_raw() const {
-    return static_cast<double>(ss_rtol_);
+    return static_cast<double>(ss_options_.rtol.value_or(NAN));
 }
 
 void Solver::set_relative_tolerance_steady_state(double const rtol) {
     check_tolerance(rtol, "rtol_ss", true);
 
-    ss_rtol_ = static_cast<realtype>(rtol);
+    set_optional_tolerance(ss_options_.rtol, rtol);
 }
 
 double Solver::get_absolute_tolerance_steady_state() const {
-    return static_cast<double>(
-        isnan(ss_atol_) ? atol_ * ss_tol_factor_ : ss_atol_
-    );
+    return static_cast<double>(ss_options_.get_atol(atol_));
 }
 
 double Solver::get_absolute_tolerance_steady_state_raw() const {
-    return static_cast<double>(ss_atol_);
+    return static_cast<double>(ss_options_.atol.value_or(NAN));
 }
 
 void Solver::set_absolute_tolerance_steady_state(double const atol) {
     check_tolerance(atol, "atol_ss", true);
 
-    ss_atol_ = static_cast<realtype>(atol);
+    set_optional_tolerance(ss_options_.atol, atol);
 }
 
 double Solver::get_steady_state_sensi_tolerance_factor() const {
-    return static_cast<double>(ss_tol_sensi_factor_);
+    return static_cast<double>(ss_options_.tol_sensi_factor);
 }
 
 void Solver::set_steady_state_sensi_tolerance_factor(
@@ -1088,39 +1070,35 @@ void Solver::set_steady_state_sensi_tolerance_factor(
 ) {
     check_tolerance(ss_tol_sensi_factor, "ss_tol_sensi_factor", false);
 
-    ss_tol_sensi_factor_ = static_cast<realtype>(ss_tol_sensi_factor);
+    ss_options_.tol_sensi_factor = static_cast<realtype>(ss_tol_sensi_factor);
 }
 
 double Solver::get_relative_tolerance_steady_state_sensi() const {
-    return static_cast<double>(
-        isnan(ss_rtol_sensi_) ? rtol_ * ss_tol_sensi_factor_ : ss_rtol_sensi_
-    );
+    return static_cast<double>(ss_options_.get_rtol_sensi(rtol_));
 }
 
 double Solver::get_relative_tolerance_steady_state_sensi_raw() const {
-    return static_cast<double>(ss_rtol_sensi_);
+    return static_cast<double>(ss_options_.rtol_sensi.value_or(NAN));
 }
 
 void Solver::set_relative_tolerance_steady_state_sensi(double const rtol) {
     check_tolerance(rtol, "rtol_ss_sensi", true);
 
-    ss_rtol_sensi_ = static_cast<realtype>(rtol);
+    set_optional_tolerance(ss_options_.rtol_sensi, rtol);
 }
 
 double Solver::get_absolute_tolerance_steady_state_sensi() const {
-    return static_cast<double>(
-        isnan(ss_atol_sensi_) ? atol_ * ss_tol_sensi_factor_ : ss_atol_sensi_
-    );
+    return static_cast<double>(ss_options_.get_atol_sensi(atol_));
 }
 
 double Solver::get_absolute_tolerance_steady_state_sensi_raw() const {
-    return static_cast<double>(ss_atol_sensi_);
+    return static_cast<double>(ss_options_.atol_sensi.value_or(NAN));
 }
 
 void Solver::set_absolute_tolerance_steady_state_sensi(double const atol) {
     check_tolerance(atol, "atol_ss_sensi", true);
 
-    ss_atol_sensi_ = static_cast<realtype>(atol);
+    set_optional_tolerance(ss_options_.atol_sensi, atol);
 }
 
 long int Solver::get_max_steps() const { return maxsteps_; }

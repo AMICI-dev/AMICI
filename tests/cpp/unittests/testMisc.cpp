@@ -484,7 +484,7 @@ TEST_F(SolverTest, SteadyStateToleranceFactor) {
         s.get_steady_state_sensi_tolerance_factor() * s.get_relative_tolerance()
     );
     ASSERT_DOUBLE_EQ(
-        s.get_absolute_tolerance_steady_state(),
+        s.get_absolute_tolerance_steady_state_sensi(),
         s.get_steady_state_sensi_tolerance_factor() * s.get_absolute_tolerance()
     );
 
@@ -504,7 +504,7 @@ TEST_F(SolverTest, SteadyStateToleranceFactor) {
         s.get_steady_state_sensi_tolerance_factor() * s.get_relative_tolerance()
     );
     ASSERT_DOUBLE_EQ(
-        s.get_absolute_tolerance_steady_state(),
+        s.get_absolute_tolerance_steady_state_sensi(),
         s.get_steady_state_sensi_tolerance_factor() * s.get_absolute_tolerance()
     );
 

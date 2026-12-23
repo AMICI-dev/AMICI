@@ -115,6 +115,16 @@ class SolverSerializationTest : public ::testing::Test {
         solver.set_max_steps(1e1);
         solver.set_max_steps_backward_problem(1e2);
         solver.set_newton_max_steps(1e3);
+        solver.set_newton_damping_factor_mode(
+            amici::NewtonDampingFactorMode::off
+        );
+        solver.set_newton_damping_factor_lower_bound(1e-6);
+        solver.set_steady_state_tolerance_factor(2.0);
+        solver.set_steady_state_sensi_tolerance_factor(3.0);
+        // the relative steady-state sensitivity tolerance stays unset
+        solver.set_absolute_tolerance_steady_state_sensi(1e-10);
+        solver.set_newton_step_steady_state_check(true);
+        solver.set_sensi_steady_state_check(false);
         solver.set_state_ordering(
             static_cast<int>(amici::SUNLinSolKLU::StateOrdering::COLAMD)
         );

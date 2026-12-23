@@ -8,6 +8,7 @@
 #include "amici/vector.h"
 
 #include <chrono>
+#include <optional>
 
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>
@@ -52,6 +53,48 @@ void archive_vector(Archive& ar, T** p, int size) {
 
 #ifndef EXHALE_DOXYGEN_SHOULD_SKIP_THIS
 /**
+ * @brief Serialize a std::optional to a boost archive
+ *
+ * @param ar Archive
+ * @param o Optional to serialize
+ */
+template <class Archive, class T>
+void serialize_optional(Archive& ar, std::optional<T>& o) {
+    bool has_value = o.has_value();
+    ar & has_value;
+    if (!has_value) {
+        o.reset();
+        return;
+    }
+    T value = o.value_or(T{});
+    ar & value;
+    o = value;
+}
+
+/**
+ * @brief Serialize amici::SteadyStateOptions to a boost archive
+ *
+ * @param ar Archive
+ * @param o Options to serialize
+ */
+template <class Archive>
+void serialize(
+    Archive& ar, amici::SteadyStateOptions& o, unsigned int const /*version*/
+) {
+    ar & o.newton_max_steps;
+    ar & o.newton_damping_factor_mode;
+    ar & o.newton_damping_factor_lower_bound;
+    ar & o.tol_factor;
+    serialize_optional(ar, o.atol);
+    serialize_optional(ar, o.rtol);
+    ar & o.tol_sensi_factor;
+    serialize_optional(ar, o.atol_sensi);
+    serialize_optional(ar, o.rtol_sensi);
+    ar & o.newton_step_check;
+    ar & o.sensi_check;
+}
+
+/**
  * @brief Serialize amici::Solver to boost archive
  *
  * @param ar Archive
@@ -68,17 +111,9 @@ void serialize(Archive& ar, amici::Solver& s, unsigned int const /*version*/) {
     ar & s.rtol_fsa_;
     ar & s.quad_atol_;
     ar & s.quad_rtol_;
-    ar & s.ss_tol_factor_;
-    ar & s.ss_atol_;
-    ar & s.ss_rtol_;
-    ar & s.ss_tol_sensi_factor_;
-    ar & s.ss_atol_sensi_;
-    ar & s.ss_rtol_sensi_;
+    ar & s.ss_options_;
     ar & s.maxsteps_;
     ar & s.maxstepsB_;
-    ar & s.newton_maxsteps_;
-    ar & s.newton_damping_factor_mode_;
-    ar & s.newton_damping_factor_lower_bound_;
     ar & s.ism_;
     ar & s.sensi_meth_;
     ar & s.linsol_;
@@ -89,8 +124,6 @@ void serialize(Archive& ar, amici::Solver& s, unsigned int const /*version*/) {
     ar & s.ordering_;
     ar & s.cpu_time_;
     ar & s.cpu_time_b_;
-    ar & s.newton_step_steadystate_conv_;
-    ar & s.check_sensi_steadystate_conv_;
     ar & s.rdata_mode_;
     ar & s.maxtime_;
     ar & s.max_conv_fails_;
