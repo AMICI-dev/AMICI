@@ -556,6 +556,34 @@ def test_edata_repr():
             assert expected_str in repr(e)
 
 
+@pytest.mark.parametrize(
+    "flag,idxs_sim,t_presim,expected,unexpected",
+    [
+        (True, [], 0, "reinitialization of all", "reinitialized states"),
+        (True, [0], 0, "reinitialization of all", "reinitialized states"),
+        (False, [0, 1], 0, "2 reinitialized states (simulation)", "of all"),
+        (False, [], 0, "without custom settings", "reinitializ"),
+        (
+            False,
+            [],
+            1.0,
+            "1 reinitialized states (presimulation)",
+            "(simulation)",
+        ),
+    ],
+)
+def test_edata_repr_reinitialization(
+    flag, idxs_sim, t_presim, expected, unexpected
+):
+    edata = ExpData(1, 0, 0, [0.0, 1.0])
+    edata.reinitialize_fixed_parameter_initial_states = flag
+    edata.reinitialization_state_idxs_sim = idxs_sim
+    edata.reinitialization_state_idxs_presim = [0]
+    edata.t_presim = t_presim
+    assert expected in repr(edata)
+    assert unexpected not in repr(edata)
+
+
 def test_edata_equality_operator():
     e1 = ExpData(1, 2, 3, [3])
     e2 = ExpData(1, 2, 3, [3])

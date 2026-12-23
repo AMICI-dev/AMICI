@@ -162,7 +162,9 @@ TEST_F(ExpDataTest, MeasurementCtor) {
 
 TEST_F(ExpDataTest, CopyConstructable) {
     testModel.set_timepoints(timepoints);
+    testModel.set_t0(-2.5);
     auto edata = ExpData(testModel);
+    ASSERT_EQ(edata.t_start, testModel.t0());
     ASSERT_EQ(edata.nytrue(), testModel.nytrue);
     ASSERT_EQ(edata.nztrue(), testModel.nztrue);
     ASSERT_EQ(edata.nmaxevent(), testModel.n_max_event());

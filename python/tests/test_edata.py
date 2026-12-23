@@ -18,6 +18,26 @@ from numpy.testing import assert_allclose
 
 
 @skip_on_valgrind
+def test_edata_from_model_uses_t0(model_units_module):
+    """ExpData(model) starts the simulation at the model's t0."""
+    model = model_units_module.get_model()
+    model.set_timepoints(np.linspace(0, 1, 3))
+    solver = model.create_solver()
+    rdata_t0_default = run_simulation(model, solver)
+
+    model.set_t0(-1.0)
+    edata = ExpData(model)
+    assert edata.t_start == -1.0
+
+    rdata_model = run_simulation(model, solver)
+    rdata_edata = run_simulation(model, solver, edata)
+    assert rdata_model.status == rdata_edata.status == AMICI_SUCCESS
+    # ensure the start time matters for this model
+    assert not np.allclose(rdata_model.x, rdata_t0_default.x)
+    assert_allclose(rdata_edata.x, rdata_model.x, rtol=1e-12, atol=0)
+
+
+@skip_on_valgrind
 @pytest.mark.usefixtures("model_units_module")
 def test_edata_sensi_unscaling(model_units_module):  # noqa: F811
     """
