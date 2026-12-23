@@ -103,6 +103,17 @@ ExpData::ExpData(
             nztrue_ * nmaxevent_, sigma_z.size()
         );
 
+    if (rdata.y.size() != static_cast<std::size_t>(rdata.nt) * rdata.ny)
+        throw AmiException(
+            "ReturnData does not contain the simulated observables `y`, which "
+            "are not reported with RDataReporting::likelihood."
+        );
+    if (rdata.z.size() != static_cast<std::size_t>(rdata.nmaxevent) * rdata.nz)
+        throw AmiException(
+            "ReturnData does not contain the simulated event observables `z`, "
+            "which are only reported with RDataReporting::full."
+        );
+
     std::mt19937 gen{seed < 0 ? std::random_device()() : seed};
 
     realtype sigma;
