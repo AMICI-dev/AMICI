@@ -200,6 +200,8 @@ void serialize(
     ar & s.t_start;
     ar & s.t_presim;
     ar & s.reinitialize_fixed_parameter_initial_states;
+    ar & s.reinitialization_state_idxs_presim;
+    ar & s.reinitialization_state_idxs_sim;
 }
 
 /**

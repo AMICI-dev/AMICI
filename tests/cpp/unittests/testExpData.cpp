@@ -180,6 +180,20 @@ TEST_F(ExpDataTest, Equality) {
 
     edata2.id = "different";
     ASSERT_FALSE(edata == edata2);
+
+    edata.x0 = std::vector<realtype>(nx, 1.0);
+    edata2 = edata;
+    ASSERT_TRUE(edata == edata2);
+    edata2.x0.at(0) = 2.0;
+    ASSERT_FALSE(edata == edata2);
+
+    edata2 = edata;
+    edata2.reinitialization_state_idxs_presim = {0};
+    ASSERT_FALSE(edata == edata2);
+
+    edata2 = edata;
+    edata2.reinitialization_state_idxs_sim = {0};
+    ASSERT_FALSE(edata == edata2);
 }
 
 TEST_F(ExpDataTest, DimensionChecks) {
