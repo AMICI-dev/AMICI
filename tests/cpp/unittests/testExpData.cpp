@@ -461,4 +461,17 @@ TEST_F(ExpDataTest, RngSeed) {
     ASSERT_TRUE(edata3.get_measurements() == edata2.get_measurements());
 }
 
+TEST_F(ExpDataTest, FromReturnDataWithoutOutputs) {
+    // `z` is only reported in full reporting mode, `y` not with
+    // likelihood reporting
+    for (auto const rdrm :
+         {RDataReporting::residuals, RDataReporting::likelihood,
+          RDataReporting::observables_likelihood}) {
+        CVodeSolver solver;
+        solver.set_return_data_reporting_mode(rdrm);
+        ReturnData const rdata(solver, testModel);
+        ASSERT_THROW(ExpData(rdata, 1.0, 1.0, 1), AmiException);
+    }
+}
+
 } // namespace
