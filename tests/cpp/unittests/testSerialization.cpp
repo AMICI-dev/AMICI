@@ -211,6 +211,33 @@ TEST(ModelSerializationTest, ToFile) {
     }
 }
 
+TEST(SimulationParametersSerializationTest, ToString) {
+    using amici::realtype;
+    amici::SimulationParameters sp(
+        std::vector<realtype>{0.0, 1.0}, std::vector<realtype>{2.0, 3.0},
+        std::vector<realtype>{4.0}
+    );
+    sp.fixed_parameters_pre_equilibration = {5.0, 6.0};
+    sp.x0 = {7.0, 8.0};
+    sp.sx0 = {9.0, 10.0};
+    sp.reinitialization_state_idxs_presim = {0};
+    sp.reinitialization_state_idxs_sim = {1};
+
+    auto const deserialized
+        = amici::deserialize_from_string<amici::SimulationParameters>(
+            amici::serialize_to_string(sp)
+        );
+    ASSERT_EQ(sp, deserialized);
+    ASSERT_EQ(
+        deserialized.reinitialization_state_idxs_presim,
+        sp.reinitialization_state_idxs_presim
+    );
+    ASSERT_EQ(
+        deserialized.reinitialization_state_idxs_sim,
+        sp.reinitialization_state_idxs_sim
+    );
+}
+
 TEST(ReturnDataSerializationTest, ToString) {
     using amici::realtype;
     int np = 1;

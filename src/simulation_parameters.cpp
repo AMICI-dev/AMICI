@@ -19,8 +19,13 @@ bool operator==(SimulationParameters const& a, SimulationParameters const& b) {
            && (a.plist == b.plist) && (a.pscale == b.pscale)
            && (a.reinitialize_fixed_parameter_initial_states
                == b.reinitialize_fixed_parameter_initial_states)
-           && is_equal(a.sx0, b.sx0) && (a.t_presim == b.t_presim)
-           && (a.t_start == b.t_start) && (a.timepoints == b.timepoints)
+           && (a.reinitialization_state_idxs_presim
+               == b.reinitialization_state_idxs_presim)
+           && (a.reinitialization_state_idxs_sim
+               == b.reinitialization_state_idxs_sim)
+           && is_equal(a.x0, b.x0) && is_equal(a.sx0, b.sx0)
+           && (a.t_presim == b.t_presim) && (a.t_start == b.t_start)
+           && (a.timepoints == b.timepoints)
            && ((a.t_start_preeq == b.t_start_preeq)
                || (std::isnan(a.t_start_preeq) && std::isnan(b.t_start_preeq)));
 }
