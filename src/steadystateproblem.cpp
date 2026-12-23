@@ -71,15 +71,13 @@ realtype WRMSComputer::wrms(AmiVector const& x, AmiVector const& x_ref) {
 
 NewtonsMethod::NewtonsMethod(
     gsl::not_null<Model*> model, SUNContext sunctx,
-    gsl::not_null<NewtonSolver*> solver,
-    NewtonDampingFactorMode damping_factor_mode,
-    realtype damping_factor_lower_bound, int max_steps, bool check_delta
+    gsl::not_null<NewtonSolver*> solver, SteadyStateOptions const& options
 )
     : model_(model)
-    , max_steps_(max_steps)
-    , damping_factor_mode_(damping_factor_mode)
-    , damping_factor_lower_bound_(damping_factor_lower_bound)
-    , check_delta_(check_delta)
+    , max_steps_(options.newton_max_steps)
+    , damping_factor_mode_(options.newton_damping_factor_mode)
+    , damping_factor_lower_bound_(options.newton_damping_factor_lower_bound)
+    , check_delta_(options.newton_step_check)
     , solver_(solver)
     , delta_(model->nx_solver, sunctx)
     , delta_old_(model->nx_solver, sunctx)

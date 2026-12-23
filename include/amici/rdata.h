@@ -47,7 +47,7 @@ class ReturnData : public ModelDimensions {
      * @param ts_ see amici::SimulationParameters::ts
      * @param model_dimensions_ Model dimensions
      * @param nmaxevent_ see amici::ModelDimensions::nmaxevent
-     * @param newton_maxsteps_ see amici::Solver::newton_maxsteps
+     * @param newton_maxsteps_ see amici::Solver::get_newton_max_steps
      * @param plist_ see amici::Model::getParameterList
      * @param pscale_ see amici::SimulationParameters::pscale
      * @param o2mode_ see amici::SimulationParameters::o2mode

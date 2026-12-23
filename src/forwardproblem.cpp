@@ -1653,8 +1653,12 @@ SteadyStateProblem::SteadyStateProblem(
     , ws_(ws)
     , wrms_computer_x_(
           model.nx_solver, solver.get_sun_context(),
-          solver.get_absolute_tolerance_steady_state(),
-          solver.get_relative_tolerance_steady_state(),
+          solver.get_steady_state_options().get_atol(
+              solver.get_absolute_tolerance()
+          ),
+          solver.get_steady_state_options().get_rtol(
+              solver.get_relative_tolerance()
+          ),
           AmiVector(model.get_steadystate_mask(), solver.get_sun_context())
       )
     , newton_solver_(NewtonSolver(
@@ -1662,12 +1666,9 @@ SteadyStateProblem::SteadyStateProblem(
       ))
     , newtons_method_(
           &model, solver.get_sun_context(), &newton_solver_,
-          solver.get_newton_damping_factor_mode(),
-          solver.get_newton_damping_factor_lower_bound(),
-          solver.get_newton_max_steps(),
-          solver.get_newton_step_steady_state_check()
+          solver.get_steady_state_options()
       )
-    , newton_step_conv_(solver.get_newton_step_steady_state_check())
+    , newton_step_conv_(solver.get_steady_state_options().newton_step_check)
     , dx_zero_(model.nx_solver, solver.get_sun_context())
     , solver_(&solver)
     , model_(&model) {
@@ -1926,14 +1927,15 @@ void SteadyStateProblem::run_steadystate_simulation_fwd() {
 
     // function for sensitivity convergence check or dummy
     std::function<bool()> sensi_converged;
-    if (solver_->get_sensi_steady_state_check()
+    auto const& ss_options = solver_->get_steady_state_options();
+    if (ss_options.sensi_check
         && sensitivity_method == SensitivityMethod::forward) {
         sensi_converged =
             [&,
              wrms_computer_sx = WRMSComputer(
                  model_->nx_solver, solver_->get_sun_context(),
-                 solver_->get_absolute_tolerance_steady_state_sensi(),
-                 solver_->get_relative_tolerance_steady_state_sensi(),
+                 ss_options.get_atol_sensi(solver_->get_absolute_tolerance()),
+                 ss_options.get_rtol_sensi(solver_->get_relative_tolerance()),
                  AmiVector(
                      model_->get_steadystate_mask(), solver_->get_sun_context()
                  )
@@ -2016,7 +2018,7 @@ void SteadyStateProblem::find_steady_state(int it, realtype t0) {
     bool const turnOffNewton
         = model_->get_steady_state_computation_mode()
               == SteadyStateComputationMode::integrationOnly
-          || solver_->get_newton_max_steps() == 0
+          || solver_->get_steady_state_options().newton_max_steps == 0
           || (solver_->get_sensitivity_order() >= SensitivityOrder::first
               && model_->get_steady_state_sensitivity_mode()
                      == SteadyStateSensitivityMode::integrationOnly

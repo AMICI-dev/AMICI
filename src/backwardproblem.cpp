@@ -480,7 +480,7 @@ SteadyStateBackwardProblem::SteadyStateBackwardProblem(
     , newton_solver_(NewtonSolver(
           model, solver.get_linear_solver(), solver.get_sun_context()
       ))
-    , newton_step_conv_(solver.get_newton_step_steady_state_check())
+    , newton_step_conv_(solver.get_steady_state_options().newton_step_check)
     , model_(&model)
     , solver_(&solver)
     , ws_(ws) {}
