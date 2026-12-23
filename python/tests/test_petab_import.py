@@ -3,9 +3,28 @@
 import libsbml
 import pandas as pd
 import pytest
+import sympy as sp
+from amici.constants import SymbolId
+from amici.importers.antimony import antimony2sbml
 from amici.testing import skip_on_valgrind
 
 petab = pytest.importorskip("petab.v1", reason="Missing petab")
+
+from amici.importers.petab.v1 import import_petab_problem
+from amici.importers.petab.v1._sbml_import import (
+    _get_fixed_parameters_sbml,
+    _get_parameters_with_replaced_ia,
+    import_model_sbml,
+)
+from amici.importers.petab.v1._util import (
+    _resolve_mapping,
+    get_states_in_condition_table,
+)
+from amici.sim.sundials.petab.v1 import RDATAS, simulate_petab
+from amici.sim.sundials.petab.v1._parameter_mapping import (
+    create_parameter_mapping,
+)
+from petab.v1.models.sbml_model import SbmlModel
 
 
 @pytest.fixture
@@ -51,7 +70,6 @@ def get_fixed_parameters_model():
     p8' = 1
     p9 := p8
     """
-    from amici.importers.antimony import antimony2sbml
 
     sbml_str = antimony2sbml(ant_model)
     sbml_doc = libsbml.SBMLReader().readSBMLFromString(sbml_str)
@@ -73,10 +91,6 @@ def test_get_fixed_parameters(get_fixed_parameters_model):
     p8: not fixed (rate rule target)
     p9: not fixed (assignment rule target)
     """
-    from amici.importers.petab.v1._sbml_import import (
-        _get_fixed_parameters_sbml as get_fixed_parameters,
-    )
-    from petab.v1.models.sbml_model import SbmlModel
 
     sbml_doc, sbml_model = get_fixed_parameters_model
     condition_df = petab.get_condition_df(
@@ -100,7 +114,7 @@ def test_get_fixed_parameters(get_fixed_parameters_model):
         parameter_df=parameter_df,
         condition_df=condition_df,
     )
-    assert set(get_fixed_parameters(petab_problem)) == {
+    assert set(_get_fixed_parameters_sbml(petab_problem)) == {
         "p1",
         "p3",
         "p5",
@@ -108,7 +122,7 @@ def test_get_fixed_parameters(get_fixed_parameters_model):
     }
 
     assert set(
-        get_fixed_parameters(
+        _get_fixed_parameters_sbml(
             petab_problem, non_estimated_parameters_as_constants=False
         )
     ) == {"p1", "p5", "p6"}
@@ -118,34 +132,26 @@ def test_get_fixed_parameters(get_fixed_parameters_model):
 def test_petab_values_replace_initial_assignments(
     get_fixed_parameters_model, tempdir
 ):
-    """PEtab v1 condition table values of parameters replace their initial
-    assignments."""
-    from amici.importers.petab.v1 import import_petab_problem
-    from amici.importers.petab.v1._sbml_import import (
-        _get_fixed_parameters_sbml as get_fixed_parameters,
-    )
-    from amici.importers.petab.v1._sbml_import import (
-        _get_parameters_with_replaced_ia,
-    )
-    from amici.sim.sundials.petab.v1 import RDATAS, simulate_petab
-    from petab.v1.models.sbml_model import SbmlModel
-
+    """PEtab v1 condition table and parameter table values of parameters
+    replace their initial assignments."""
     _, sbml_model = get_fixed_parameters_model
     assert sbml_model.getInitialAssignmentBySymbol("p7") is not None
 
-    def create_problem(condition_df, **kwargs):
+    def create_problem(condition_df, fixed_parameters=None, **kwargs):
+        # `p1` is estimated, `fixed_parameters` maps IDs to nominal values
+        fixed_parameters = fixed_parameters or {}
         return petab.Problem(
             model=SbmlModel(sbml_model),
             condition_df=petab.get_condition_df(condition_df),
             parameter_df=petab.get_parameter_df(
                 pd.DataFrame(
                     {
-                        petab.PARAMETER_ID: ["p1"],
-                        petab.ESTIMATE: [1],
-                        petab.NOMINAL_VALUE: [1.0],
-                        petab.PARAMETER_SCALE: [petab.LIN],
-                        petab.LOWER_BOUND: [0.1],
-                        petab.UPPER_BOUND: [10.0],
+                        petab.PARAMETER_ID: ["p1", *fixed_parameters],
+                        petab.ESTIMATE: [1] + [0] * len(fixed_parameters),
+                        petab.NOMINAL_VALUE: [1.0, *fixed_parameters.values()],
+                        petab.PARAMETER_SCALE: petab.LIN,
+                        petab.LOWER_BOUND: 0.1,
+                        petab.UPPER_BOUND: 10.0,
                     }
                 )
             ),
@@ -166,7 +172,7 @@ def test_petab_values_replace_initial_assignments(
         pd.DataFrame({petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, "p1"]})
     )
     assert _get_parameters_with_replaced_ia(problem) == {"p7": None}
-    assert "p7" not in get_fixed_parameters(problem)
+    assert "p7" not in _get_fixed_parameters_sbml(problem)
 
     # NaN would refer to the model value
     problem = create_problem(
@@ -184,7 +190,7 @@ def test_petab_values_replace_initial_assignments(
         )
     )
     assert _get_parameters_with_replaced_ia(problem) == {}
-    assert "p7" not in get_fixed_parameters(problem)
+    assert "p7" not in _get_fixed_parameters_sbml(problem)
 
     # NaN is fine for numeric initial assignments: they are kept
     problem = create_problem(
@@ -193,11 +199,21 @@ def test_petab_values_replace_initial_assignments(
         )
     )
     assert _get_parameters_with_replaced_ia(problem) == {}
-    assert "p6" in get_fixed_parameters(problem)
+    assert "p6" in _get_fixed_parameters_sbml(problem)
 
-    # numeric overrides: the condition table values are used
+    # fixed in the parameter table
+    problem = create_problem(
+        pd.DataFrame({petab.CONDITION_ID: ["c0"]}),
+        fixed_parameters={"p7": 5.0},
+    )
+    assert _get_parameters_with_replaced_ia(problem) == {"p7": 5.0}
+    assert "p7" in _get_fixed_parameters_sbml(problem)
+
+    # numeric condition table overrides are used, and parameter table values
+    #  become the model's parameter values
     problem = create_problem(
         pd.DataFrame({petab.CONDITION_ID: ["c0", "c1"], "p7": [2.0, 3.0]}),
+        fixed_parameters={"p6": 4.0},
         measurement_df=petab.get_measurement_df(
             pd.DataFrame(
                 {
@@ -209,8 +225,8 @@ def test_petab_values_replace_initial_assignments(
             )
         ),
     )
-    assert _get_parameters_with_replaced_ia(problem) == {"p7": None}
-    assert "p7" in get_fixed_parameters(problem)
+    assert _get_parameters_with_replaced_ia(problem) == {"p6": 4.0, "p7": None}
+    assert {"p6", "p7"} <= set(_get_fixed_parameters_sbml(problem))
     amici_model = import_petab_problem(
         problem,
         output_dir=tempdir,
@@ -219,6 +235,7 @@ def test_petab_values_replace_initial_assignments(
     )
     assert "p7" in amici_model.get_fixed_parameter_ids()
     assert "p7" not in amici_model.get_expression_ids()
+    assert amici_model.get_fixed_parameter_by_id("p6") == 4.0
     # the input model is unchanged
     assert sbml_model.getInitialAssignmentBySymbol("p7") is not None
     rdatas = simulate_petab(petab_problem=problem, amici_model=amici_model)[
@@ -229,9 +246,6 @@ def test_petab_values_replace_initial_assignments(
 
 @skip_on_valgrind
 def test_default_output_parameters(simple_sbml_model, tempdir):
-    from amici.importers.petab.v1._petab_import import import_model_sbml
-    from petab.v1.models.sbml_model import SbmlModel
-
     sbml_doc, sbml_model = simple_sbml_model
     condition_df = petab.get_condition_df(
         pd.DataFrame(
@@ -284,10 +298,6 @@ def test_default_output_parameters(simple_sbml_model, tempdir):
 @skip_on_valgrind
 def test_observable_formula_petab_math(simple_sbml_model, tempdir):
     """Observable formulas are parsed according to PEtab math."""
-    import sympy as sp
-    from amici.constants import SymbolId
-    from amici.importers.petab.v1._petab_import import import_model_sbml
-    from petab.v1.models.sbml_model import SbmlModel
 
     _, sbml_model = simple_sbml_model
     petab_problem = petab.Problem(
@@ -331,15 +341,6 @@ def test_observable_formula_petab_math(simple_sbml_model, tempdir):
 
 def test_v1_mapping_table(simple_sbml_model, tempdir):
     """Deprecated mapping tables of PEtab v1 problems (libpetab <= 0.11)."""
-    from amici.importers.petab.v1._petab_import import import_model_sbml
-    from amici.importers.petab.v1._util import (
-        _resolve_mapping,
-        get_states_in_condition_table,
-    )
-    from amici.sim.sundials.petab.v1._parameter_mapping import (
-        create_parameter_mapping,
-    )
-    from petab.v1.models.sbml_model import SbmlModel
 
     document, sbml_model = simple_sbml_model
     sbml_model.getSpecies("x1").setConstant(False)
@@ -400,9 +401,6 @@ def test_v1_mapping_table(simple_sbml_model, tempdir):
 
 def test_v1_sciml_rejected():
     """PEtab SciML is only supported for PEtab v2 problems."""
-    from amici.sim.sundials.petab.v1._parameter_mapping import (
-        create_parameter_mapping,
-    )
 
     problem = petab.Problem()
     problem.extensions_config = {"sciml": {}}
